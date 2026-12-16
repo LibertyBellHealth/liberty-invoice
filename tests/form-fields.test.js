@@ -86,13 +86,17 @@ test('ZIP, money, dates and identifiers', () => {
   assert.strictEqual(w._FF_BY_ID['nc-member'], undefined);
 });
 
-test('names: spaces tidied; capitals offered only for an all-lowercase name', () => {
+test('names, streets and cities: all-lowercase is capitalized automatically; intentional casing kept', () => {
   const w = loadApp();
-  assert.strictEqual(w.ffParseName('  mary   ann ').value, 'mary ann');
-  assert.strictEqual(w.ffParseName('mary-jo').suggestion, 'Mary-Jo');
-  assert.strictEqual(w.ffParseName("o'brien").suggestion, "O'Brien");
-  assert.strictEqual(w.ffParseName('McDonald').suggestion, undefined, 'intentional casing is left alone');
-  assert.strictEqual(w.ffParseName('DE LA CRUZ').suggestion, undefined);
+  assert.strictEqual(w.ffParseName('  mary   ann ').value, 'Mary Ann');
+  assert.strictEqual(w.ffParseName('mary-jo').value, 'Mary-Jo');
+  assert.strictEqual(w.ffParseName("o'brien").value, "O'Brien");
+  assert.strictEqual(w.ffParseName('McDonald').value, 'McDonald', 'intentional casing is left alone');
+  assert.strictEqual(w.ffParseName('DE LA CRUZ').value, 'DE LA CRUZ');
+  assert.strictEqual(w.ffParseText('123 main st nw apt 4b').value, '123 Main St NW Apt 4b');
+  assert.strictEqual(w.ffParseText('po box 12').value, 'PO Box 12');
+  assert.strictEqual(w.ffParseText('sterling heights').value, 'Sterling Heights');
+  assert.strictEqual(w.ffParseText('123 Main St nw').value, '123 Main St nw', 'mixed case is not touched');
 });
 
 test('ffCheck blocks a save only for fields the user edited', () => {

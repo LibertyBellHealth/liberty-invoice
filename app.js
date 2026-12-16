@@ -248,14 +248,21 @@ function ffParseDob(raw,today){
   return {ok:true,value:s};
 }
 function _ffSquash(s){return String(s==null?'':s).replace(/\s+/g,' ').trim();}
-// Names: tidy spaces; offer (never force) capitals when the whole name was typed in lowercase.
+// Names, streets and cities typed all in lowercase are capitalized automatically. Anything with a
+// capital letter in it is taken as intentional (McDonald, DE LA CRUZ) and left alone.
+function _ffCapWords(s){return s.replace(/(^|[\s\-'’])([a-z])/g,function(m,a,b){return a+b.toUpperCase();});}
 function ffParseName(raw){
   var s=_ffSquash(raw);
   if(!s||s!==s.toLowerCase()||!/[a-z]/.test(s))return {ok:true,value:s};
-  var cap=s.replace(/(^|[\s\-'’])([a-z])/g,function(m,a,b){return a+b.toUpperCase();});
-  return {ok:true,value:s,suggestion:cap!==s?cap:''};
+  return {ok:true,value:_ffCapWords(s)};
 }
-function ffParseText(raw){return {ok:true,value:_ffSquash(raw)};}
+// Street directions and PO stay upper case: "123 main st nw" → "123 Main St NW".
+var FF_ADDR_UPPER={n:1,s:1,e:1,w:1,ne:1,nw:1,se:1,sw:1,po:1};
+function ffParseText(raw){
+  var s=_ffSquash(raw);
+  if(!s||s!==s.toLowerCase()||!/[a-z]/.test(s))return {ok:true,value:s};
+  return {ok:true,value:_ffCapWords(s).replace(/\b([A-Za-z]{1,2})\b/g,function(w){return FF_ADDR_UPPER[w.toLowerCase()]?w.toUpperCase():w;})};
+}
 // MDHHS staff are allowed to type just the username. Only for a supervisor field, or a caseworker
 // whose Organization is explicitly MDHHS — never guessed for carriers or unknown orgs.
 function _ffGovAllowed(el){
@@ -328,7 +335,7 @@ function ffApply(el){
   ffMsg(el,'error','');
   if(r.suggestion){
     var sug=r.suggestion;
-    ffMsg(el,'hint',type==='name'?'Capitalize as “'+sug+'”?':'Did you mean '+sug+'?',
+    ffMsg(el,'hint','Did you mean '+sug+'?',
       {label:'Use it',run:function(){_ffSetValue(el,sug);}});
   }
   return true;
