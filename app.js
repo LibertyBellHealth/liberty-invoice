@@ -9381,8 +9381,13 @@ function loadTasksAPI() {
       // Merge so a task created during the load survives; a task with a dbId that's gone from the server was
       // deleted elsewhere. Skip merging while a save is in flight, or the just-ticked task reverts.
       if(_savesInFlight>0)return;
+      // A server without the task-workflow update returns no key; keep ours, or every load would
+      // re-create the same automatic task.
+      var _keys={}; getTodos().forEach(function(t){if(t&&t.dbId&&t.sourceKey)_keys[t.dbId]=t.sourceKey;});
+      var _keyless=0;
+      todos.forEach(function(t){if(!t.sourceKey&&_keys[t.dbId]){t.sourceKey=_keys[t.dbId];_keyless++;}});
       saveTodos(_mergeByIdKeepUnsynced(todos, getTodos(), 'dbId'));
-      _tasksLoadedOnce=true; setTimeout(function(){runAutoTasks();},1500);
+      _tasksLoadedOnce=!_keyless; setTimeout(function(){runAutoTasks();},1500);
       // Re-render if user is currently on the tasks page so DB-loaded tasks become clickable
       if(document.getElementById('page-tasks')&&document.getElementById('page-tasks').classList.contains('active')){
         renderTodos();updateTaskBadge();

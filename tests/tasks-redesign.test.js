@@ -101,3 +101,16 @@ test('runAutoTasks waits for a complete load', () => {
   w._initialLoadDone = false;
   assert.strictEqual(w.runAutoTasks(true), null);
 });
+
+test('a server that drops task keys does not trigger a re-create loop', async () => {
+  const w = loadApp(); resetStorage(w);
+  w.localStorage.setItem('lhca_todos', JSON.stringify([{ id: '30', dbId: 30, text: 'Assign a caregiver', client: 'Bo', sourceKey: 'nocg:2', done: false }]));
+  w._savesInFlight = 0;
+  w._tasksLoadedOnce = false;
+  w.fetch = async () => ({ ok: true, json: async () => [{ id: 30, task_text: 'Assign a caregiver', client_name: 'Bo', done: false }] });
+  w.loadTasksAPI();
+  await new Promise((r) => setTimeout(r, 20));
+  const t = w.getTodos().find((x) => x.dbId === 30);
+  assert.strictEqual(t.sourceKey, 'nocg:2', 'local key kept');
+  assert.strictEqual(w._tasksLoadedOnce, false, 'automatic tasks stay off until the server keeps keys');
+});
