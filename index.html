@@ -328,11 +328,11 @@ function aiTrack(name, props){
       <div style="border-top:1px solid #e8ecf0;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;">Address</div>
       <div class="ff"><label for="nc-street">Street</label><input id="nc-street" placeholder="Street address" maxlength="120"></div>
       <div class="ff-row">
+        <div class="ff"><label for="nc-zip">ZIP</label><input id="nc-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('nc-zip','nc-city','nc-state','nc-county')"></div>
         <div class="ff"><label for="nc-city">City</label><input id="nc-city" placeholder="City" maxlength="60"></div>
-        <div class="ff"><label for="nc-state">State</label><input id="nc-state" placeholder="MI" maxlength="30"></div>
       </div>
       <div class="ff-row">
-        <div class="ff"><label for="nc-zip">ZIP</label><input id="nc-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('nc-zip','nc-city','nc-state','nc-county')"></div>
+        <div class="ff"><label for="nc-state">State</label><input id="nc-state" placeholder="MI" maxlength="30"></div>
         <div class="ff"><label for="nc-county">County</label><input id="nc-county" placeholder="County" maxlength="60"></div>
       </div>
       <div style="border-top:1px solid #e8ecf0;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;">Assignments</div>
@@ -458,11 +458,11 @@ function aiTrack(name, props){
           <div style="border-top:1px solid #e8ecf0;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;">Address</div>
           <div class="ff"><label for="cg-street">Street</label><input id="cg-street" placeholder="Street address" maxlength="120"></div>
           <div class="ff-row">
+            <div class="ff"><label for="cg-zip">ZIP</label><input id="cg-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('cg-zip','cg-city','cg-state','cg-county')"></div>
             <div class="ff"><label for="cg-city">City</label><input id="cg-city" placeholder="City" maxlength="60"></div>
-            <div class="ff"><label for="cg-state">State</label><input id="cg-state" placeholder="MI" maxlength="30"></div>
           </div>
           <div class="ff-row">
-            <div class="ff"><label for="cg-zip">ZIP</label><input id="cg-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('cg-zip','cg-city','cg-state','cg-county')"></div>
+            <div class="ff"><label for="cg-state">State</label><input id="cg-state" placeholder="MI" maxlength="30"></div>
             <div class="ff"><label for="cg-county">County</label><input id="cg-county" placeholder="County" maxlength="60"></div>
           </div>
           <div style="border-top:1px solid #e8ecf0;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;">Employment</div>
@@ -575,9 +575,9 @@ function aiTrack(name, props){
         <div class="ff"><label for="ag-id">Provider #</label><input id="ag-id" maxlength="40"></div>
         <div class="ff"><label for="ag-phone">Phone</label><input id="ag-phone" maxlength="30"></div>
         <div class="ff" style="grid-column:1 / -1;"><label for="ag-address">Address</label><input id="ag-address" maxlength="120"></div>
+        <div class="ff"><label for="ag-zip">ZIP</label><input id="ag-zip" maxlength="12" oninput="lookupZip('ag-zip','ag-city','ag-state','')"></div>
         <div class="ff"><label for="ag-city">City</label><input id="ag-city" maxlength="60"></div>
         <div class="ff"><label for="ag-state">State</label><input id="ag-state" maxlength="20"></div>
-        <div class="ff"><label for="ag-zip">ZIP</label><input id="ag-zip" maxlength="12"></div>
       </div>
       <div style="margin-top:12px;display:flex;align-items:center;gap:10px;">
         <button class="btn btn-primary" onclick="saveAgencyFromSettings()">Save Agency Info</button>
@@ -801,7 +801,7 @@ function aiTrack(name, props){
           </div>
           <div class="ff-row">
             <div class="ff"><label for="supd-phone">Phone</label><input id="supd-phone" maxlength="20" placeholder="(555) 555-5555"></div>
-            <div class="ff"><label for="supd-email">Email</label><input id="supd-email" maxlength="80" placeholder="name@michigan.gov" onblur="_autoGovEmail(this)"></div>
+            <div class="ff"><label for="supd-email">Email</label><input id="supd-email" maxlength="80" placeholder="name@michigan.gov"></div>
           </div>
           <div style="margin-top:14px;display:flex;gap:8px;">
             <button class="btn btn-primary" onclick="saveSupDetail()">Save Changes</button>
@@ -841,7 +841,7 @@ function aiTrack(name, props){
           <div class="ff"><label for="cw-phone">Phone</label><input id="cw-phone" placeholder="(555) 555-5555" maxlength="20"></div>
           <div class="ff"><label for="cw-fax">Fax</label><input id="cw-fax" placeholder="(555) 555-5555" maxlength="20"></div>
         </div>
-        <div class="ff"><label for="cw-email">Email</label><input id="cw-email" placeholder="worker@michigan.gov" maxlength="80" onblur="_autoGovEmail(this)"></div>
+        <div class="ff"><label for="cw-email">Email</label><input id="cw-email" placeholder="worker@michigan.gov" maxlength="80"></div>
         <div class="ff">
           <label for="cw-supervisor">Supervisor <span style="font-weight:400;font-size:10px;color:#5c7590;">(CC'd on monthly invoice emails when set)</span></label>
           <div style="display:flex;gap:6px;align-items:center;">
@@ -853,11 +853,11 @@ function aiTrack(name, props){
         <div style="border-top:1px solid #e8ecf0;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;">Address</div>
         <div class="ff"><label for="cw-street">Street</label><input id="cw-street" placeholder="Street address" maxlength="120"></div>
         <div class="ff-row">
+          <div class="ff"><label for="cw-zip">ZIP</label><input id="cw-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('cw-zip','cw-city','cw-state','cw-county')"></div>
           <div class="ff"><label for="cw-city">City</label><input id="cw-city" placeholder="City" maxlength="60"></div>
-          <div class="ff"><label for="cw-state">State</label><input id="cw-state" placeholder="MI" maxlength="30"></div>
         </div>
         <div class="ff-row">
-          <div class="ff"><label for="cw-zip">ZIP</label><input id="cw-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('cw-zip','cw-city','cw-state','cw-county')"></div>
+          <div class="ff"><label for="cw-state">State</label><input id="cw-state" placeholder="MI" maxlength="30"></div>
           <div class="ff"><label for="cw-county">County</label><input id="cw-county" placeholder="County" maxlength="60"></div>
         </div>
         <div style="border-top:1px solid #e8ecf0;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;">Notes</div>

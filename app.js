@@ -152,6 +152,221 @@ function formatRate(el){
   var parts=v.split('.');
   el.value=parts[0]+(parts.length>1 ? '.'+parts.slice(1).join('').slice(0,2) : '');
 }
+// ── Shared field behaviour (FF) ──────────────────────────────
+// One set of rules for phone, email, ZIP, money, date and name fields on every form. A field joins
+// by id in FF_FIELDS (or a data-ff attribute). Only a value the user typed is reformatted or can
+// block a save, so legacy values are never rewritten behind anyone's back.
+var FF_FIELDS={
+  phone:['nc-phone','ei-phone','ei-home-phone','cg-phone','cgi-phone','cw-phone','cwi-phone','cw-fax','cwi-fax','sup-phone','supd-phone','ag-phone','qc-phone'],
+  email:['nc-cemail','ei-cemail','cg-email','cgi-email','qc-email'],
+  govEmail:['cw-email','cwi-email','sup-email','supd-email'],
+  zip:['nc-zip','ei-zip','cg-zip','cgi-zip','cw-zip','cwi-zip','ag-zip'],
+  money:['nc-rate','ei-rate','cg-pay','cgi-pay'],
+  dob:['ei-dob','cg-dob','cgi-dob'],
+  name:['nc-first','nc-middle','nc-last','nc-nickname','ei-first','ei-middle','ei-last','ei-nickname',
+    'cg-first','cg-middle','cg-last','cg-nickname','cgi-first','cgi-middle','cgi-last','cgi-nickname',
+    'cw-first-name','cw-middle-name','cw-last-name','cw-nickname','cwi-first','cwi-middle','cwi-last'],
+  text:['nc-street','ei-street','cg-street','cgi-street','cw-street','cwi-street','ag-address',
+    'nc-city','ei-city','cg-city','cgi-city','cw-city','cwi-city','ag-city']
+};
+// Caseworker email fields → the org selector that decides whether @michigan.gov may be added.
+var FF_GOV_ORG={'cw-email':'cw-org','cwi-email':'cwi-org'};
+var _FF_BY_ID={};
+Object.keys(FF_FIELDS).forEach(function(t){FF_FIELDS[t].forEach(function(id){_FF_BY_ID[id]=t;});});
+function _ffType(el){
+  if(!el||el.tagName!=='INPUT')return '';
+  return (el.getAttribute&&el.getAttribute('data-ff'))||_FF_BY_ID[el.id]||'';
+}
+
+// Parsers: raw text → {ok, value, msg?, suggestion?}. Pure, so they are unit-tested directly.
+function ffParsePhone(raw){
+  var orig=String(raw==null?'':raw).trim(), s=orig;
+  if(!s)return {ok:true,value:''};
+  var ext='', m=s.match(/\s*(?:ext\.?|extension|x|#)\s*(\d{1,6})\s*$/i);
+  if(m){ext=m[1];s=s.slice(0,m.index);}
+  var d=s.replace(/\D/g,'');
+  // Non-US numbers (+ and a country code other than 1) are kept exactly as typed.
+  if(/^\+/.test(s)&&d.charAt(0)!=='1')return {ok:true,value:orig,intl:true};
+  if(d.length===11&&d.charAt(0)==='1')d=d.slice(1);
+  if(d.length!==10)return {ok:false,value:orig,msg:'Enter a 10-digit phone number, like (586) 555-0123.'};
+  return {ok:true,value:'('+d.slice(0,3)+') '+d.slice(3,6)+'-'+d.slice(6)+(ext?' ext. '+ext:''),digits:d,ext:ext};
+}
+// Display-only: format a stored phone if it parses as US, otherwise show it untouched.
+function fmtPhone(v){var r=ffParsePhone(v);return r.ok&&r.digits?r.value:String(v==null?'':v);}
+// Phone search ignores punctuation and a leading +1: "586555" finds (586) 555-0123.
+function _phoneMatch(phone,q){var qd=phoneDigits(q);return qd.length>=3&&!/[a-z]/i.test(q)&&phoneDigits(phone).indexOf(qd)>=0;}
+function phoneDigits(v){var d=String(v==null?'':v).replace(/\D/g,'');return d.length===11&&d.charAt(0)==='1'?d.slice(1):d;}
+
+var FF_EMAIL_DOMAINS=['gmail.com','yahoo.com','hotmail.com','outlook.com','aol.com','icloud.com','live.com',
+  'msn.com','comcast.net','att.net','sbcglobal.net','ymail.com','me.com','mail.com','gmx.com','protonmail.com',
+  'michigan.gov','mybellcare.com','libertybellhealth.com','example.com'];
+function _ffLev(a,b){
+  if(Math.abs(a.length-b.length)>2)return 9;
+  var prev=[],i,j;
+  for(j=0;j<=b.length;j++)prev[j]=j;
+  for(i=1;i<=a.length;i++){
+    var cur=[i];
+    for(j=1;j<=b.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));
+    prev=cur;
+  }
+  return prev[b.length];
+}
+function ffParseEmail(raw){
+  var s=String(raw==null?'':raw).trim();
+  if(!s)return {ok:true,value:''};
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(s))return {ok:false,value:s,msg:'Enter a full email address, like name@example.com.'};
+  var at=s.lastIndexOf('@'), local=s.slice(0,at), dom=s.slice(at+1).toLowerCase(), sug='';
+  if(FF_EMAIL_DOMAINS.indexOf(dom)<0&&dom.length>=6){
+    var best=3;
+    FF_EMAIL_DOMAINS.forEach(function(k){var dd=_ffLev(dom,k);if(dd<best){best=dd;sug=k;}});
+  }
+  return {ok:true,value:local+'@'+dom,suggestion:sug?local+'@'+sug:''};
+}
+function ffParseZip(raw){
+  var s=String(raw==null?'':raw).trim();
+  if(!s)return {ok:true,value:''};
+  if(/^\d{5}$/.test(s))return {ok:true,value:s,zip5:s};
+  var c=s.replace(/\s/g,'');
+  if(/^\d{5}-?\d{4}$/.test(c)){var d=c.replace('-','');return {ok:true,value:d.slice(0,5)+'-'+d.slice(5),zip5:d.slice(0,5)};}
+  return {ok:false,value:s,msg:'Enter a 5-digit ZIP code (ZIP+4 is fine too).'};
+}
+// Money stays a string: pad to two decimals without passing through a float.
+function ffParseMoney(raw){
+  var s=String(raw==null?'':raw).trim().replace(/[$,\s]/g,'');
+  if(!s)return {ok:true,value:''};
+  if(!/^\d*(\.\d{0,2})?$/.test(s)||s==='.')return {ok:false,value:s,msg:'Enter an amount like 27.00.'};
+  var p=s.split('.'), whole=(p[0]||'0').replace(/^0+(?=\d)/,''), cents=((p[1]||'')+'00').slice(0,2);
+  return {ok:true,value:whole+'.'+cents};
+}
+function _ffTodayYmd(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);}
+function ffParseDob(raw,today){
+  var s=String(raw==null?'':raw).trim();
+  if(!s)return {ok:true,value:''};
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return {ok:false,value:s,msg:'Enter a valid date.'};
+  if(s>(today||_ffTodayYmd()))return {ok:false,value:s,msg:'Date of birth can’t be in the future.'};
+  if(s<'1900-01-01')return {ok:false,value:s,msg:'Check the year — that date is before 1900.'};
+  return {ok:true,value:s};
+}
+function _ffSquash(s){return String(s==null?'':s).replace(/\s+/g,' ').trim();}
+// Names, streets and cities typed all in lowercase are capitalized automatically. Anything with a
+// capital letter in it is taken as intentional (McDonald, DE LA CRUZ) and left alone.
+function _ffCapWords(s){return s.replace(/(^|[\s\-'’])([a-z])/g,function(m,a,b){return a+b.toUpperCase();});}
+function ffParseName(raw){
+  var s=_ffSquash(raw);
+  if(!s||s!==s.toLowerCase()||!/[a-z]/.test(s))return {ok:true,value:s};
+  return {ok:true,value:_ffCapWords(s)};
+}
+// Street directions and PO stay upper case: "123 main st nw" → "123 Main St NW".
+var FF_ADDR_UPPER={n:1,s:1,e:1,w:1,ne:1,nw:1,se:1,sw:1,po:1};
+function ffParseText(raw){
+  var s=_ffSquash(raw);
+  if(!s||s!==s.toLowerCase()||!/[a-z]/.test(s))return {ok:true,value:s};
+  return {ok:true,value:_ffCapWords(s).replace(/\b([A-Za-z]{1,2})\b/g,function(w){return FF_ADDR_UPPER[w.toLowerCase()]?w.toUpperCase():w;})};
+}
+// MDHHS staff are allowed to type just the username. Only for a supervisor field, or a caseworker
+// whose Organization is explicitly MDHHS — never guessed for carriers or unknown orgs.
+function _ffGovAllowed(el){
+  var orgId=FF_GOV_ORG[el.id];
+  if(!orgId)return true;
+  var org=document.getElementById(orgId);
+  return !!org&&org.value==='MDHHS';
+}
+function _autoGovEmail(input){
+  if(!input||!_ffGovAllowed(input))return;
+  var v=(input.value||'').trim();
+  if(v&&/^[A-Za-z0-9._-]+$/.test(v))input.value=v+'@michigan.gov';
+}
+function _ffParse(type,el){
+  var v=el.value;
+  switch(type){
+    case 'phone':return ffParsePhone(v);
+    case 'email':return ffParseEmail(v);
+    case 'govEmail':_autoGovEmail(el);return ffParseEmail(el.value);
+    case 'zip':return ffParseZip(v);
+    case 'money':return ffParseMoney(v);
+    case 'dob':return ffParseDob(v);
+    case 'name':return ffParseName(v);
+    case 'text':return ffParseText(v);
+  }
+  return {ok:true,value:v};
+}
+
+// Inline message under a field. kind 'error' blocks a save; 'hint' offers a one-click fix.
+function ffMsg(el,kind,text,action){
+  if(!el||!el.parentNode)return;
+  var id=el.id?el.id+'-ffmsg':'', box=id?document.getElementById(id):null;
+  if(!text){
+    if(box&&box.parentNode)box.parentNode.removeChild(box);
+    if(kind!=='hint'||!el.classList.contains('ff-invalid')){el.classList.remove('ff-invalid');el.removeAttribute('aria-invalid');}
+    return;
+  }
+  if(!box){
+    box=document.createElement('div');
+    if(id)box.id=id;
+    el.parentNode.insertBefore(box,el.nextSibling);
+    if(id)el.setAttribute('aria-describedby',id);
+  }
+  box.className='ff-msg ff-'+kind;
+  box.setAttribute('role',kind==='error'?'alert':'status');
+  box.textContent=text;
+  if(action){
+    var b=document.createElement('button');
+    b.type='button';b.className='ff-fix';b.textContent=action.label;
+    b.addEventListener('mousedown',function(e){e.preventDefault();});
+    b.addEventListener('click',function(){action.run();ffMsg(el,'hint','');});
+    box.appendChild(document.createTextNode(' '));box.appendChild(b);
+  }
+  if(kind==='error'){el.classList.add('ff-invalid');el.setAttribute('aria-invalid','true');}
+}
+function _ffSetValue(el,v){
+  if(el.value===v)return;
+  el.value=v;
+  el.setAttribute('data-ff-edited',v);
+  // Pages that track unsaved edits listen for input.
+  try{el.dispatchEvent(new Event('input',{bubbles:true}));}catch(e){}
+}
+// Tidy, validate and show feedback for one field. Returns false when the value is invalid.
+function ffApply(el){
+  var type=_ffType(el);
+  if(!type)return true;
+  var r=_ffParse(type,el);
+  if(!r.ok){ffMsg(el,'error',r.msg);return false;}
+  _ffSetValue(el,r.value);
+  ffMsg(el,'error','');
+  if(r.suggestion){
+    var sug=r.suggestion;
+    ffMsg(el,'hint','Did you mean '+sug+'?',
+      {label:'Use it',run:function(){_ffSetValue(el,sug);}});
+  }
+  return true;
+}
+// A field counts as edited only while it still holds what the user last typed, so a form reused
+// for another record (values set by code) never inherits the previous record's edit state.
+function _ffEdited(el){return el.hasAttribute('data-ff-edited')&&el.getAttribute('data-ff-edited')===el.value;}
+// Run before a save: validates every edited field whose id starts with prefix (e.g. 'nc-').
+// Focuses the first problem and returns false if anything is invalid.
+function ffCheck(prefix,root){
+  var els=(root||document).querySelectorAll('input[id^="'+prefix+'"]'), first=null;
+  for(var i=0;i<els.length;i++){
+    var el=els[i];
+    if(!_ffType(el)||!_ffEdited(el))continue;
+    if(!ffApply(el)&&!first)first=el;
+  }
+  if(first){try{first.focus();if(first.scrollIntoView)first.scrollIntoView({block:'center'});}catch(e){}return false;}
+  return true;
+}
+if(typeof document!=='undefined'&&document.addEventListener){
+  document.addEventListener('input',function(e){
+    var el=e.target;
+    if(!_ffType(el))return;
+    el.setAttribute('data-ff-edited',el.value);
+    if(el.classList.contains('ff-invalid'))ffMsg(el,'error','');
+  },true);
+  document.addEventListener('focusout',function(e){
+    var el=e.target;
+    if(_ffType(el)&&_ffEdited(el))ffApply(el);
+  },true);
+}
 // C4: one place for CLIENT status labels — 'inactive' displays as "In Progress"
 // (onboarding, not yet billing). Keeps every client-status badge consistent.
 function clientStatusLabel(s){ s=s||'active'; return s==='inactive' ? 'In Progress' : s.charAt(0).toUpperCase()+s.slice(1); }
@@ -653,7 +868,7 @@ function renderClientTable(forceStatus){
   var keys=Object.keys(profiles).filter(function(k){
     var st=profiles[k].clientStatus||'active';
     var matchStatus=filterStatus==='all'||st===filterStatus;
-    var matchQ=!q||k.toLowerCase().includes(q)||(profiles[k].medicaidId||'').toLowerCase().includes(q);
+    var matchQ=!q||k.toLowerCase().includes(q)||(profiles[k].medicaidId||'').toLowerCase().includes(q)||_phoneMatch(profiles[k].phone,q)||_phoneMatch(profiles[k].homePhone,q)||(profiles[k].clientEmail||'').toLowerCase().includes(q);
     var matchCg=!filterCg||profiles[k].caregiverId===filterCg;
     return matchStatus&&matchQ&&matchCg;
   });
@@ -712,7 +927,7 @@ function renderClientTable(forceStatus){
     var cw=prof.caseworkerId?cwById[prof.caseworkerId]:null;
     var cwName=cw?cw.name:(prof.worker||'—');
     var county=prof.county||'—';
-    var phone=prof.phone||'—';
+    var phone=fmtPhone(prof.phone)||'—';
     var invs=prof.invoices||[];
     var lastInv=invs.length?invs[0].billingPeriod:'—';
     var checked=bulkSelected[name]?'checked':'';
@@ -919,7 +1134,7 @@ function renderOverviewPane(){
       '<div class="ov-row"><span class="ov-label">Medicaid ID</span><span class="ov-value">'+esc(prof.medicaidId||'—')+'</span></div>'+
       (prof.medicare?'<div class="ov-row"><span class="ov-label">Medicare #</span><span class="ov-value">'+esc(prof.medicare)+'</span></div>':'')+
       '<div class="ov-row"><span class="ov-label">Hourly Rate</span><span class="ov-value">'+(prof.hourlyRate?'$'+esc(prof.hourlyRate)+'/hr':'—')+'</span></div>'+
-      '<div class="ov-row"><span class="ov-label">Phone</span><span class="ov-value">'+esc(prof.phone||'—')+'</span></div>'+
+      '<div class="ov-row"><span class="ov-label">Phone</span><span class="ov-value">'+esc(fmtPhone(prof.phone)||'—')+'</span></div>'+
       (addrStr.trim()?'<div class="ov-row"><span class="ov-label">Address</span><span class="ov-value">'+esc(addrStr.trim())+'</span></div>':'')+
       '<div class="ov-row"><span class="ov-label">Caregiver</span>'+(cgName&&prof.caregiverId?'<span class="ov-value" style="color:#185FA5;cursor:pointer;text-decoration:underline;" onclick="navCaregivers();setTimeout(function(){openCgDetail(\''+escJsAttr(prof.caregiverId)+'\');},50)">'+esc(cgName)+'</span>':'<span class="ov-value">'+esc(cgName||'Unassigned')+'</span>')+'</div>'+
       (prof.liveIn?'<div class="ov-row"><span class="ov-label">Live-In</span><span class="ov-value" style="display:inline-block;background:#fff3cd;color:#856404;font-size:11px;font-weight:600;padding:2px 10px;border-radius:10px;border:1px solid #ffeaa7;">YES</span></div>':'')+
@@ -1122,12 +1337,12 @@ function renderInfoPane(){
   mkField('ei-street','Street',prof.street||'',true);
 
   var dCityState=document.createElement('div');dCityState.className='info-field-row full';
-  dCityState.innerHTML='<div class="info-field"><label for="ei-city">City</label><input id="ei-city" value="'+esc(prof.city||'')+'" oninput="unsavedChanges=true;"></div>'+
-    '<div class="info-field"><label for="ei-state">State</label><input id="ei-state" value="'+esc(prof.state||'')+'" oninput="unsavedChanges=true;"></div>';
+  dCityState.innerHTML='<div class="info-field"><label for="ei-zip">ZIP</label><input id="ei-zip" value="'+esc(prof.zip||'')+'" oninput="unsavedChanges=true;lookupZip(\'ei-zip\',\'ei-city\',\'ei-state\',\'ei-county\')"></div>'+
+    '<div class="info-field"><label for="ei-city">City</label><input id="ei-city" value="'+esc(prof.city||'')+'" oninput="unsavedChanges=true;"></div>';
   g.appendChild(dCityState);
 
   var dZipCounty=document.createElement('div');dZipCounty.className='info-field-row full';
-  dZipCounty.innerHTML='<div class="info-field"><label for="ei-zip">ZIP</label><input id="ei-zip" value="'+esc(prof.zip||'')+'" oninput="unsavedChanges=true;lookupZip(\'ei-zip\',\'ei-city\',\'ei-state\',\'ei-county\')"></div>'+
+  dZipCounty.innerHTML='<div class="info-field"><label for="ei-state">State</label><input id="ei-state" value="'+esc(prof.state||'')+'" oninput="unsavedChanges=true;"></div>'+
     '<div class="info-field"><label for="ei-county">County</label><input id="ei-county" value="'+esc(prof.county||'')+'" oninput="unsavedChanges=true;"></div>';
   g.appendChild(dZipCounty);
 
@@ -1593,6 +1808,7 @@ function _syncCarrierAuthEndTask(clientName, carrier, endYmd){
 }
 function saveClientInfo(){
   if(!activeProfileName)return;
+  if(!ffCheck('ei-'))return;
   var p=getProfiles();
   var rec=p[activeProfileName];
   if(((document.getElementById('ei-status')||{}).value||'')==='active' && !((document.getElementById('ei-start-date')||{}).value||'').trim()){showAlert('Service Start Date is required when the status is Active.');return;}
@@ -1668,7 +1884,7 @@ function saveClientInfo(){
   var displayName=activeProfileName+(rec.nickname?' ('+rec.nickname+')':'');
   document.getElementById('detailName').textContent=displayName;
   var st=rec.clientStatus||'active';
-  document.getElementById('detailMeta').innerHTML=(rec.medicaidId?'Medicaid: '+esc(rec.medicaidId):'No Medicaid ID')+(rec.phone?' &nbsp;·&nbsp; '+esc(rec.phone):'')+' &nbsp;<span class="cs-badge cs-'+st+'">'+clientStatusLabel(st)+'</span>'+' &nbsp;'+_programBadge(rec);
+  document.getElementById('detailMeta').innerHTML=(rec.medicaidId?'Medicaid: '+esc(rec.medicaidId):'No Medicaid ID')+(rec.phone?' &nbsp;·&nbsp; '+esc(fmtPhone(rec.phone)):'')+' &nbsp;<span class="cs-badge cs-'+st+'">'+clientStatusLabel(st)+'</span>'+' &nbsp;'+_programBadge(rec);
   renderSidebarClients();
   var btn=document.getElementById('saveInfoBtn');btn.textContent='Saved';setTimeout(function(){btn.textContent='Save Changes';},1800);
 }
@@ -3326,6 +3542,7 @@ function eiProgramToggle(){
   if(mw)mw.style.display=show?'':'none';
 }
 function createClient(){
+  if(!ffCheck('nc-'))return;
   var first=(document.getElementById('nc-first').value||'').trim();
   var middle=(document.getElementById('nc-middle').value||'').trim();
   var last=(document.getElementById('nc-last').value||'').trim();
@@ -3459,7 +3676,7 @@ function renderCaregiverGrid(){
     var cg=cgs[id];
     var st=cg.status||'active';
     var matchStatus=filterStatus==='all'||st===filterStatus;
-    var matchQ=!q||(cg.name||'').toLowerCase().includes(q)||(cg.phone||'').includes(q);
+    var matchQ=!q||(cg.name||'').toLowerCase().includes(q)||(cg.phone||'').includes(q)||_phoneMatch(cg.phone,q);
     return matchStatus&&matchQ;
   });
   ids.sort(function(a,b){return _cgSortCompare(a,b,cgs,profiles);});
@@ -3510,7 +3727,7 @@ function renderCaregiverGrid(){
       '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" class="cg-select" data-id="'+esc(id)+'" '+checked+' onchange="toggleBulkCaregiver(\''+escJsAttr(id)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
       '<td><a href="'+hrefCg+'" class="link-plain" style="display:block;" onclick="return navClick(event,this.getAttribute(\'href\'))"><div class="ct-name">'+esc(displayName)+(cg.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(cg.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(cg.email||'No email')+'</div></a></td>'+
       '<td><span class="status-inline"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
-      '<td style="color:var(--text-muted);font-size:12px;">'+esc(cg.phone||'—')+'</td>'+
+      '<td style="color:var(--text-muted);font-size:12px;">'+esc(fmtPhone(cg.phone)||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cg.emptype||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cg.hireDate||'—')+'</td>'+
       '<td style="color:var(--text);font-size:12px;">'+clientCount+'</td>';
@@ -3586,6 +3803,7 @@ function _cgDisplayName(first,middle,last){
   return ((first||'')+((middle||'')?(' '+middle):'')+' '+(last||'')).trim();
 }
 function saveCaregiver(){
+  if(!ffCheck('cg-'))return;
   var first=(document.getElementById('cg-first').value||'').trim();
   var middle=(document.getElementById('cg-middle').value||'').trim();
   var last=(document.getElementById('cg-last').value||'').trim();
@@ -4164,9 +4382,9 @@ function renderCgInfoPane(){
     '<input id="cgi-ssn" type="password" autocomplete="off" maxlength="11" placeholder="'+(cg.ssnLast4?('•••-••-'+esc(cg.ssnLast4)+' — click to show'):'XXX-XX-XXXX')+'" value="'+esc(cg.ssn||'')+'" oninput="formatSSN(this);" onfocus="_revealCgSsnField(this,activeCgId)" onblur="_maskSecretSoon(this)" ondblclick="_copyField(this,\'digits\')" title="Click to reveal; double-click to copy without dashes">';
   g.appendChild(cgSsnDiv);
   mkF('cgi-street','Street',cg.street||cg.address,true);
-  mkRow('<div class="info-field"><label for="cgi-city">City</label><input id="cgi-city" value="'+esc(cg.city||'')+'"></div>'+
-    '<div class="info-field"><label for="cgi-state">State</label><input id="cgi-state" value="'+esc(cg.state||'')+'"></div>');
   mkRow('<div class="info-field"><label for="cgi-zip">ZIP</label><input id="cgi-zip" value="'+esc(cg.zip||'')+'" oninput="lookupZip(\'cgi-zip\',\'cgi-city\',\'cgi-state\',\'cgi-county\')"></div>'+
+    '<div class="info-field"><label for="cgi-city">City</label><input id="cgi-city" value="'+esc(cg.city||'')+'"></div>');
+  mkRow('<div class="info-field"><label for="cgi-state">State</label><input id="cgi-state" value="'+esc(cg.state||'')+'"></div>'+
     '<div class="info-field"><label for="cgi-county">County</label><input id="cgi-county" value="'+esc(cg.county||'')+'"></div>');
 
   mkRow('<div class="info-field full"><label for="cgi-champs">CHAMPS Provider ID <span style="font-weight:400;color:#5c7590;">(used on BPHASA-2421)</span></label><input id="cgi-champs" value="'+esc(cg.champsId||cg.champs_id||'')+'" placeholder="e.g. 6221933"></div>');
@@ -4201,6 +4419,7 @@ function _selOpts(pairs, cur){
 }
 function saveCgInfoPane(){
   if(!activeCgId)return;
+  if(!ffCheck('cgi-'))return;
   var cgs=getCaregivers();var cg=cgs[activeCgId];if(!cg)return;
   var first=(document.getElementById('cgi-first').value||'').trim();
   var last=(document.getElementById('cgi-last').value||'').trim();
@@ -4616,31 +4835,64 @@ function clearAllData(){
 //  EMAIL AUTOCOMPLETE
 
 //  ZIP LOOKUP
-function lookupZip(zipId, cityId, stateId, countyId) {
-  var zip = document.getElementById(zipId).value.trim();
-  if (zip.length !== 5 || !/^\d{5}$/.test(zip)) return;
-  fetch('https://api.zippopotam.us/us/' + zip)
-    .then(function(r){ return r.ok ? r.json() : Promise.reject(); })
+// ZIP → city/state/county. Takes the first five digits (ZIP+4 is fine). Fills a field only when it is
+// empty or still holds the previous lookup's value; anything the user typed is offered, not replaced.
+// Latest request wins, and results are cached in memory (location only, nothing personal).
+var _zipCache={}, _zipSeq={};
+function _zipFill(el,val){
+  if(!el||!val)return;
+  var cur=(el.value||'').trim(), auto=el.getAttribute('data-zip-auto');
+  if(!cur||cur===auto||cur.toLowerCase()===val.toLowerCase()){
+    el.value=val;el.setAttribute('data-zip-auto',val);
+    try{el.dispatchEvent(new Event('input',{bubbles:true}));}catch(e){}
+    return;
+  }
+  ffMsg(el,'hint','ZIP lookup says '+val+'.',{label:'Use it',run:function(){el.value=val;el.setAttribute('data-zip-auto',val);try{el.dispatchEvent(new Event('input',{bubbles:true}));}catch(e){}}});
+}
+function _zipFetch(zip5){
+  if(_zipCache[zip5])return Promise.resolve(_zipCache[zip5]);
+  return fetch('https://api.zippopotam.us/us/'+zip5)
+    .then(function(r){if(r.status===404)return {places:[]};return r.ok?r.json():Promise.reject(new Error('HTTP '+r.status));})
     .then(function(data){
-      if (data.places && data.places.length) {
-        var p = data.places[0];
-        var cEl = document.getElementById(cityId); if(cEl) cEl.value = p['place name'] || '';
-        var sEl = document.getElementById(stateId); if(sEl) sEl.value = p['state abbreviation'] || '';
-        var coEl = document.getElementById(countyId);
-        // FCC block/find requires latitude+longitude; the &zip= variant doesn't work.
-        // Zippopotam already gave us lat/lon so we use that.
-        if (coEl && p.latitude && p.longitude) {
-          fetch('https://geo.fcc.gov/api/census/block/find?format=json&latitude='+p.latitude+'&longitude='+p.longitude+'&showall=true')
-            .then(function(r2){return r2.ok?r2.json():Promise.reject();})
-            .then(function(d2){
-              var countyName = d2 && d2.County && d2.County.name;
-              if (countyName && coEl) coEl.value = countyName.replace(/ County$/i,'').trim();
-            })
-            .catch(function(e){console.warn('County lookup failed:',e);});
-        }
-      }
-    })
-    .catch(function(e){console.warn('ZIP lookup failed:',e);});
+      var places=(data&&data.places)||[], out={places:places.map(function(p){return {city:p['place name']||'',state:p['state abbreviation']||'',lat:p.latitude,lon:p.longitude};})};
+      var p0=out.places[0];
+      // FCC block/find needs latitude+longitude; Zippopotam supplies them.
+      if(!p0||!p0.lat||!p0.lon){_zipCache[zip5]=out;return out;}
+      return fetch('https://geo.fcc.gov/api/census/block/find?format=json&latitude='+p0.lat+'&longitude='+p0.lon+'&showall=true')
+        .then(function(r2){return r2.ok?r2.json():null;})
+        .then(function(d2){var c=d2&&d2.County&&d2.County.name;out.county=c?c.replace(/ County$/i,'').trim():'';_zipCache[zip5]=out;return out;})
+        .catch(function(){out.county='';return out;});
+    });
+}
+function lookupZip(zipId, cityId, stateId, countyId) {
+  var zEl=document.getElementById(zipId); if(!zEl)return;
+  var d=(zEl.value||'').replace(/\D/g,'');
+  if(d.length!==5&&d.length!==9)return;
+  var zip5=d.slice(0,5);
+  if(zEl.getAttribute('data-zip-last')===zip5)return;
+  zEl.setAttribute('data-zip-last',zip5);
+  var seq=_zipSeq[zipId]=(_zipSeq[zipId]||0)+1;
+  ffMsg(zEl,'hint','Looking up ZIP…');
+  _zipFetch(zip5).then(function(r){
+    if(_zipSeq[zipId]!==seq)return;
+    if(!r.places.length){ffMsg(zEl,'hint','No match for ZIP '+zip5+' — enter the city, state and county yourself.');return;}
+    ffMsg(zEl,'hint','');
+    var p=r.places[0];
+    _zipFill(document.getElementById(cityId),p.city);
+    _zipFill(document.getElementById(stateId),p.state);
+    _zipFill(document.getElementById(countyId),r.county||'');
+    // Some ZIPs cover several towns: offer the others.
+    var others=r.places.slice(1).map(function(x){return x.city;}).filter(function(c,i,a){return c&&c!==p.city&&a.indexOf(c)===i;});
+    if(others.length){
+      var cEl=document.getElementById(cityId);
+      if(cEl)ffMsg(cEl,'hint','This ZIP also covers '+others.slice(0,4).join(', ')+'. Edit the city if needed.');
+    }
+  }).catch(function(e){
+    if(_zipSeq[zipId]!==seq)return;
+    zEl.removeAttribute('data-zip-last');
+    ffMsg(zEl,'hint','Couldn’t look up the ZIP right now — enter the city, state and county yourself.');
+    console.warn('ZIP lookup failed:',e);
+  });
 }
 
 //  CASEWORKER SEARCH AUTOCOMPLETE
@@ -4749,6 +5001,7 @@ function openQuickCreate(kind, prefillName, onCreated){
   ov.querySelector('#qc-cancel').addEventListener('click', close);
   ov.addEventListener('mousedown', function(e){ if(e.target === ov) close(); });
   ov.querySelector('#qc-save').addEventListener('click', function(){
+    if(!ffCheck('qc-', ov))return;
     var name = (ov.querySelector('#qc-name').value||'').trim();
     if(!name){ ov.querySelector('#qc-name').focus(); return; }
     var phone = (ov.querySelector('#qc-phone').value||'').trim();
@@ -9073,12 +9326,6 @@ function refreshSupervisorDropdowns(){
   if(sel2)populateSupervisorDropdown(sel2,sel2.value||(_cwRec&&_cwRec.supervisor_id)||'');
 }
 // ── Supervisor profile (detail page) ─────────────────────────
-// Caseworker and supervisor emails are @michigan.gov: type the username and the domain fills in on blur.
-function _autoGovEmail(input){
-  if(!input)return;
-  var v=(input.value||'').trim();
-  if(v && v.indexOf('@')===-1){ input.value=v+'@michigan.gov'; }
-}
 function openSupDetail(id){
   var sups=getSupervisors(); var s=sups[id]; if(!s)return;
   // supDetailView is a sibling of the two list views inside cwGridView — hide the lists, not
@@ -9116,6 +9363,7 @@ function renderSupCaseworkers(id){
   }).join('');
 }
 function saveSupDetail(){
+  if(!ffCheck('supd-'))return;
   var id=document.getElementById('supd-id').value;
   var name=(document.getElementById('supd-name').value||'').trim();
   if(!name){ showAlert('Name is required.'); return; }
@@ -9201,7 +9449,7 @@ function _openSupervisorModal(editId){
         '<div class="ff" style="flex:1;"><label for="sup-name">Name *</label><input id="sup-name" value="'+esc(sup.name||'')+'" placeholder="Full name" maxlength="120"></div>'+
       '</div>'+
       '<div class="ff" style="margin-top:8px;"><label for="sup-phone">Phone</label><input id="sup-phone" value="'+esc(sup.phone||'')+'" placeholder="(555) 555-5555" maxlength="30"></div>'+
-      '<div class="ff" style="margin-top:8px;"><label for="sup-email">Email <span style="font-weight:400;font-size:10px;color:#5c7590;">(used for CC on monthly invoice emails)</span></label><input id="sup-email" type="email" value="'+esc(sup.email||'')+'" placeholder="supervisor@michigan.gov" maxlength="120" onblur="_autoGovEmail(this)"></div>'+
+      '<div class="ff" style="margin-top:8px;"><label for="sup-email">Email <span style="font-weight:400;font-size:10px;color:#5c7590;">(used for CC on monthly invoice emails)</span></label><input id="sup-email" type="email" value="'+esc(sup.email||'')+'" placeholder="supervisor@michigan.gov" maxlength="120"></div>'+
       '<div class="modal-row" style="justify-content:space-between;">'+
         (editId?'<button class="btn btn-danger btn-sm" onclick="_deleteSupervisorFromModal(\''+escJsAttr(editId)+'\')">Delete</button>':'<span></span>')+
         '<div style="display:flex;gap:8px;">'+
@@ -9214,6 +9462,7 @@ function _openSupervisorModal(editId){
   setTimeout(function(){var n=document.getElementById('sup-name');if(n)n.focus();},80);
 }
 function _saveSupervisorFromModal(editId){
+  if(!ffCheck('sup-'))return;
   var name=(document.getElementById('sup-name').value||'').trim();
   if(!name){showAlert('Supervisor name is required.');return;}
   var phone=(document.getElementById('sup-phone').value||'').trim();
@@ -9362,7 +9611,7 @@ function renderSupervisorList(){
   var ids=allIds.filter(function(id){
     if(!q)return true;
     var s=sups[id];
-    return (s.name||'').toLowerCase().includes(q)||(s.email||'').toLowerCase().includes(q)||(s.phone||'').includes(q);
+    return (s.name||'').toLowerCase().includes(q)||(s.email||'').toLowerCase().includes(q)||(s.phone||'').includes(q)||_phoneMatch(s.phone,q);
   });
   ids.sort(function(a,b){return _supSortCompare(a,b,sups,countBySup);});
 
@@ -9407,7 +9656,7 @@ function renderSupervisorList(){
     tr.innerHTML=
       '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" class="sup-select" data-id="'+esc(id)+'" '+checked+' onchange="toggleBulkSupervisor(\''+escJsAttr(id)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
       '<td><div class="ct-name">'+esc((s.title?s.title+' ':'')+(s.name||''))+'</div></td>'+
-      '<td style="color:var(--text-muted);font-size:12px;">'+esc(s.phone||'—')+'</td>'+
+      '<td style="color:var(--text-muted);font-size:12px;">'+esc(fmtPhone(s.phone)||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(s.email||'—')+'</td>'+
       '<td style="color:var(--text);font-size:12px;">'+cwCount+'</td>';
     tr.addEventListener('click',function(e){
@@ -9541,6 +9790,7 @@ function hideCaseworkerForm(){
   }
 }
 function saveCaseworker(){
+  if(!ffCheck('cw-'))return;
   var firstName=document.getElementById('cw-first-name').value.trim();
   var middleName=document.getElementById('cw-middle-name').value.trim();
   var lastName=document.getElementById('cw-last-name').value.trim();
@@ -9669,7 +9919,7 @@ function renderCaseworkerList(){
   var profiles=getProfiles();
   var sups=getSupervisors();
 
-  var filtered=cws.filter(function(cw){return !q||(cw.name||'').toLowerCase().includes(q)||(cw.agency||'').toLowerCase().includes(q)||(cw.email||'').toLowerCase().includes(q);});
+  var filtered=cws.filter(function(cw){return !q||(cw.name||'').toLowerCase().includes(q)||(cw.agency||'').toLowerCase().includes(q)||(cw.email||'').toLowerCase().includes(q)||_phoneMatch(cw.phone,q);});
   filtered.sort(function(a,b){return _cwSortCompare(a,b,profiles,sups);});
 
   var headers=document.querySelectorAll('#cwTable thead th.sortable');
@@ -9714,7 +9964,7 @@ function renderCaseworkerList(){
     tr.innerHTML=
       '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" class="cw-select" data-id="'+esc(cw.id)+'" '+checked+' onchange="toggleBulkCaseworker(\''+escJsAttr(cw.id)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
       '<td><a href="'+hrefCw+'" class="link-plain" style="display:block;" onclick="return navClick(event,this.getAttribute(\'href\'))"><div class="ct-name">'+esc(cw.name||'')+'</div><div class="ct-id">'+esc(cw.agency||'No agency')+' '+_cwOrgBadge(cw)+'</div></a></td>'+
-      '<td style="color:var(--text-muted);font-size:12px;">'+esc(cw.phone||'—')+'</td>'+
+      '<td style="color:var(--text-muted);font-size:12px;">'+esc(fmtPhone(cw.phone)||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cw.email||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cw.county||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(supName||'—')+'</td>'+
@@ -9899,7 +10149,7 @@ function renderCwInfoPane(){
   cwiOrgToggle();   // Agency (MDHHS office) shows only when Org = MDHHS
   mkRow('<div class="info-field"><label for="cwi-phone">Phone</label><input id="cwi-phone" value="'+esc(cw.phone||'')+'"></div>'+
     '<div class="info-field"><label for="cwi-fax">Fax</label><input id="cwi-fax" value="'+esc(cw.fax||'')+'"></div>');
-  mkF('cwi-email','Email',cw.email,true,' onblur="_autoGovEmail(this)"');
+  mkF('cwi-email','Email',cw.email,true,'');
   // Supervisor dropdown + Add/Edit buttons (CC'd on monthly invoice emails when set)
   var supDiv=document.createElement('div');supDiv.className='info-field full';
   supDiv.innerHTML='<label for="cwi-supervisor">Supervisor <span style="font-weight:400;font-size:10px;color:#5c7590;">(CC\'d on monthly invoice emails when set)</span></label>'+
@@ -9914,9 +10164,9 @@ function renderCwInfoPane(){
 
   mkDiv('Address');
   mkF('cwi-street','Street',cw.street,true);
-  mkRow('<div class="info-field"><label for="cwi-city">City</label><input id="cwi-city" value="'+esc(cw.city||'')+'"></div>'+
-    '<div class="info-field"><label for="cwi-state">State</label><input id="cwi-state" value="'+esc(cw.state||'')+'"></div>');
   mkRow('<div class="info-field"><label for="cwi-zip">ZIP</label><input id="cwi-zip" value="'+esc(cw.zip||'')+'" oninput="lookupZip(\'cwi-zip\',\'cwi-city\',\'cwi-state\',\'cwi-county\')"></div>'+
+    '<div class="info-field"><label for="cwi-city">City</label><input id="cwi-city" value="'+esc(cw.city||'')+'"></div>');
+  mkRow('<div class="info-field"><label for="cwi-state">State</label><input id="cwi-state" value="'+esc(cw.state||'')+'"></div>'+
     '<div class="info-field"><label for="cwi-county">County</label><input id="cwi-county" value="'+esc(cw.county||'')+'"></div>');
 
   var actions=document.createElement('div');actions.style.cssText='margin-top:16px;display:flex;gap:8px;';
@@ -9926,6 +10176,7 @@ function renderCwInfoPane(){
 }
 function saveCwInfoPane(){
   if(!activeCwId)return;
+  if(!ffCheck('cwi-'))return;
   var arr=getCaseworkers();var cw=arr.find(function(c){return c.id===activeCwId;});if(!cw)return;
   var first=(document.getElementById('cwi-first').value||'').trim();
   var last=(document.getElementById('cwi-last').value||'').trim();
@@ -10337,6 +10588,7 @@ function renderAgencySettings(){
   set('ag-address',a.agency_address); set('ag-city',a.agency_city); set('ag-state',a.agency_state); set('ag-zip',a.agency_zip);
 }
 function saveAgencyFromSettings(){
+  if(!ffCheck('ag-'))return;
   var g=function(id){var e=document.getElementById(id);return e?e.value.trim():'';};
   saveAgencyInfo({
     agency_provider_name:g('ag-name'), agency_provider_id:g('ag-id'), agency_phone:g('ag-phone'),
