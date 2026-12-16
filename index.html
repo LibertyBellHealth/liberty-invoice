@@ -118,7 +118,8 @@ function aiTrack(name, props){
     doesn't fire hashchange and the page silently ignores the click. The onclick guarantees
     the nav runs every time; Cmd/Ctrl/Shift-click still lets the browser open a new tab.
   -->
-  <a class="sb-btn active" id="sb-home" href="#/" onclick="return navClick(event, '#/', navHome)" style="text-decoration:none;">Clients</a>
+  <a class="sb-btn" id="sb-dashboard" href="#/home" onclick="return navClick(event, '#/home', navDashboard)" style="text-decoration:none;">Home</a>
+  <a class="sb-btn active" id="sb-home" href="#/" onclick="_clientPreset=null;return navClick(event, '#/', navHome)" style="text-decoration:none;">Clients</a>
   <a class="sb-btn" id="sb-caregivers" href="#/caregivers" onclick="return navClick(event, '#/caregivers', navCaregivers)" style="text-decoration:none;">Caregivers</a>
   <a class="sb-btn" id="sb-caseworkers" href="#/caseworkers" onclick="return navClick(event, '#/caseworkers', navCaseworkers)" style="text-decoration:none;">Caseworkers</a>
   <a class="sb-btn" id="sb-forms" href="#/forms" onclick="return navClick(event, '#/forms', navForms)" style="text-decoration:none;">Forms</a>
@@ -148,6 +149,12 @@ function aiTrack(name, props){
     <div id="topbarActions"></div>
   </div>
 
+  <!-- HOME DASHBOARD -->
+  <div class="page" id="page-dashboard">
+    <div class="entity-header"><div class="titles"><h1>Home</h1></div></div>
+    <div id="dashBody"></div>
+  </div>
+
   <!-- HOME (Clients) — Phase 2 migrated to unified .entity-header pattern -->
   <div class="page active" id="page-home">
     <div class="entity-header">
@@ -174,6 +181,7 @@ function aiTrack(name, props){
 
     <!-- CLIENT TABLE — filters kept, sort dropdown + All-Caregivers dropdown removed -->
     <div class="client-table-wrap">
+      <div class="ct-preset" id="clientPresetBar" style="display:none;"></div>
       <div class="ct-toolbar">
         <input id="clientSearch" class="ct-search" placeholder="Filter clients…" oninput="filterClients()">
         <select id="filterStatus" onchange="renderClientTable()" class="ct-filter">
