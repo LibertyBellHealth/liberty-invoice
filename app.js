@@ -177,10 +177,10 @@ function _cwOrgBadge(cw){
 function showPage(p){
   document.querySelectorAll('.page').forEach(function(el){el.classList.remove('active');});
   document.getElementById('page-'+p).classList.add('active');
-  ['sb-home','sb-caregivers','sb-settings','sb-tasks','sb-reports','sb-caseworkers','sb-forms'].forEach(function(id){
+  ['sb-dashboard','sb-home','sb-caregivers','sb-settings','sb-tasks','sb-reports','sb-caseworkers','sb-forms'].forEach(function(id){
     var el=document.getElementById(id);if(el)el.classList.remove('active');
   });
-  var map={'home':'sb-home','caregivers':'sb-caregivers','settings':'sb-settings','tasks':'sb-tasks','reports':'sb-reports','caseworkers':'sb-caseworkers','forms':'sb-forms','form-fill':'sb-forms'};
+  var map={'dashboard':'sb-dashboard','home':'sb-home','caregivers':'sb-caregivers','settings':'sb-settings','tasks':'sb-tasks','reports':'sb-reports','caseworkers':'sb-caseworkers','forms':'sb-forms','form-fill':'sb-forms'};
   if(map[p]){var el=document.getElementById(map[p]);if(el)el.classList.add('active');}
   var db=document.getElementById('draftBadge');if(db)db.style.display='none';
 }
@@ -207,6 +207,7 @@ function buildCaregiverUrl(id){return '#/caregiver/'+encodeURIComponent(id);}
 function buildCaseworkerUrl(id){return '#/caseworker/'+encodeURIComponent(id);}
 
 function routeFromHash(){
+  if(!window.location.hash){if(typeof navDashboard==='function')navDashboard();return;}
   var hash=(window.location.hash||'').replace(/^#\/?/, '');
   if(!hash){if(typeof navHome==='function')navHome();return;}
   var parts=hash.split('/').map(decodeURIComponent);
@@ -232,6 +233,7 @@ function routeFromHash(){
     } else if(route==='caregivers'){if(typeof navCaregivers==='function')navCaregivers();}
     else if(route==='caseworkers'){if(typeof navCaseworkers==='function')navCaseworkers();}
     else if(route==='forms'){if(typeof navForms==='function')navForms();}
+    else if(route==='home'){if(typeof navDashboard==='function')navDashboard();}
     else if(route==='tasks'){if(typeof navTasks==='function')navTasks();}
     else if(route==='reports'){if(typeof navReports==='function')navReports();}
     else if(route==='settings'){if(typeof navSettings==='function')navSettings();}
@@ -242,6 +244,8 @@ window.addEventListener('hashchange',routeFromHash);
 // On a cold load the router runs before the roster downloads, so a deep link can't resolve yet. Re-run
 // it when a roster loader finishes, but only while no detail is open.
 function _restoreRouteAfterLoad(){
+  var dp=document.getElementById('page-dashboard');
+  if(dp&&dp.classList.contains('active')&&typeof renderDashboard==='function')renderDashboard();
   var h=window.location.hash||'';
   if(!h || h==='#/' || h==='#') return;
   var onDetail=(typeof activeProfileName!=='undefined'&&activeProfileName)
@@ -314,6 +318,7 @@ function navNewClient(){
 function navDetail(name,tab){
   aiTrack('ClientRecordOpened',{client:name,tab:tab||'info'});
   activeProfileName=name;var prof=getProfiles()[name];if(!prof)return;
+  _dashRemember('client',name);
   showPage('detail');
   var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
   document.getElementById('detailAvatar').textContent=ini;
@@ -555,6 +560,164 @@ function renderAttentionPanel(){
     '</div>';
   }).join('');
 }
+// ── Home dashboard ───────────────────────────────────────────
+// Read-only: counts come from the roster and tasks already in memory, and every count opens the
+// list behind it. MDHHS reassessments and carrier authorization end dates are kept apart.
+function _dashYmd(offsetDays){
+  var d=new Date(); d.setDate(d.getDate()+(offsetDays||0));
+  return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);
+}
+function dashboardData(today){
+  today=today||_dashYmd(0);
+  var t=new Date(today+'T12:00:00'); t.setDate(t.getDate()+30);
+  var soon=t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2);
+  var p=getProfiles(), cgs=getCaregivers(), cwIds={};
+  (getCaseworkers()||[]).forEach(function(c){cwIds[c.id]=1;});
+  var d={active:[],champs:0,carrier:0,onboarding:[],reassessSoon:[],reassessOverdue:[],authSoon:[],
+    authExpired:[],authMissing:[],noCaregiver:[],noCaseworker:[],renewals:[]};
+  Object.keys(p).forEach(function(k){
+    var c=p[k], st=c.clientStatus||'active';
+    if(st==='inactive')d.onboarding.push(k);
+    if(st!=='active')return;
+    d.active.push(k);
+    var carrier=isCarrierClient(c);
+    if(carrier)d.carrier++; else d.champs++;
+    if(!c.caregiverId||!cgs[c.caregiverId])d.noCaregiver.push(k);
+    if(!(c.caseworkerId&&cwIds[c.caseworkerId])&&!String(c.worker||'').trim())d.noCaseworker.push(k);
+    if(carrier){
+      var ca=c.carrierAuth;
+      if(!ca||!ca.startDate){d.authMissing.push(k);return;}
+      if(!ca.endDate)return;
+      if(ca.endDate<today)d.authExpired.push(k);
+      else{ if(ca.endDate<=soon)d.authSoon.push(k); d.renewals.push({name:k,date:ca.endDate,kind:'Authorization ends'}); }
+    } else {
+      if(!hasAuthorization(c)){d.authMissing.push(k);return;}
+      var r=_mdyToYmd((c.authorization||{}).reassessDate||'');
+      if(!r)return;
+      if(r<today)d.reassessOverdue.push(k);
+      else{ if(r<=soon)d.reassessSoon.push(k); d.renewals.push({name:k,date:r,kind:'Reassessment'}); }
+    }
+  });
+  d.renewals.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0;});
+  var open=getTodos().filter(function(x){return !x.done;});
+  d.tasksOverdue=open.filter(function(x){var u=String(x.due||'').slice(0,10);return u&&u<today;});
+  d.tasksToday=open.filter(function(x){return String(x.due||'').slice(0,10)===today;});
+  return d;
+}
+var _DASH_LISTS={
+  active:'Active clients', onboarding:'In Progress (onboarding)', reassessSoon:'MDHHS reassessment due in 30 days',
+  reassessOverdue:'MDHHS reassessment overdue', authSoon:'Carrier authorization ending in 30 days',
+  authExpired:'Carrier authorization expired', authMissing:'Active, no authorization on file',
+  noCaregiver:'Active, no caregiver assigned', noCaseworker:'Active, no caseworker or coordinator'
+};
+var _dashLast=null;
+function dashOpen(key){
+  if(key==='tasks'){navTasks();return;}
+  var d=_dashLast||dashboardData();
+  navClientsPreset(_DASH_LISTS[key]||key, d[key]||[]);
+}
+// Recently opened records: ids/keys only, names are looked up when shown.
+function _dashRemember(type,id){
+  if(!id)return;
+  try{
+    var r=JSON.parse(localStorage.getItem('lhca_recent')||'[]').filter(function(x){return !(x.t===type&&x.id===id);});
+    r.unshift({t:type,id:id}); localStorage.setItem('lhca_recent',JSON.stringify(r.slice(0,8)));
+  }catch(e){}
+}
+function _dashRecent(){
+  var out=[], p=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers()||[];
+  var list=[]; try{list=JSON.parse(localStorage.getItem('lhca_recent')||'[]');}catch(e){}
+  list.forEach(function(x){
+    if(x.t==='client'&&p[x.id])out.push({label:x.id,kind:'Client',href:buildClientUrl(x.id)});
+    else if(x.t==='caregiver'&&cgs[x.id])out.push({label:cgs[x.id].name||'Caregiver',kind:'Caregiver',href:buildCaregiverUrl(x.id)});
+    else if(x.t==='caseworker'){var c=cws.find(function(w){return w.id===x.id;});if(c)out.push({label:c.name||'Caseworker',kind:'Caseworker',href:buildCaseworkerUrl(x.id)});}
+  });
+  return out.slice(0,6);
+}
+function _dashMdy(ymd){var p=String(ymd||'').slice(0,10).split('-');return p.length===3?p[1]+'/'+p[2]+'/'+p[0]:'';}
+function dashCompleteTask(id){toggleTodo(id);renderDashboard();}
+function renderDashboard(){
+  var el=document.getElementById('dashBody'); if(!el)return;
+  var d=_dashLast=dashboardData(), today=_dashYmd(0);
+  function card(key,n,label,sub,tone){
+    var live=n>0||key==='active'||key==='onboarding';
+    return '<button type="button" class="dash-card'+(n>0&&tone?' dash-'+tone:'')+(live?'':' dash-zero')+'"'+
+      (live?' onclick="dashOpen(\''+key+'\')"':' disabled')+'>'+
+      '<span class="dash-n">'+n+'</span><span class="dash-l">'+esc(label)+'</span>'+
+      (sub?'<span class="dash-s">'+esc(sub)+'</span>':'')+'</button>';
+  }
+  var cards=
+    card('active',d.active.length,'Active clients',d.champs+' MDHHS · '+d.carrier+' carrier')+
+    card('onboarding',d.onboarding.length,'Onboarding','In Progress status')+
+    card('tasks',d.tasksOverdue.length,'Tasks overdue','','danger')+
+    card('tasks',d.tasksToday.length,'Tasks due today','','warn')+
+    card('reassessSoon',d.reassessSoon.length,'Reassessment due soon','MDHHS · next 30 days','warn')+
+    card('reassessOverdue',d.reassessOverdue.length,'Reassessment overdue','MDHHS','danger')+
+    card('authSoon',d.authSoon.length,'Authorization ending soon','Carrier · next 30 days','warn')+
+    card('authExpired',d.authExpired.length,'Authorization expired','Carrier','danger')+
+    card('authMissing',d.authMissing.length,'Authorization missing','Active clients','danger')+
+    card('noCaregiver',d.noCaregiver.length,'No caregiver','Active clients','warn')+
+    card('noCaseworker',d.noCaseworker.length,'No caseworker','Active clients','warn');
+  var pri=d.tasksOverdue.concat(d.tasksToday).sort(function(a,b){return String(a.due)<String(b.due)?-1:1;}).slice(0,6);
+  var priHtml=pri.length?pri.map(function(x){
+    var due=String(x.due||'').slice(0,10), late=due<today;
+    return '<div class="dash-row"><input type="checkbox" aria-label="Mark done: '+esc(x.text)+'" onclick="dashCompleteTask(\''+escJsAttr(x.id)+'\')">'+
+      '<span class="dash-row-main"><span class="dash-row-t">'+esc(x.text)+'</span>'+
+      (x.client?'<span class="dash-row-sub">'+esc(x.client)+'</span>':'')+'</span>'+
+      '<span class="dash-badge '+(late?'dash-badge-late':'dash-badge-today')+'">'+(late?'Overdue':'Today')+'</span></div>';
+  }).join(''):'<div class="dash-empty">Nothing overdue or due today.</div>';
+  var ren=d.renewals.slice(0,5);
+  var renHtml=ren.length?ren.map(function(r){
+    return '<a class="dash-row dash-link" href="'+esc(buildClientUrl(r.name))+'"><span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span>'+
+      '<span class="dash-row-sub">'+esc(r.kind)+'</span></span><span class="dash-date">'+_dashMdy(r.date)+'</span></a>';
+  }).join(''):'<div class="dash-empty">No upcoming reassessments or authorization end dates.</div>';
+  var rec=_dashRecent();
+  var recHtml=rec.length?rec.map(function(r){
+    return '<a class="dash-row dash-link" href="'+esc(r.href)+'"><span class="dash-row-main"><span class="dash-row-t">'+esc(r.label)+'</span>'+
+      '<span class="dash-row-sub">'+r.kind+'</span></span></a>';
+  }).join(''):'<div class="dash-empty">Records you open will show up here.</div>';
+  el.innerHTML=
+    '<div class="dash-cards">'+cards+'</div>'+
+    '<div class="dash-panels">'+
+      '<section class="dash-panel"><h2>Today’s priorities <a href="#/tasks" onclick="return navClick(event,\'#/tasks\',navTasks)">All tasks →</a></h2>'+priHtml+'</section>'+
+      '<section class="dash-panel"><h2>Upcoming renewals</h2>'+renHtml+'</section>'+
+      '<section class="dash-panel"><h2>Recently viewed</h2>'+recHtml+'</section>'+
+      '<section class="dash-panel"><h2>Quick create</h2><div class="dash-quick">'+
+        '<button class="btn btn-secondary" data-sync-disable="1" onclick="navNewClient()">+ Client</button>'+
+        '<button class="btn btn-secondary" data-sync-disable="1" onclick="dashQuick(\'caregiver\')">+ Caregiver</button>'+
+        '<button class="btn btn-secondary" data-sync-disable="1" onclick="dashQuick(\'caseworker\')">+ Caseworker</button>'+
+        '<button class="btn btn-secondary" onclick="dashQuick(\'supervisor\')">+ Supervisor</button>'+
+        '<button class="btn btn-secondary" onclick="dashQuick(\'task\')">+ Task</button>'+
+      '</div></section>'+
+    '</div>';
+}
+function dashQuick(kind){
+  if(kind==='caregiver'){navCaregivers();setTimeout(function(){if(typeof showNewCaregiverForm==='function')showNewCaregiverForm();},60);}
+  else if(kind==='caseworker'){navCaseworkers();setTimeout(function(){if(typeof showCaseworkerForm==='function')showCaseworkerForm();},60);}
+  else if(kind==='supervisor'){openSupervisorModal();}
+  else if(kind==='task'){navTasks();setTimeout(function(){var t=document.getElementById('todoText');if(t)t.focus();},60);}
+}
+function navDashboard(){
+  if(!document.getElementById('page-dashboard')){navHome();return;}
+  showPage('dashboard');bc([{l:'Home'}]);document.getElementById('topbarActions').innerHTML='';
+  unsavedChanges=false;renderDashboard();if(typeof revalidate==='function')revalidate();
+}
+// Client list narrowed to a dashboard list. Stays until cleared, so it survives opening a client
+// and coming back.
+var _clientPreset=null;
+function navClientsPreset(label,keys){
+  var m={}; (keys||[]).forEach(function(k){m[k]=1;});
+  _clientPreset={label:label,keys:m,count:(keys||[]).length};
+  if(window.location.hash==='#/')navHome(); else window.location.hash='#/';
+}
+function clearClientPreset(){_clientPreset=null;renderClientTable();}
+function _renderClientPresetBar(){
+  var bar=document.getElementById('clientPresetBar'); if(!bar)return;
+  if(!_clientPreset){bar.style.display='none';bar.innerHTML='';return;}
+  bar.style.display='flex';
+  bar.innerHTML='<span>Showing: <b>'+esc(_clientPreset.label)+'</b> ('+_clientPreset.count+')</span>'+
+    '<button type="button" class="btn btn-secondary btn-sm" onclick="clearClientPreset()">Show all clients</button>';
+}
 var bulkSelected={};
 // Sort state for the Clients table — column-header clicks toggle this
 var _clientSort={key:'name',dir:'asc'};
@@ -650,10 +813,12 @@ function renderClientTable(forceStatus){
   var cgs=getCaregivers();
   var cwsArr=getCaseworkers();
   var cwById={};cwsArr.forEach(function(c){cwById[c.id]=c;});
+  _renderClientPresetBar();
   var keys=Object.keys(profiles).filter(function(k){
     var st=profiles[k].clientStatus||'active';
     var matchStatus=filterStatus==='all'||st===filterStatus;
     var matchQ=!q||k.toLowerCase().includes(q)||(profiles[k].medicaidId||'').toLowerCase().includes(q);
+    if(_clientPreset)return !!_clientPreset.keys[k]&&matchQ;
     var matchCg=!filterCg||profiles[k].caregiverId===filterCg;
     return matchStatus&&matchQ&&matchCg;
   });
@@ -3655,6 +3820,7 @@ var activeCgId=null;
 function openCgDetail(id){
   var cg=getCaregivers()[id];if(!cg)return;
   activeCgId=id;
+  _dashRemember('caregiver',id);
   // Breadcrumb "Caregivers > [name]" with the parent clickable, matching client detail.
   bc([{l:'Caregivers',fn:navCaregivers},{l:cg.name||''}]);
   document.getElementById('cgGridView').style.display='none';
@@ -9777,6 +9943,7 @@ function openCwDetail(id){
   var cw=getCaseworkers().find(function(c){return c.id===id;});
   if(!cw)return;
   activeCwId=id;
+  _dashRemember('caseworker',id);
   // Same topbar breadcrumb pattern as Client + Caregiver detail: "Caseworkers > [name]".
   bc([{l:'Caseworkers',fn:navCaseworkers},{l:cw.name||''}]);
   document.getElementById('cwGridView').style.display='none';
@@ -10165,7 +10332,7 @@ try{initMSAL();}catch(e){console.log('MSAL init:',e);}
 renderActivityFeed();
 updateTaskBadge();
 // If the URL has a hash route (e.g. #/client/Adnan), navigate there; else default to home.
-if(window.location.hash){routeFromHash();}else{navHome();}
+if(window.location.hash){routeFromHash();}else{navDashboard();}
 
 //  SESSION 2 — FORMS TAB
 var activeFormType='';
