@@ -110,28 +110,24 @@ function aiTrack(name, props){
     <a class="sb-logo-link" href="#/home" onclick="return navClick(event, '#/home', navDashboard)" aria-label="Liberty Home Care Assistance — Home"><img class="sb-logo-img" src="logo-home-care.webp" alt="Liberty Home Care Assistance" width="1366" height="186"></a>
     <button class="sb-collapse" aria-label="Toggle sidebar" onclick="toggleSidebar()">&#9776;</button>
   </div>
-  <div class="sb-section">Navigation</div>
   <!--
     Every nav <a> uses href for right-click "Open in new tab" but ALSO an onclick that
-    programmatically navigates. Otherwise: if the current URL already matches the target
-    (e.g., you're on #/client/adnan and tap "Clients" going to #/), the browser sometimes
-    doesn't fire hashchange and the page silently ignores the click. The onclick guarantees
-    the nav runs every time; Cmd/Ctrl/Shift-click still lets the browser open a new tab.
+    programmatically navigates (the same URL doesn't always fire hashchange).
   -->
-  <a class="sb-btn" id="sb-dashboard" href="#/home" onclick="return navClick(event, '#/home', navDashboard)" style="text-decoration:none;">Home</a>
-  <a class="sb-btn active" id="sb-home" href="#/" onclick="_clientPreset=null;return navClick(event, '#/', navHome)" style="text-decoration:none;">Clients</a>
-  <a class="sb-btn" id="sb-caregivers" href="#/caregivers" onclick="return navClick(event, '#/caregivers', navCaregivers)" style="text-decoration:none;">Caregivers</a>
-  <a class="sb-btn" id="sb-caseworkers" href="#/caseworkers" onclick="return navClick(event, '#/caseworkers', navCaseworkers)" style="text-decoration:none;">Caseworkers</a>
-  <a class="sb-btn" id="sb-forms" href="#/forms" onclick="return navClick(event, '#/forms', navForms)" style="text-decoration:none;">Forms</a>
-  <a class="sb-btn" id="sb-tasks" href="#/tasks" onclick="return navClick(event, '#/tasks', navTasks)" style="text-decoration:none;">Tasks <span id="taskBadge" style="display:none;background:#B91C1C;color:#fff;border-radius:8px;padding:0 5px;font-size:10px;margin-left:4px;font-weight:700;vertical-align:middle;"></span></a>
-  <a class="sb-btn" id="sb-reports" href="#/reports" onclick="return navClick(event, '#/reports', navReports)" style="text-decoration:none;">Reports</a>
-  <hr class="sb-divider">
-  <button class="sb-btn" id="sb-monthly" onclick="openMonthlyInvModal()">Monthly Emails</button>
-  <a class="sb-btn" id="sb-settings" href="#/settings" onclick="return navClick(event, '#/settings', navSettings)" style="text-decoration:none;">Settings</a>
-  <hr class="sb-divider">
-  <!-- Sidebar quick-access client list. No section label — the page title carries
-       the "Clients" context; a duplicate label above the list read weirdly.  -->
-  <div class="sb-clients" id="sbClientList" style="margin-top:8px;"></div>
+  <div class="sb-section">Workspace</div>
+  <a class="sb-btn" id="sb-dashboard" href="#/home" onclick="return navClick(event, '#/home', navDashboard)"><svg class="si" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg><span class="sl">Home</span></a>
+  <a class="sb-btn" id="sb-tasks" href="#/tasks" onclick="return navClick(event, '#/tasks', navTasks)"><svg class="si" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12l3 3 5-6"/></svg><span class="sl">Tasks</span><span id="taskBadge" class="sb-badge" style="display:none;"></span></a>
+  <a class="sb-btn" id="sb-home" href="#/" onclick="_clientPreset=null;return navClick(event, '#/', navHome)"><svg class="si" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span class="sl">Clients</span></a>
+  <a class="sb-btn" id="sb-caregivers" href="#/caregivers" onclick="return navClick(event, '#/caregivers', navCaregivers)"><svg class="si" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg><span class="sl">Caregivers</span></a>
+  <a class="sb-btn" id="sb-caseworkers" href="#/caseworkers" onclick="return navClick(event, '#/caseworkers', navCaseworkers)"><svg class="si" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5h6v2"/></svg><span class="sl">Caseworkers &amp; Supervisors</span></a>
+  <div class="sb-section">Operations</div>
+  <a class="sb-btn" id="sb-forms" href="#/forms" onclick="return navClick(event, '#/forms', navForms)"><svg class="si" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h7"/></svg><span class="sl">Forms</span></a>
+  <button class="sb-btn" id="sb-monthly" onclick="openMonthlyInvModal()"><svg class="si" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span class="sl">Monthly Emails</span></button>
+  <a class="sb-btn" id="sb-reports" href="#/reports" onclick="return navClick(event, '#/reports', navReports)"><svg class="si" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span class="sl">Reports</span></a>
+  <div class="sb-section">Administration</div>
+  <a class="sb-btn" id="sb-settings" href="#/settings" onclick="return navClick(event, '#/settings', navSettings)"><svg class="si" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span class="sl">Settings</span></a>
+  <div class="sb-section">Recently viewed</div>
+  <div class="sb-clients" id="sbClientList"></div>
   <div class="sb-footer">
     <div id="authStatus">Not signed in</div>
     <div class="last-synced" id="lastSyncedLabel"></div>
@@ -143,15 +139,32 @@ function aiTrack(name, props){
 <div id="main" role="main">
   <div id="topbar" role="banner">
     <button id="mobileMenuBtn" style="display:none;background:none;border:none;font-size:20px;cursor:pointer;color:#222222;padding:0 8px;" onclick="toggleMobileSidebar()" aria-label="Open menu">&#9776;</button>
+    <div class="tb-search" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="globalSearch" type="search" placeholder="Search clients, caregivers, caseworkers, tasks…" autocomplete="off" aria-label="Search" aria-controls="globalResults" aria-expanded="false"
+        oninput="gsRender(this.value)" onkeydown="gsKey(event)" onfocus="if(this.value)gsRender(this.value)">
+      <div id="globalResults" class="global-results" role="listbox" style="display:none;"></div>
+    </div>
     <div class="tb-bc" id="breadcrumb"></div>
     <div class="tb-spacer"></div>
     <span class="draft-badge" id="draftBadge">● Unsaved draft</span>
     <div id="topbarActions"></div>
+    <div class="tb-new">
+      <button class="btn btn-primary" id="tbNewBtn" aria-haspopup="menu" aria-expanded="false" onclick="tbNewToggle()">+ New</button>
+      <div class="tb-new-menu" id="tbNewMenu" role="menu" style="display:none;">
+        <button role="menuitem" onclick="tbNew('client')">Client</button>
+        <button role="menuitem" onclick="tbNew('caregiver')">Caregiver</button>
+        <button role="menuitem" onclick="tbNew('caseworker')">Caseworker</button>
+        <button role="menuitem" onclick="tbNew('supervisor')">Supervisor</button>
+        <button role="menuitem" onclick="tbNew('task')">Task</button>
+      </div>
+    </div>
   </div>
 
   <!-- HOME DASHBOARD -->
   <div class="page" id="page-dashboard">
-    <div class="entity-header"><div class="titles"><h1>Home</h1></div></div>
+    <div class="entity-header"><div class="titles"><h1>Home</h1><div class="subtitle" id="dashDate"></div></div>
+      <div class="actions"><button class="btn btn-primary" data-sync-disable="1" onclick="navNewClient()">+ New client</button></div></div>
     <div id="dashBody"></div>
   </div>
 
@@ -251,6 +264,7 @@ function aiTrack(name, props){
         <div class="dh-sub detail-meta" id="detailMeta"></div>
       </div>
       <div class="dh-actions detail-actions">
+        <button class="btn btn-secondary" onclick="if(activeProfileName)addTaskForClient(activeProfileName)">+ Task</button>
         <button class="btn btn-primary" id="detailNewInvoiceBtn" onclick="navInvoice()">+ New Invoice</button>
       </div>
     </div>
@@ -671,6 +685,7 @@ function aiTrack(name, props){
         <button class="btn btn-primary" onclick="newTaskModal()">+ New Task</button>
       </div>
     </div>
+    <div class="tk-summary" id="taskSummary"></div>
     <div class="todo-panel">
       <div class="tk-tabs" id="taskTabs" role="tablist" aria-label="Task views"></div>
       <div class="tk-filters">

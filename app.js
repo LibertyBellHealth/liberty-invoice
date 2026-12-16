@@ -668,30 +668,18 @@ function navReports(){showPage('reports');bc([{l:'Reports'}]);document.getElemen
 
 //  SIDEBAR
 function toggleSidebar(){document.getElementById('sidebar').classList.toggle('collapsed');}
+// Sidebar: the last few records opened (clients, caregivers, caseworkers). The full client list
+// lives on the Clients page and in the top-bar search.
 function renderSidebarClients(){
-  var list=document.getElementById('sbClientList'),profiles=getProfiles();
-  // Active clients only in sidebar — terminated/inactive/lost stay accessible via main Clients page filter
-  var keys=Object.keys(profiles).filter(function(k){return (profiles[k].clientStatus||'active')==='active';});
-  list.innerHTML='';
-  if(!keys.length){list.innerHTML='<div style="padding:8px 14px;font-size:11px;color:#5B5B5B;">No clients yet.</div>';return;}
-  keys.slice(0,15).forEach(function(name){
-    var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
-    // Use <a href> so right-click → "Open in new tab" works natively
-    var row=document.createElement('a');
-    row.className='sb-client-row'+(name===activeProfileName?' active':'');
-    row.href=buildClientUrl(name);
-    row.style.textDecoration='none';
-    var sbDisplay=name+(profiles[name].nickname?' ('+profiles[name].nickname+')':'');
-    row.innerHTML='<div class="sb-avatar">'+ini+'</div><div class="sb-client-info"><div class="sb-client-name">'+esc(sbDisplay)+'</div><div class="sb-client-meta">'+esc(profiles[name].medicaidId||'No ID')+'</div></div>';
-    list.appendChild(row);
-  });
-  if(keys.length>15){
-    var m=document.createElement('a');
-    m.href='#/';
-    m.style.cssText='padding:5px 14px;font-size:10px;color:#5B5B5B;cursor:pointer;display:block;text-decoration:none;';
-    m.textContent='+'+(keys.length-15)+' more — view all';
-    list.appendChild(m);
-  }
+  var list=document.getElementById('sbClientList'); if(!list)return;
+  var items=(typeof _dashRecent==='function')?_dashRecent().slice(0,5):[];
+  if(!items.length){list.innerHTML='<div class="sb-empty">Records you open show up here.</div>';return;}
+  list.innerHTML=items.map(function(r){
+    var ini=String(r.label).split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
+    var act=(r.kind==='Client'&&r.label===activeProfileName)?' active':'';
+    return '<a class="sb-client-row'+act+'" href="'+esc(r.href)+'"><div class="sb-avatar">'+esc(ini)+'</div>'+
+      '<div class="sb-client-info"><div class="sb-client-name">'+esc(r.label)+'</div><div class="sb-client-meta">'+esc(r.kind)+'</div></div></a>';
+  }).join('');
 }
 
 //  HOME
@@ -823,11 +811,12 @@ var _DASH_LISTS={
   active:'Active clients', onboarding:'In Progress (onboarding)', reassessSoon:'MDHHS reassessment due in 30 days',
   reassessOverdue:'MDHHS reassessment overdue', authSoon:'Carrier authorization ending in 30 days',
   authExpired:'Carrier authorization expired', authMissing:'Active, no authorization on file',
-  noCaregiver:'Active, no caregiver assigned', noCaseworker:'Active, no caseworker or coordinator'
+  noCaregiver:'Active, no caregiver assigned', noCaseworker:'Active, no caseworker or coordinator',
+  renewSoon:'Renewal due in 30 days (MDHHS reassessment or carrier authorization)'
 };
 var _dashLast=null;
 function dashOpen(key){
-  if(key==='tasks'){navTasks();return;}
+  if(key==='tasks'){_taskView.tab='today';navTasks();return;}
   var d=_dashLast||dashboardData();
   navClientsPreset(_DASH_LISTS[key]||key, d[key]||[]);
 }
@@ -838,6 +827,7 @@ function _dashRemember(type,id){
     var r=JSON.parse(localStorage.getItem('lhca_recent')||'[]').filter(function(x){return !(x.t===type&&x.id===id);});
     r.unshift({t:type,id:id}); localStorage.setItem('lhca_recent',JSON.stringify(r.slice(0,8)));
   }catch(e){}
+  renderSidebarClients();
 }
 function _dashRecent(){
   var out=[], p=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers()||[];
@@ -851,59 +841,59 @@ function _dashRecent(){
 }
 function _dashMdy(ymd){var p=String(ymd||'').slice(0,10).split('-');return p.length===3?p[1]+'/'+p[2]+'/'+p[0]:'';}
 function dashCompleteTask(id){toggleTodo(id);renderDashboard();}
+function _initials(s){return String(s||'').split(/\s+/).map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();}
+function _daysUntil(ymd,today){
+  var a=Date.UTC(+ymd.slice(0,4),+ymd.slice(5,7)-1,+ymd.slice(8,10)), b=Date.UTC(+today.slice(0,4),+today.slice(5,7)-1,+today.slice(8,10));
+  return Math.round((a-b)/864e5);
+}
 function renderDashboard(){
   var el=document.getElementById('dashBody'); if(!el)return;
   var d=_dashLast=dashboardData(), today=_dashYmd(0);
-  function card(key,n,label,sub,tone){
-    var live=n>0||key==='active'||key==='onboarding';
-    return '<button type="button" class="dash-card'+(n>0&&tone?' dash-'+tone:'')+(live?'':' dash-zero')+'"'+
-      (live?' onclick="dashOpen(\''+key+'\')"':' disabled')+'>'+
-      '<span class="dash-n">'+n+'</span><span class="dash-l">'+esc(label)+'</span>'+
-      (sub?'<span class="dash-s">'+esc(sub)+'</span>':'')+'</button>';
+  var hd=document.getElementById('dashDate'); if(hd)hd.textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+  d.renewSoon=d.reassessSoon.concat(d.authSoon.filter(function(k){return d.reassessSoon.indexOf(k)<0;}));
+  var nTasks=d.tasksOverdue.length+d.tasksToday.length;
+  function big(key,n,label,sub,tone){
+    return '<button type="button" class="dash-big'+(n>0&&tone?' dash-'+tone:'')+'" onclick="dashOpen(\''+key+'\')">'+
+      '<span class="dash-l">'+esc(label)+'</span><span class="dash-n">'+n+'</span><span class="dash-s">'+esc(sub)+'</span></button>';
   }
   var cards=
-    card('active',d.active.length,'Active clients',d.champs+' MDHHS · '+d.carrier+' carrier')+
-    card('onboarding',d.onboarding.length,'Onboarding','In Progress status')+
-    card('tasks',d.tasksOverdue.length,'Tasks overdue','','danger')+
-    card('tasks',d.tasksToday.length,'Tasks due today','','warn')+
-    card('reassessSoon',d.reassessSoon.length,'Reassessment due soon','MDHHS · next 30 days','warn')+
-    card('reassessOverdue',d.reassessOverdue.length,'Reassessment overdue','MDHHS','danger')+
-    card('authSoon',d.authSoon.length,'Authorization ending soon','Carrier · next 30 days','warn')+
-    card('authExpired',d.authExpired.length,'Authorization expired','Carrier','danger')+
-    card('authMissing',d.authMissing.length,'Authorization missing','Active clients','danger')+
-    card('noCaregiver',d.noCaregiver.length,'No caregiver','Active clients','warn')+
-    card('noCaseworker',d.noCaseworker.length,'No caseworker','Active clients','warn');
+    big('active',d.active.length,'Active clients',d.champs+' MDHHS · '+d.carrier+' managed care')+
+    big('onboarding',d.onboarding.length,'Clients onboarding','In Progress')+
+    big('renewSoon',d.renewSoon.length,'Upcoming renewals','Next 30 days','warn')+
+    big('tasks',nTasks,'Tasks needing attention','Overdue and due today',d.tasksOverdue.length?'danger':'warn');
+  var att=[['reassessOverdue','Reassessment overdue','MDHHS','danger'],['authExpired','Authorization expired','Managed care','danger'],
+    ['authMissing','Authorization missing','Active clients','danger'],['noCaregiver','No caregiver','Active clients','warn'],
+    ['noCaseworker','No caseworker','Active clients','warn'],['reassessSoon','Reassessment due soon','MDHHS · next 30 days','warn'],
+    ['authSoon','Authorization ending soon','Managed care · next 30 days','warn']];
+  var attHtml=att.map(function(x){
+    var n=d[x[0]].length;
+    return '<button type="button" class="dash-att'+(n?'':' dash-zero')+'"'+(n?' onclick="dashOpen(\''+x[0]+'\')"':' disabled')+'>'+
+      '<span class="dash-row-main"><span class="dash-row-t">'+esc(x[1])+'</span><span class="dash-row-sub">'+esc(x[2])+'</span></span>'+
+      '<span class="dash-pill '+(n?'dash-pill-'+x[3]:'')+'">'+n+'</span></button>';
+  }).join('');
   var pri=d.tasksOverdue.concat(d.tasksToday).sort(function(a,b){return String(a.due)<String(b.due)?-1:1;}).slice(0,6);
   var priHtml=pri.length?pri.map(function(x){
     var due=String(x.due||'').slice(0,10), late=due<today;
+    var chips=(x.category?'<span class="tk-chip">'+esc(_taskCatLabel(x.category))+'</span>':'')+(x.priority==='high'?'<span class="tk-chip tk-high">High</span>':'')+
+      (x.status==='waiting'?'<span class="tk-chip tk-wait">Waiting'+(x.waitingOn?' on '+esc(x.waitingOn):'')+'</span>':'');
     return '<div class="dash-row"><input type="checkbox" aria-label="Mark done: '+esc(x.text)+'" onclick="dashCompleteTask(\''+escJsAttr(x.id)+'\')">'+
       '<span class="dash-row-main"><span class="dash-row-t">'+esc(x.text)+'</span>'+
-      (x.client?'<span class="dash-row-sub">'+esc(x.client)+'</span>':'')+'</span>'+
-      '<span class="dash-badge '+(late?'dash-badge-late':'dash-badge-today')+'">'+(late?'Overdue':'Today')+'</span></div>';
+      '<span class="dash-row-sub">'+(x.client?esc(x.client)+' · Client':'')+chips+'</span></span>'+
+      '<span class="dash-due"><b class="'+(late?'late':'today')+'">'+(late?'Overdue':'Today')+'</b>'+(late?_dashMdy(due):'')+'</span></div>';
   }).join(''):'<div class="dash-empty">Nothing overdue or due today.</div>';
-  var ren=d.renewals.slice(0,5);
+  var ren=d.renewals.slice(0,6);
   var renHtml=ren.length?ren.map(function(r){
-    return '<a class="dash-row dash-link" href="'+esc(buildClientUrl(r.name))+'"><span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span>'+
-      '<span class="dash-row-sub">'+esc(r.kind)+'</span></span><span class="dash-date">'+_dashMdy(r.date)+'</span></a>';
+    var n=_daysUntil(String(r.date).slice(0,10),today);
+    return '<a class="dash-row dash-link" href="'+esc(buildClientUrl(r.name))+'"><span class="dash-av">'+esc(_initials(r.name))+'</span>'+
+      '<span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span><span class="dash-row-sub">'+esc(r.kind==='Reassessment'?'MDHHS · Reassessment':'Managed care · Authorization ends')+'</span></span>'+
+      '<span class="dash-due"><b>'+_dashMdy(r.date)+'</b>'+(n<0?'<span class="late">'+(-n)+' days ago</span>':n+' day'+(n===1?'':'s'))+'</span></a>';
   }).join(''):'<div class="dash-empty">No upcoming reassessments or authorization end dates.</div>';
-  var rec=_dashRecent();
-  var recHtml=rec.length?rec.map(function(r){
-    return '<a class="dash-row dash-link" href="'+esc(r.href)+'"><span class="dash-row-main"><span class="dash-row-t">'+esc(r.label)+'</span>'+
-      '<span class="dash-row-sub">'+r.kind+'</span></span></a>';
-  }).join(''):'<div class="dash-empty">Records you open will show up here.</div>';
   el.innerHTML=
     '<div class="dash-cards">'+cards+'</div>'+
     '<div class="dash-panels">'+
-      '<section class="dash-panel"><h2>Today’s priorities <a href="#/tasks" onclick="return navClick(event,\'#/tasks\',navTasks)">All tasks →</a></h2>'+priHtml+'</section>'+
+      '<section class="dash-panel"><h2>Today’s priorities <a class="btn btn-secondary btn-sm" href="#/tasks" onclick="return navClick(event,\'#/tasks\',navTasks)">View all tasks</a></h2>'+priHtml+'</section>'+
       '<section class="dash-panel"><h2>Upcoming renewals</h2>'+renHtml+'</section>'+
-      '<section class="dash-panel"><h2>Recently viewed</h2>'+recHtml+'</section>'+
-      '<section class="dash-panel"><h2>Quick create</h2><div class="dash-quick">'+
-        '<button class="btn btn-secondary" data-sync-disable="1" onclick="navNewClient()">+ Client</button>'+
-        '<button class="btn btn-secondary" data-sync-disable="1" onclick="dashQuick(\'caregiver\')">+ Caregiver</button>'+
-        '<button class="btn btn-secondary" data-sync-disable="1" onclick="dashQuick(\'caseworker\')">+ Caseworker</button>'+
-        '<button class="btn btn-secondary" onclick="dashQuick(\'supervisor\')">+ Supervisor</button>'+
-        '<button class="btn btn-secondary" onclick="dashQuick(\'task\')">+ Task</button>'+
-      '</div></section>'+
+      '<section class="dash-panel dash-panel-wide"><h2>Needs attention</h2><div class="dash-att-grid">'+attHtml+'</div></section>'+
     '</div>';
 }
 function dashQuick(kind){
@@ -912,6 +902,76 @@ function dashQuick(kind){
   else if(kind==='supervisor'){openSupervisorModal();}
   else if(kind==='task'){navTasks();setTimeout(function(){var t=document.getElementById('todoText');if(t)t.focus();},60);}
 }
+// ── Top bar: global search and the + New menu ──
+function gsResults(q){
+  q=String(q||'').trim().toLowerCase(); if(q.length<2)return [];
+  var out=[], p=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers()||[], sups=getSupervisors();
+  var hit=function(){for(var i=0;i<arguments.length;i++){var v=arguments[i];if(v&&String(v).toLowerCase().indexOf(q)>=0)return true;}return false;};
+  Object.keys(p).forEach(function(n){var c=p[n];
+    if(hit(n,c.nickname,c.medicaidId,c.clientEmail)||_phoneMatch(c.phone,q)||_phoneMatch(c.homePhone,q))
+      out.push({kind:'Clients',label:n,meta:c.medicaidId||'',go:function(){navDetail(n);}});});
+  Object.keys(cgs).forEach(function(id){var g=cgs[id];
+    if(hit(g.name,g.email)||_phoneMatch(g.phone,q))out.push({kind:'Caregivers',label:g.name||'Caregiver',meta:fmtPhone(g.phone||''),go:function(){openCgDetail(id);}});});
+  cws.forEach(function(w){
+    if(hit(w.name,w.email,w.org)||_phoneMatch(w.phone,q))out.push({kind:'Caseworkers',label:w.name||'Caseworker',meta:w.org||'',go:function(){openCwDetail(w.id);}});});
+  Object.keys(sups).forEach(function(id){var s=sups[id];
+    if(hit(s.name,s.email)||_phoneMatch(s.phone,q))out.push({kind:'Supervisors',label:s.name||'Supervisor',meta:s.org||'',go:function(){openSupDetail(id);}});});
+  getTodos().forEach(function(t){
+    if(!t.done&&hit(t.text,t.note))out.push({kind:'Tasks',label:t.text,meta:t.client||'',go:function(){navTasks();_taskView.tab='open';_taskView.q=t.text;var s=document.getElementById('taskSearch');if(s)s.value=t.text;renderTodos();}});});
+  var per={}; return out.filter(function(r){per[r.kind]=(per[r.kind]||0)+1;return per[r.kind]<=5;});
+}
+var _gsList=[], _gsSel=-1;
+function gsRender(q){
+  var box=document.getElementById('globalResults'), inp=document.getElementById('globalSearch'); if(!box)return;
+  _gsList=gsResults(q); _gsSel=_gsList.length?0:-1;
+  if(String(q||'').trim().length<2){box.style.display='none';if(inp)inp.setAttribute('aria-expanded','false');return;}
+  var html='', last='';
+  _gsList.forEach(function(r,i){
+    if(r.kind!==last){html+='<div class="gr-section">'+esc(r.kind)+'</div>';last=r.kind;}
+    html+='<div class="gr-item'+(i===_gsSel?' sel':'')+'" role="option" id="gs-'+i+'" aria-selected="'+(i===_gsSel)+'" onmousedown="event.preventDefault();gsOpen('+i+')"><span class="gr-label">'+esc(r.label)+'</span><span class="gr-meta">'+esc(r.meta)+'</span></div>';
+  });
+  box.innerHTML=html||'<div class="gr-empty">No matches.</div>';
+  box.style.display='block'; if(inp)inp.setAttribute('aria-expanded','true');
+}
+function gsOpen(i){
+  var r=_gsList[i]; if(!r)return;
+  var inp=document.getElementById('globalSearch'); if(inp){inp.value='';inp.blur();}
+  document.getElementById('globalResults').style.display='none';
+  r.go();
+}
+function gsKey(e){
+  var box=document.getElementById('globalResults');
+  if(e.key==='Escape'){e.target.value='';box.style.display='none';return;}
+  if(!_gsList.length)return;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+    e.preventDefault(); _gsSel=(_gsSel+(e.key==='ArrowDown'?1:-1)+_gsList.length)%_gsList.length;
+    box.querySelectorAll('.gr-item').forEach(function(el,i){el.classList.toggle('sel',i===_gsSel);el.setAttribute('aria-selected',i===_gsSel);});
+    var s=document.getElementById('gs-'+_gsSel); if(s)s.scrollIntoView({block:'nearest'});
+  } else if(e.key==='Enter'){e.preventDefault();gsOpen(_gsSel<0?0:_gsSel);}
+}
+function tbNewToggle(force){
+  var m=document.getElementById('tbNewMenu'), b=document.getElementById('tbNewBtn'); if(!m)return;
+  var open=force!=null?force:m.style.display==='none';
+  m.style.display=open?'block':'none'; if(b)b.setAttribute('aria-expanded',String(open));
+  if(open){var f=m.querySelector('button');if(f)f.focus();}
+}
+function tbNew(kind){
+  tbNewToggle(false);
+  if(kind==='client')navNewClient();
+  else if(kind==='task')newTaskModal();
+  else dashQuick(kind);
+}
+document.addEventListener('click',function(e){
+  if(!e.target.closest)return;
+  if(!e.target.closest('.tb-new'))tbNewToggle(false);
+  if(!e.target.closest('.tb-search')){var b=document.getElementById('globalResults');if(b)b.style.display='none';}
+});
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape')tbNewToggle(false);
+  if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')&&!(document.activeElement||{}).isContentEditable){
+    var s=document.getElementById('globalSearch'); if(s){e.preventDefault();s.focus();}
+  }
+});
 function navDashboard(){
   if(!document.getElementById('page-dashboard')){navHome();return;}
   showPage('dashboard');bc([{l:'Home'}]);document.getElementById('topbarActions').innerHTML='';
@@ -966,7 +1026,7 @@ function _clientSortCompare(a,b,profiles,cgs,cwsArr){
 // ── Client-table column widths + pagination, persisted per device ──
 // Widths are % of table width (excluding the 32px checkbox column) and sum to 100, so the browser never
 // auto-expands a column.
-var _clientColDefaults={name:18,status:9,phone:14,caregiver:15,caseworker:15,county:11,lastInvoice:14};
+var _clientColDefaults={name:18,status:11,phone:13,caregiver:15,caseworker:15,county:10,lastInvoice:14};
 var _clientColumnWidths=null;
 var _clientPage=1;
 var _clientPageSize=25;
@@ -1100,8 +1160,8 @@ function renderClientTable(forceStatus){
     var hrefCl=buildClientUrl(name);
     tr.innerHTML=
       '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" '+checked+' onchange="toggleBulkClient(\''+escJsAttr(name)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
-      '<td><a href="'+hrefCl+'" class="link-plain" style="display:block;" onclick="return navClick(event,this.getAttribute(\'href\'))"><div class="ct-name">'+esc(name)+(prof.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(prof.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(prof.medicaidId||'No Medicaid ID')+' '+_programBadge(prof)+'</div></a></td>'+
-      '<td><span class="status-inline"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
+      '<td><a href="'+hrefCl+'" class="link-plain ct-namecell" onclick="return navClick(event,this.getAttribute(\'href\'))"><span class="ct-av" aria-hidden="true">'+esc(_initials(name))+'</span><span class="ct-namebox"><div class="ct-name">'+esc(name)+(prof.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(prof.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(prof.medicaidId||'No Medicaid ID')+' '+_programBadge(prof)+'</div></span></a></td>'+
+      '<td><span class="status-inline st-pill st-'+st+'"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(phone)+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cgName)+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cwName)+'</td>'+
@@ -3891,7 +3951,7 @@ function renderCaregiverGrid(){
     tr.innerHTML=
       '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" class="cg-select" data-id="'+esc(id)+'" '+checked+' onchange="toggleBulkCaregiver(\''+escJsAttr(id)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
       '<td><a href="'+hrefCg+'" class="link-plain" style="display:block;" onclick="return navClick(event,this.getAttribute(\'href\'))"><div class="ct-name">'+esc(displayName)+(cg.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(cg.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(cg.email||'No email')+'</div></a></td>'+
-      '<td><span class="status-inline"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
+      '<td><span class="status-inline st-pill st-'+st+'"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(fmtPhone(cg.phone)||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cg.emptype||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cg.hireDate||'—')+'</td>'+
@@ -5561,11 +5621,11 @@ function _taskRow(t,today,filterClient){
       '<div class="tk-title">'+esc(t.text)+chips+'</div>'+
       (t.note?'<div class="tk-note">'+esc(t.note)+'</div>':'')+
       '<div class="tk-meta">'+
-        (d?'<span class="tk-due '+d.cls+'">'+esc(d.txt)+'</span>':'')+
         (!filterClient&&t.client?'<span class="todo-link" onclick="navDetail(\''+escJsAttr(t.client)+'\')">'+esc(t.client)+'</span>':'')+
         (t.done?(t.doneAt?'<span>Completed '+esc(t.doneAt)+'</span>':''):'<span>'+esc(_taskWho(t.assignee))+'</span>')+
       '</div>'+
     '</div>'+
+    (d?'<div class="tk-due '+d.cls+'">'+esc(d.txt)+'</div>':'<div class="tk-due"></div>')+
     '<div class="tk-actions">'+
       (!t.done&&!t.assignee?'<button class="btn btn-secondary btn-sm" onclick="takeTask(\''+id+'\')" title="Assign this task to me">Take it</button>':'')+
       (!t.done?'<button class="btn btn-secondary btn-sm" onclick="editTodoTask(\''+id+'\')">Edit</button>':'')+
@@ -5597,6 +5657,12 @@ function renderTodos(filterClient){
   var cat=document.getElementById('taskFilterCategory');
   if(cat&&cat.options.length<2)cat.innerHTML='<option value="">All categories</option>'+TASK_CATEGORIES.map(function(c){return '<option value="'+c[0]+'">'+c[1]+'</option>';}).join('');
   if(cat)cat.value=v.category;
+  var sum=document.getElementById('taskSummary');
+  if(sum)sum.innerHTML=[['today','Today / Overdue'],['upcoming','Upcoming'],['waiting','Waiting'],['done','Completed']].map(function(x){
+    var n=b[x[0]].length, late=x[0]==='today'&&b.today.some(function(t){return String(t.due).slice(0,10)<today;});
+    return '<button type="button" class="tk-sum'+(v.tab===x[0]?' active':'')+'" onclick="setTaskView(\'tab\',\''+x[0]+'\')" aria-pressed="'+(v.tab===x[0])+'">'+
+      '<span class="tk-sum-l">'+x[1]+'</span><span class="tk-sum-n'+(late?' late':'')+'">'+n+'</span></button>';
+  }).join('');
   var list=document.getElementById('todoList'); if(!list)return;
   var rows=b[v.tab].filter(function(t){return _taskPasses(t,v);});
   var empty={today:'Nothing overdue or due today.',upcoming:'Nothing scheduled.',waiting:'Nothing waiting on anyone.',open:'No open tasks.',done:'Nothing completed yet.'};
@@ -5698,8 +5764,11 @@ function updateTaskBadge(){
   var overdue=getTodos().filter(function(t){
     return !t.done&&t.due&&_isOverdueYmd(t.due);
   }).length;
+  // Badge = everything needing attention today (overdue + due today); red when anything is overdue.
+  var today=_todayYmd(), due=getTodos().filter(function(t){return !t.done&&t.due&&String(t.due).slice(0,10)<=today;}).length;
   var badge=document.getElementById('taskBadge');
-  if(badge){badge.style.display=overdue?'inline':'none';badge.textContent=overdue;}
+  if(badge){badge.style.display=due?'inline-block':'none';badge.textContent=due;badge.classList.toggle('late',overdue>0);
+    badge.setAttribute('aria-label',due+' task'+(due===1?'':'s')+' due'+(overdue?', '+overdue+' overdue':''));}
 }
 
 //  WORKFLOW
