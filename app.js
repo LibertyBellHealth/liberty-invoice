@@ -157,12 +157,12 @@ function formatRate(el){
 // by id in FF_FIELDS (or a data-ff attribute). Only a value the user typed is reformatted or can
 // block a save, so legacy values are never rewritten behind anyone's back.
 var FF_FIELDS={
-  phone:['nc-phone','ei-phone','ei-home-phone','cg-phone','cgi-phone','cw-phone','cwi-phone','cw-fax','cwi-fax','sup-phone','supd-phone','ag-phone','qc-phone'],
+  phone:['nc-phone','nc-hphone','ei-phone','ei-home-phone','cg-phone','cgi-phone','cw-phone','cwi-phone','cw-fax','cwi-fax','sup-phone','supd-phone','ag-phone','qc-phone'],
   email:['nc-cemail','ei-cemail','cg-email','cgi-email','qc-email'],
   govEmail:['cw-email','cwi-email','sup-email','supd-email'],
   zip:['nc-zip','ei-zip','cg-zip','cgi-zip','cw-zip','cwi-zip','ag-zip'],
   money:['nc-rate','ei-rate','cg-pay','cgi-pay'],
-  dob:['ei-dob','cg-dob','cgi-dob'],
+  dob:['nc-dob','ei-dob','cg-dob','cgi-dob'],
   name:['nc-first','nc-middle','nc-last','nc-nickname','ei-first','ei-middle','ei-last','ei-nickname',
     'cg-first','cg-middle','cg-last','cg-nickname','cgi-first','cgi-middle','cgi-last','cgi-nickname',
     'cw-first-name','cw-middle-name','cw-last-name','cw-nickname','cwi-first','cwi-middle','cwi-last'],
@@ -525,8 +525,13 @@ document.addEventListener('click',function(e){
 
 function navNewClient(){
   showPage('new-client');bc([{l:'Clients',fn:navHome},{l:'New Client'}]);document.getElementById('topbarActions').innerHTML='';
-  ['nc-first','nc-middle','nc-last','nc-nickname','nc-program','nc-carrier','nc-member','nc-medicaid','nc-medicare','nc-rate','nc-dl','nc-ssn','nc-phone','nc-cemail','nc-street','nc-city','nc-state','nc-zip','nc-county','nc-start-date','nc-worker-search','nc-worker-val','nc-caregiver-search','nc-caregiver-val'].forEach(function(id){var e=document.getElementById(id);if(e)e.value='';});
+  ['nc-first','nc-middle','nc-last','nc-nickname','nc-program','nc-carrier','nc-member','nc-medicaid','nc-medicare','nc-rate','nc-dl','nc-ssn','nc-phone','nc-cemail','nc-street','nc-city','nc-state','nc-zip','nc-county','nc-start-date','nc-worker-search','nc-worker-val','nc-caregiver-search','nc-caregiver-val','nc-dob','nc-gender','nc-hphone','nc-lang','nc-auth-file'].forEach(function(id){var e=document.getElementById(id);if(e){e.value='';e.removeAttribute('data-ff-edited');e.classList.remove('ff-invalid');}});
+  var st=document.getElementById('nc-status');if(st)st.value='inactive';
+  var li=document.getElementById('nc-live-in');if(li)li.checked=false;
+  var later=document.querySelector('input[name="nc-auth"][value="later"]');if(later)later.checked=true;
+  _ensureLangList();
   if(typeof ncProgramToggle==='function')ncProgramToggle();   // re-hide carrier fields until a program is chosen
+  _icStep=1;icRender();
   var drop=document.getElementById('nc-worker-drop');if(drop)drop.style.display='none';
   var cgDrop=document.getElementById('nc-caregiver-drop');if(cgDrop)cgDrop.style.display='none';
 }
@@ -1544,6 +1549,10 @@ function renderInfoPane(){
     _selOpts([['','—'],['Male','Male'],['Female','Female']],gv)+
   '</select>';
   g.appendChild(dGender);
+  _ensureLangList();
+  var dLang=document.createElement('div');dLang.className='info-field';
+  dLang.innerHTML='<label for="ei-lang">Preferred Language</label><input id="ei-lang" list="lang-list" maxlength="60" autocomplete="off" placeholder="Type to search" value="'+esc(prof.preferredLanguage||'')+'" oninput="unsavedChanges=true;" onblur="langNormalize(this)">';
+  g.appendChild(dLang);
   // Hourly Rate: numeric-guarded (formatRate) like caregiver pay, so it can't hold
   // free text (defense-in-depth alongside the esc() on the overview render).
   var dRate=document.createElement('div');dRate.className='info-field';
@@ -2061,6 +2070,7 @@ function saveClientInfo(){
   if(_prevProgram==='carrier'&&rec.program!=='carrier'){ rec.carrier=''; rec.memberId=''; }
   var dobEl=document.getElementById('ei-dob');if(dobEl)rec.dob=dobEl.value||'';
   var genderEl=document.getElementById('ei-gender');if(genderEl)rec.gender=genderEl.value||'';
+  var langEl=document.getElementById('ei-lang');if(langEl)rec.preferredLanguage=langNormalize(langEl);
   rec.hourlyRate=document.getElementById('ei-rate').value;
   var dlEl=document.getElementById('ei-dl');if(dlEl)rec.driversLicense=dlEl.value;
   var ssnEl=document.getElementById('ei-ssn');if(ssnEl)rec.ssn=ssnEl.value;
@@ -3757,6 +3767,12 @@ function ncProgramToggle(){
   var cw=document.getElementById('nc-carrier-wrap'), mw=document.getElementById('nc-member-wrap');
   if(cw)cw.style.display=show?'':'none';
   if(mw)mw.style.display=show?'':'none';
+  var iw=document.getElementById('nc-auth-import-wrap'),ml=document.getElementById('nc-auth-manual-label');
+  if(iw)iw.style.display=show?'none':'';
+  if(ml)ml.textContent=show?'Enter the weekly unit schedule by hand':'Enter it by hand';
+  if(show){var imp=document.querySelector('input[name="nc-auth"][value="import"]');
+    if(imp&&imp.checked){imp.checked=false;var l=document.querySelector('input[name="nc-auth"][value="later"]');if(l)l.checked=true;}}
+  if(typeof icAuthChoice==='function')icAuthChoice();
 }
 // Same show/hide for the client EDIT form (ei-*): carrier + member appear only for a Carrier client.
 function eiProgramToggle(){
@@ -3814,8 +3830,138 @@ function _doCreateClient(name,first,middle,last,nickname){
   p[name].liveIn=document.getElementById('nc-live-in').checked;
   p[name].startDate=document.getElementById('nc-start-date').value||'';
   p[name].clientStatus=document.getElementById('nc-status').value||'active';
+  p[name].dob=(document.getElementById('nc-dob')||{}).value||'';
+  p[name].gender=(document.getElementById('nc-gender')||{}).value||'';
+  p[name].homePhone=((document.getElementById('nc-hphone')||{}).value||'').trim();
+  p[name].preferredLanguage=langNormalize(document.getElementById('nc-lang'));
   p[name].hasComplex=false;if(!p[name].tasks)p[name].tasks=captureStates();
-  saveProfilesLS(p);saveProfileSP(name,p[name]);logActivity('client','New client added: '+name);navDetail(name);
+  var authPick=_icAuthPick(), authFile=((document.getElementById('nc-auth-file')||{}).files||[])[0];
+  saveProfilesLS(p);saveProfileSP(name,p[name]);logActivity('client','New client added: '+name);
+  if(authPick==='manual'){navDetail(name,'auth');renderAuthPane(true);}
+  else if(authPick==='import'&&authFile&&!isCarrierClient(p[name])){
+    navDetail(name,'auth');
+    if(_dhsReady())handleDhsImport({files:[authFile]});
+    else showAlert('The PDF reader is still loading. Use “Import DHS-1210” on this tab in a moment.');
+  }
+  else navDetail(name);
+}
+
+// ── Unified intake: 5 steps over the one new-client form ──
+var _icStep=1;
+function _icDate(ymd){var m=String(ymd||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?m[2]+'/'+m[3]+'/'+m[1]:String(ymd||'');}
+function _icAuthPick(){var r=document.querySelector('input[name="nc-auth"]:checked');return r?r.value:'later';}
+function icAuthChoice(){
+  var w=document.getElementById('nc-auth-file-wrap');if(w)w.style.display=_icAuthPick()==='import'?'':'none';
+}
+// Returns an error message for step n, or '' when it can move on.
+function _icStepError(n){
+  var v=function(id){return ((document.getElementById(id)||{}).value||'').trim();};
+  var root=document.querySelector('.ic-step[data-step="'+n+'"]');
+  if(root&&!ffCheck('nc-',root))return 'fix';
+  if(n===1&&(!v('nc-first')||!v('nc-last')))return 'First Name and Last Name are required.';
+  if(n===2&&!v('nc-program'))return 'Please choose a Program — MDHHS (CHAMPS) or Carrier (Managed Care) — for this client.';
+  if(n===3&&v('nc-status')==='active'){
+    if(v('nc-program')!=='carrier')return 'A new MDHHS client starts as “In Progress”. Import the DHS-1210 to make them Active.';
+    if(!v('nc-start-date'))return 'Service Start Date is required when the status is Active.';
+  }
+  if(n===4&&_icAuthPick()==='import'&&!((document.getElementById('nc-auth-file')||{}).files||[]).length)
+    return 'Choose the DHS-1210 file, or pick “Add it later”.';
+  return '';
+}
+function icGo(n){
+  if(n<1||n>5)return;
+  // Moving forward checks every step being passed, so jumping ahead can't skip a required field.
+  for(var k=_icStep;k<n;k++){
+    var err=_icStepError(k);
+    if(err){_icStep=k;icRender();if(err!=='fix')showAlert(err);return;}
+  }
+  _icStep=n;icRender();
+}
+function icRender(){
+  document.querySelectorAll('.ic-step').forEach(function(el){el.classList.toggle('active',+el.dataset.step===_icStep);});
+  document.querySelectorAll('#icSteps li').forEach(function(li){
+    var k=+li.dataset.step;li.classList.toggle('current',k===_icStep);li.classList.toggle('done',k<_icStep);
+    var b=li.querySelector('button');if(b){if(k===_icStep)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');}
+  });
+  var show=function(id,on){var e=document.getElementById(id);if(e)e.style.display=on?'':'none';};
+  show('icBack',_icStep>1);show('icNext',_icStep<5);show('icCreate',_icStep===5);
+  if(_icStep===5)icRenderReview();
+}
+// Possible duplicates of a new client: same name, Medicaid ID, phone, or last name + date of birth.
+function icFindDupes(profiles,rec){
+  var out=[],nm=(rec.firstName+' '+rec.lastName).trim().toLowerCase();
+  var ph=[phoneDigits(rec.phone),phoneDigits(rec.homePhone)].filter(function(d){return d.length===10;});
+  Object.keys(profiles).forEach(function(k){
+    var c=profiles[k]||{},why=[];
+    if(k.toLowerCase()===nm)why.push('same name');
+    if(rec.medicaidId&&String(c.medicaidId||'').trim().toLowerCase()===rec.medicaidId.toLowerCase())why.push('same Medicaid ID');
+    if(ph.length&&[phoneDigits(c.phone),phoneDigits(c.homePhone)].some(function(d){return ph.indexOf(d)>=0;}))why.push('same phone');
+    if(rec.dob&&c.dob===rec.dob&&String(c.lastName||'').toLowerCase()===rec.lastName.toLowerCase())why.push('same last name and birth date');
+    if(why.length)out.push({name:k,why:why});
+  });
+  return out;
+}
+function _icRec(){
+  var v=function(id){return ((document.getElementById(id)||{}).value||'').trim();};
+  return {firstName:v('nc-first'),middleName:v('nc-middle'),lastName:v('nc-last'),nickname:v('nc-nickname'),
+    dob:v('nc-dob'),gender:v('nc-gender'),phone:v('nc-phone'),homePhone:v('nc-hphone'),clientEmail:v('nc-cemail'),
+    preferredLanguage:v('nc-lang'),street:v('nc-street'),city:v('nc-city'),state:v('nc-state'),zip:v('nc-zip'),county:v('nc-county'),
+    program:v('nc-program'),carrier:v('nc-carrier'),memberId:v('nc-member'),medicaidId:v('nc-medicaid'),medicare:v('nc-medicare'),
+    caregiver:v('nc-caregiver-val')?v('nc-caregiver-search'):'',caseworker:v('nc-worker-val')?v('nc-worker-search'):'',
+    startDate:v('nc-start-date'),status:v('nc-status')||'inactive',auth:_icAuthPick()};
+}
+// Information still missing after creation. Not blockers — a client can be created without paperwork.
+function icOutstanding(r){
+  var carrier=r.program==='carrier',out=[];
+  if(!r.dob)out.push('Date of birth');
+  if(!r.phone&&!r.homePhone)out.push('Phone number');
+  if(!r.street||!r.zip)out.push('Address');
+  if(carrier&&!r.carrier)out.push('Carrier');
+  if(carrier&&!r.memberId)out.push('Carrier member #');
+  if(!carrier&&!r.medicaidId)out.push('Medicaid ID');
+  if(!r.caregiver)out.push('Caregiver');
+  if(!r.caseworker)out.push('Caseworker');
+  if(!r.startDate)out.push('Service start date');
+  if(r.auth==='later')out.push(carrier?'Authorization schedule':'DHS-1210 authorization');
+  return out;
+}
+function icRenderReview(){
+  var r=_icRec(),e=esc;
+  var row=function(l,v){return '<div class="ic-kv"><span>'+l+'</span><b>'+(v?e(v):'<span class="ic-none">—</span>')+'</b></div>';};
+  var sec=function(t,step,body){return '<div class="ic-rsec"><div class="ic-rhead">'+t+' <a href="#" onclick="icGo('+step+');return false;">Edit</a></div>'+body+'</div>';};
+  var addr=[r.street,[r.city,r.state].filter(Boolean).join(', '),r.zip].filter(Boolean).join(' ');
+  var prog=r.program==='carrier'?'Carrier'+(r.carrier?' — '+r.carrier:''):(r.program==='champs'?'MDHHS (CHAMPS)':'');
+  var authTxt={import:'Upload DHS-1210 after creating',manual:'Enter by hand after creating',later:'Add later'}[r.auth];
+  var html=sec('Client',1,row('Name',[r.firstName,r.middleName,r.lastName].filter(Boolean).join(' ')+(r.nickname?' ('+r.nickname+')':''))+
+      row('Date of birth',r.dob?_icDate(r.dob):'')+row('Phone',[r.phone,r.homePhone].filter(Boolean).join(' · '))+
+      row('Email',r.clientEmail)+row('Preferred language',r.preferredLanguage)+row('Address',addr))+
+    sec('Coverage',2,row('Program',prog)+(r.program==='carrier'?row('Member #',r.memberId):'')+row('Medicaid ID',r.medicaidId)+row('Medicare #',r.medicare))+
+    sec('Care team',3,row('Caregiver',r.caregiver)+row('Caseworker',r.caseworker)+row('Service start',r.startDate?_icDate(r.startDate):'')+row('Status',clientStatusLabel(r.status)))+
+    sec('Authorization',4,row('Plan',authTxt));
+  var miss=icOutstanding(r);
+  if(miss.length)html+='<div class="ic-missing"><b>Still needed later</b> (you can create the client now)<ul>'+miss.map(function(m){return '<li>'+e(m)+'</li>';}).join('')+'</ul></div>';
+  document.getElementById('icReview').innerHTML=html;
+  var d=icFindDupes(getProfiles(),r);
+  document.getElementById('icDupes').innerHTML=d.length?'<div class="ic-dupes"><b>This may already be in the CRM:</b><ul>'+
+    d.map(function(x){return '<li>'+e(x.name)+' — '+e(x.why.join(', '))+'</li>';}).join('')+'</ul>Check before creating a second record.</div>':'';
+}
+
+// ── Preferred Language (searchable; free text allowed for anything not listed) ──
+var LANGUAGES=['English','Spanish','Arabic','Chaldean (Neo-Aramaic)','Bengali','Albanian','Polish','Ukrainian','Russian',
+  'Romanian','Serbian','Bosnian','Macedonian','Greek','Italian','Armenian','Chinese (Mandarin)','Chinese (Cantonese)',
+  'Vietnamese','Korean','Japanese','Tagalog','Hmong','Burmese','Karen','Nepali','Hindi','Urdu','Punjabi','Gujarati',
+  'Telugu','Tamil','Farsi (Persian)','Somali','Swahili','French','Haitian Creole','German','Portuguese',
+  'American Sign Language (ASL)','Other'];
+function _ensureLangList(){
+  var dl=document.getElementById('lang-list');if(!dl||dl.options.length)return;
+  dl.innerHTML=LANGUAGES.map(function(l){return '<option value="'+esc(l)+'">';}).join('');
+}
+// Snap a typed value onto the list's spelling ("spanish" → "Spanish"); returns the value.
+function langNormalize(el){
+  if(!el)return '';
+  var v=String(el.value||'').trim(),lv=v.toLowerCase();
+  for(var i=0;i<LANGUAGES.length;i++){var L=LANGUAGES[i];if(L.toLowerCase()===lv||L.toLowerCase().split(' (')[0]===lv){v=L;break;}}
+  el.value=v;return v;
 }
 
 //  CAREGIVERS
@@ -6458,6 +6604,7 @@ function exportClientsXLSX(){
     return {
       'Client Name':name,
       'First Name':p.firstName||'','Last Name':p.lastName||'','Middle':p.middleName||'','Nickname':p.nickname||'',
+      'Preferred Language':p.preferredLanguage||'',
       'Medicaid ID':p.medicaidId||'',
       'Status':clientStatusLabel(p.clientStatus||'active'),   // was p.status — never set, so every row exported as "active"
       'Hourly Pay Rate':p.hourlyRate||'',
@@ -8787,7 +8934,7 @@ function loadProfilesAPI() {
           street: c.street || '', city: c.city || '', state: c.state || '',
           zip: c.zip || '', county: c.county || '',
           phone: c.phone || '', homePhone: c.home_phone || '', clientEmail: c.client_email || '', caregiverId: c.caregiver_id || '',
-          dob: c.dob || '', gender: c.gender || '',
+          dob: c.dob || '', gender: c.gender || '', preferredLanguage: c.preferred_language || '',
           driversLicense: c.drivers_license || '', ssn: c.ssn || '',
           startDate: c.start_date || '', liveIn: !!c.live_in,
           clientStatus: c.client_status || 'active', hasComplex: !!c.has_complex,
@@ -8846,7 +8993,7 @@ function saveProfileSP(name, data, quiet) {
     zip: data.zip || '', county: data.county || '',
     phone: data.phone || '', home_phone: data.homePhone || '', client_email: data.clientEmail || '', caregiver_id: data.caregiverId || '',
     client_status: data.clientStatus || 'active', has_complex: data.hasComplex ? 1 : 0,
-    dob: data.dob || '', gender: data.gender || '',
+    dob: data.dob || '', gender: data.gender || '', preferred_language: data.preferredLanguage || '',
     drivers_license: data.driversLicense || '', ssn: data.ssn || '',
     start_date: data.startDate || '', live_in: data.liveIn ? 1 : 0,
     client_notes: data.clientNotes || '',
@@ -8997,7 +9144,7 @@ function _clientSig(d) {
     d.zip||'', d.county||'', d.phone||'', d.homePhone||'', d.clientEmail||'', d.caregiverId||'',
     d.clientStatus||'active', d.hasComplex?1:0, d.dob||'', d.gender||'', d.driversLicense||'',
     d.ssn||'', d.startDate||'', d.liveIn?1:0, d.clientNotes||'',
-    d.program||'', d.carrier||'', d.memberId||'',
+    d.program||'', d.carrier||'', d.memberId||'', d.preferredLanguage||'',
     d.authorization?JSON.stringify(d.authorization):'',
     d.carrierAuth?JSON.stringify(d.carrierAuth):'',
   ]);

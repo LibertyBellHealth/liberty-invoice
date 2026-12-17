@@ -302,84 +302,139 @@ function aiTrack(name, props){
   <!-- NEW CLIENT -->
   <div class="page" id="page-new-client">
     <div class="home-title" style="margin-bottom:4px;">New Client</div>
-    <div class="page-subtitle">Fill in the details. Everything can be edited later from their profile.</div>
-    <div class="form-card" style="max-width:620px;">
-      <div class="ff-row" id="nc-program-row" style="grid-template-columns:1fr 1fr 1fr;background:#F3F3F3;border:1px solid #FDFDEF;border-radius:8px;padding:12px;margin-bottom:12px;">
-        <div class="ff"><label for="nc-program">Program *</label>
-          <select id="nc-program" onchange="ncProgramToggle()">
-            <option value="" selected>— Select —</option>
-            <option value="champs">MDHHS (CHAMPS)</option>
-            <option value="carrier">Carrier (Managed Care)</option>
-          </select>
+    <div class="page-subtitle">Only the name and program are needed now. Everything else can wait until the paperwork arrives.</div>
+    <ol class="ic-steps" id="icSteps">
+      <li data-step="1"><button type="button" onclick="icGo(1)"><span class="ic-num">1</span>Client info</button></li>
+      <li data-step="2"><button type="button" onclick="icGo(2)"><span class="ic-num">2</span>Coverage</button></li>
+      <li data-step="3"><button type="button" onclick="icGo(3)"><span class="ic-num">3</span>Care team</button></li>
+      <li data-step="4"><button type="button" onclick="icGo(4)"><span class="ic-num">4</span>Authorization</button></li>
+      <li data-step="5"><button type="button" onclick="icGo(5)"><span class="ic-num">5</span>Review</button></li>
+    </ol>
+    <div class="form-card ic-card">
+      <!-- Step 1: client information -->
+      <div class="ic-step" data-step="1">
+        <div class="ic-head">Client information</div>
+        <div class="ff-row" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="ff"><label for="nc-first">First Name *</label><input id="nc-first" placeholder="First name" maxlength="40"></div>
+          <div class="ff"><label for="nc-middle">Middle Name</label><input id="nc-middle" placeholder="Middle" maxlength="40"></div>
+          <div class="ff"><label for="nc-last">Last Name *</label><input id="nc-last" placeholder="Last name" maxlength="40"></div>
         </div>
-        <div class="ff" id="nc-carrier-wrap" style="display:none;"><label for="nc-carrier">Carrier</label>
-          <select id="nc-carrier">
-            <option value="">— Select carrier —</option>
-            <option>Humana</option><option>Priority Health</option><option>Aetna</option>
-            <option>UnitedHealthcare</option><option>HAP</option><option>Molina</option>
-            <option>Meridian</option><option>Other</option>
-          </select>
+        <div class="ff-row" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="ff"><label for="nc-nickname">Nickname / Goes By</label><input id="nc-nickname" placeholder="Optional" maxlength="40"></div>
+          <div class="ff"><label for="nc-dob">Date of Birth</label><input id="nc-dob" type="date"></div>
+          <div class="ff"><label for="nc-gender">Gender</label><select id="nc-gender"><option value="">—</option><option>Male</option><option>Female</option></select></div>
         </div>
-        <div class="ff" id="nc-member-wrap" style="display:none;"><label for="nc-member">Member #</label><input id="nc-member" placeholder="Plan member #" maxlength="50"></div>
-      </div>
-      <div class="ff-row" style="grid-template-columns:1fr 1fr 1fr;">
-        <div class="ff"><label for="nc-first">First Name *</label><input id="nc-first" placeholder="First name" maxlength="40"></div>
-        <div class="ff"><label for="nc-middle">Middle Name</label><input id="nc-middle" placeholder="Middle" maxlength="40"></div>
-        <div class="ff"><label for="nc-last">Last Name *</label><input id="nc-last" placeholder="Last name" maxlength="40"></div>
-      </div>
-      <div class="ff-row">
-        <div class="ff"><label for="nc-nickname">Nickname / Goes By</label><input id="nc-nickname" placeholder="Optional" maxlength="40"></div>
-        <div class="ff"><label for="nc-status">Status</label>
-          <select id="nc-status"><option value="inactive" selected>In Progress</option><option value="active">Active</option><option value="lost">Lost</option><option value="terminated">Terminated</option></select>
+        <div class="ff-row" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="ff"><label for="nc-phone">Phone #</label><input id="nc-phone" placeholder="(555) 555-5555" maxlength="20"></div>
+          <div class="ff"><label for="nc-hphone">Home Phone</label><input id="nc-hphone" placeholder="(555) 555-5555" maxlength="20"></div>
+          <div class="ff"><label for="nc-cemail">Client Email</label><input id="nc-cemail" placeholder="client@email.com" maxlength="80"></div>
         </div>
-      </div>
-      <div class="ff-row">
-        <div class="ff"><label for="nc-medicaid">Medicaid ID</label><input id="nc-medicaid" placeholder="Medicaid ID" maxlength="20"></div>
-        <div class="ff"><label for="nc-medicare">Medicare #</label><input id="nc-medicare" placeholder="Medicare # (MBI)" maxlength="20"></div>
-        <div class="ff"><label for="nc-rate">Hourly Rate</label><input id="nc-rate" placeholder="0.00" maxlength="10" inputmode="decimal" oninput="formatRate(this)"></div>
-      </div>
-      <div class="ff-row">
-        <div class="ff"><label for="nc-dl">Driver's License #</label><input id="nc-dl" placeholder="DL number" maxlength="40"></div>
-        <div class="ff"><label for="nc-ssn">Social Security #</label>
-          <input id="nc-ssn" type="password" placeholder="XXX-XX-XXXX" maxlength="11" autocomplete="off" oninput="formatSSN(this)" onfocus="this.type='text'" onblur="this.type='password'"></div>
-      </div>
-      <div class="ff-row">
-        <div class="ff"><label for="nc-phone">Phone #</label><input id="nc-phone" placeholder="(555) 555-5555" maxlength="20"></div>
-        <div class="ff"><label for="nc-cemail">Client Email</label><input id="nc-cemail" placeholder="client@email.com" maxlength="80"></div>
-      </div>
-      <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;">Address</div>
-      <div class="ff"><label for="nc-street">Street</label><input id="nc-street" placeholder="Street address" maxlength="120"></div>
-      <div class="ff-row">
-        <div class="ff"><label for="nc-zip">ZIP</label><input id="nc-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('nc-zip','nc-city','nc-state','nc-county')"></div>
-        <div class="ff"><label for="nc-city">City</label><input id="nc-city" placeholder="City" maxlength="60"></div>
-      </div>
-      <div class="ff-row">
-        <div class="ff"><label for="nc-state">State</label><input id="nc-state" placeholder="MI" maxlength="30"></div>
-        <div class="ff"><label for="nc-county">County</label><input id="nc-county" placeholder="County" maxlength="60"></div>
-      </div>
-      <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;">Assignments</div>
-      <div class="ff"><label for="nc-start-date">Service Start Date <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(prevents "missing invoice" warnings for months before this date)</span></label><input id="nc-start-date" type="date"></div>
-      <div class="ff-row">
-        <div class="ff" style="position:relative;"><label for="nc-caregiver-search">Assigned Caregiver</label>
-          <input id="nc-caregiver-search" placeholder="Click to browse, or type to search…" maxlength="80" autocomplete="off" oninput="cgSearch(this,'nc-caregiver-val','nc-caregiver-drop')" onfocus="cgSearch(this,'nc-caregiver-val','nc-caregiver-drop')" onblur="setTimeout(function(){var d=document.getElementById('nc-caregiver-drop');if(d)d.style.display='none';},200)">
-          <input type="hidden" id="nc-caregiver-val">
-          <div id="nc-caregiver-drop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #C8C8C8;border-radius:0 0 6px 6px;z-index:200;max-height:180px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,0.1);"></div>
+        <div class="ff-row">
+          <div class="ff"><label for="nc-lang">Preferred Language</label><input id="nc-lang" list="lang-list" placeholder="Type to search, or leave blank" maxlength="60" autocomplete="off" onblur="langNormalize(this)"></div>
+          <div class="ff"></div>
         </div>
-        <div class="ff" style="display:flex;align-items:flex-end;padding-bottom:8px;">
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;"><input type="checkbox" id="nc-live-in" style="width:14px;height:14px;cursor:pointer;"> Live-In Caregiver</label>
+        <div class="ic-sub">Address</div>
+        <div class="ff"><label for="nc-street">Street</label><input id="nc-street" placeholder="Street address" maxlength="120"></div>
+        <div class="ff-row">
+          <div class="ff"><label for="nc-zip">ZIP</label><input id="nc-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('nc-zip','nc-city','nc-state','nc-county')"></div>
+          <div class="ff"><label for="nc-city">City</label><input id="nc-city" placeholder="City" maxlength="60"></div>
+        </div>
+        <div class="ff-row">
+          <div class="ff"><label for="nc-state">State</label><input id="nc-state" placeholder="MI" maxlength="30"></div>
+          <div class="ff"><label for="nc-county">County</label><input id="nc-county" placeholder="County" maxlength="60"></div>
+        </div>
+        <div class="ic-sub">Identification <span class="ic-opt">(optional)</span></div>
+        <div class="ff-row">
+          <div class="ff"><label for="nc-dl">Driver's License #</label><input id="nc-dl" placeholder="DL number" maxlength="40"></div>
+          <div class="ff"><label for="nc-ssn">Social Security #</label>
+            <input id="nc-ssn" type="password" placeholder="XXX-XX-XXXX" maxlength="11" autocomplete="off" oninput="formatSSN(this)" onfocus="this.type='text'" onblur="this.type='password'"></div>
         </div>
       </div>
-      <div class="ff" style="position:relative;">
-        <label for="nc-worker-search">Caseworker</label>
-        <input id="nc-worker-search" placeholder="Click to browse, or type to search…" maxlength="80" autocomplete="off" oninput="cwSearch(this,'nc-worker-val','nc-worker-drop')" onfocus="cwSearch(this,'nc-worker-val','nc-worker-drop')" onblur="setTimeout(function(){var d=document.getElementById('nc-worker-drop');if(d)d.style.display='none';},200)">
-        <input type="hidden" id="nc-worker-val">
-        <div id="nc-worker-drop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #C8C8C8;border-radius:0 0 6px 6px;z-index:200;max-height:180px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,0.1);"></div>
+
+      <!-- Step 2: coverage -->
+      <div class="ic-step" data-step="2">
+        <div class="ic-head">Coverage</div>
+        <div class="ff-row" id="nc-program-row" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="ff"><label for="nc-program">Program *</label>
+            <select id="nc-program" onchange="ncProgramToggle()">
+              <option value="" selected>— Select —</option>
+              <option value="champs">MDHHS (CHAMPS)</option>
+              <option value="carrier">Carrier (Managed Care)</option>
+            </select>
+          </div>
+          <div class="ff" id="nc-carrier-wrap" style="display:none;"><label for="nc-carrier">Carrier</label>
+            <select id="nc-carrier">
+              <option value="">— Select carrier —</option>
+              <option>Humana</option><option>Priority Health</option><option>Aetna</option>
+              <option>UnitedHealthcare</option><option>HAP</option><option>Molina</option>
+              <option>Meridian</option><option>Other</option>
+            </select>
+          </div>
+          <div class="ff" id="nc-member-wrap" style="display:none;"><label for="nc-member">Member #</label><input id="nc-member" placeholder="Plan member #" maxlength="50"></div>
+        </div>
+        <div class="ff-row" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="ff"><label for="nc-medicaid">Medicaid ID</label><input id="nc-medicaid" placeholder="Medicaid ID" maxlength="20"></div>
+          <div class="ff"><label for="nc-medicare">Medicare #</label><input id="nc-medicare" placeholder="Medicare # (MBI)" maxlength="20"></div>
+          <div class="ff"><label for="nc-rate">Hourly Rate</label><input id="nc-rate" placeholder="0.00" maxlength="10" inputmode="decimal" oninput="formatRate(this)"></div>
+        </div>
       </div>
-      <div class="form-actions">
-        <button class="btn btn-primary" onclick="createClient()">Save Client</button>
+
+      <!-- Step 3: care team -->
+      <div class="ic-step" data-step="3">
+        <div class="ic-head">Care team</div>
+        <div class="ic-hint">Pick someone already in the CRM, type a new name to add them, or leave it blank to assign later.</div>
+        <div class="ff-row">
+          <div class="ff" style="position:relative;"><label for="nc-caregiver-search">Assigned Caregiver</label>
+            <input id="nc-caregiver-search" placeholder="Click to browse, or type to search…" maxlength="80" autocomplete="off" oninput="cgSearch(this,'nc-caregiver-val','nc-caregiver-drop')" onfocus="cgSearch(this,'nc-caregiver-val','nc-caregiver-drop')" onblur="setTimeout(function(){var d=document.getElementById('nc-caregiver-drop');if(d)d.style.display='none';},200)">
+            <input type="hidden" id="nc-caregiver-val">
+            <div id="nc-caregiver-drop" class="ic-drop" style="display:none;"></div>
+          </div>
+          <div class="ff" style="display:flex;align-items:flex-end;padding-bottom:8px;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;"><input type="checkbox" id="nc-live-in" style="width:14px;height:14px;cursor:pointer;"> Live-In Caregiver</label>
+          </div>
+        </div>
+        <div class="ff" style="position:relative;">
+          <label for="nc-worker-search">Caseworker</label>
+          <input id="nc-worker-search" placeholder="Click to browse, or type to search…" maxlength="80" autocomplete="off" oninput="cwSearch(this,'nc-worker-val','nc-worker-drop')" onfocus="cwSearch(this,'nc-worker-val','nc-worker-drop')" onblur="setTimeout(function(){var d=document.getElementById('nc-worker-drop');if(d)d.style.display='none';},200)">
+          <input type="hidden" id="nc-worker-val">
+          <div id="nc-worker-drop" class="ic-drop" style="display:none;"></div>
+        </div>
+        <div class="ic-hint" style="margin-top:-4px;">The supervisor comes from the caseworker's own record.</div>
+        <div class="ff-row">
+          <div class="ff"><label for="nc-start-date">Service Start Date</label><input id="nc-start-date" type="date"></div>
+          <div class="ff"><label for="nc-status">Status</label>
+            <select id="nc-status"><option value="inactive" selected>In Progress</option><option value="active">Active</option><option value="lost">Lost</option><option value="terminated">Terminated</option></select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 4: authorization -->
+      <div class="ic-step" data-step="4">
+        <div class="ic-head">Authorization</div>
+        <div class="ic-choices" id="nc-auth-choices">
+          <label class="ic-choice" id="nc-auth-import-wrap"><input type="radio" name="nc-auth" value="import" onchange="icAuthChoice()"> <span><b>Upload the DHS-1210 / MDHHS-6064</b><br><small>It's read right after the client is created, and you review it before it saves.</small></span></label>
+          <div class="ff" id="nc-auth-file-wrap" style="display:none;margin:-4px 0 8px 26px;"><input type="file" id="nc-auth-file" accept="application/pdf,image/*"></div>
+          <label class="ic-choice"><input type="radio" name="nc-auth" value="manual" onchange="icAuthChoice()"> <span><b id="nc-auth-manual-label">Enter it by hand</b><br><small>Opens the Authorization tab right after the client is created.</small></span></label>
+          <label class="ic-choice"><input type="radio" name="nc-auth" value="later" checked onchange="icAuthChoice()"> <span><b>Add it later</b><br><small>A task reminds you once the client is Active without one.</small></span></label>
+        </div>
+      </div>
+
+      <!-- Step 5: review -->
+      <div class="ic-step" data-step="5">
+        <div class="ic-head">Review &amp; create</div>
+        <div id="icDupes"></div>
+        <div id="icReview"></div>
+      </div>
+
+      <div class="form-actions ic-actions">
+        <button class="btn btn-secondary" id="icBack" onclick="icGo(_icStep-1)">Back</button>
+        <span style="flex:1;"></span>
         <button class="btn btn-secondary" onclick="navHome()">Cancel</button>
+        <button class="btn btn-primary" id="icNext" onclick="icGo(_icStep+1)">Next</button>
+        <button class="btn btn-primary" id="icCreate" onclick="createClient()" style="display:none;">Create client</button>
       </div>
     </div>
+    <datalist id="lang-list"></datalist>
   </div>
 
   <!-- CAREGIVERS PAGE -->
