@@ -5342,6 +5342,19 @@ function showTaskEditModal(opts){
   nameInp.value=opts.name||'';
   dueInp.value=opts.due||'';
   noteInp.value=opts.note||'';
+  var catSel=document.getElementById('taskEditCategory'), asgSel=document.getElementById('taskEditAssignee');
+  var priSel=document.getElementById('taskEditPriority'), stSel=document.getElementById('taskEditStatus'), waitInp=document.getElementById('taskEditWaitingOn');
+  if(catSel){catSel.innerHTML='<option value="">—</option>'+TASK_CATEGORIES.map(function(c){return '<option value="'+c[0]+'">'+c[1]+'</option>';}).join('');catSel.value=opts.category||'';}
+  if(asgSel){
+    var me=currentUserEmail(), people={}; getTodos().forEach(function(t){if(t.assignee)people[t.assignee]=1;});
+    if(me&&me!=='Local User')people[me]=1; if(opts.assignee)people[opts.assignee]=1;
+    asgSel.innerHTML='<option value="">Unassigned</option>'+Object.keys(people).sort().map(function(e){return '<option value="'+esc(e)+'">'+esc(_taskWho(e))+'</option>';}).join('');
+    asgSel.value=opts.assignee||'';
+  }
+  if(priSel)priSel.value=opts.priority==='high'?'high':'normal';
+  if(stSel){stSel.value=opts.status==='waiting'?'waiting':'open';}
+  if(waitInp)waitInp.value=opts.waitingOn||'';
+  _taskEditWaitToggle();
   if(clientSel){
     var profs=getProfiles();
     // Any status — tasks get attached to In Progress / onboarding clients too, not just active
@@ -5361,13 +5374,22 @@ function showTaskEditModal(opts){
   newSave.addEventListener('click',function(){
     var name=(nameInp.value||'').trim();if(!name){nameInp.focus();return;}
     modal.classList.remove('open');
-    if(typeof opts.onSave==='function')opts.onSave({name:name,due:dueInp.value||'',note:(noteInp.value||'').trim(),client:clientSel?clientSel.value:''});
+    if(typeof opts.onSave==='function')opts.onSave({name:name,due:dueInp.value||'',note:(noteInp.value||'').trim(),client:clientSel?clientSel.value:'',
+      category:catSel?catSel.value:'',assignee:asgSel?asgSel.value:'',priority:priSel?priSel.value:'normal',
+      status:stSel?stSel.value:'open',waitingOn:waitInp?(waitInp.value||'').trim():''});
   });
   newCancel.addEventListener('click',function(){modal.classList.remove('open');});
   modal.classList.add('open');
   setTimeout(function(){nameInp.focus();nameInp.select();},50);
 }
 
+// Waiting tasks say who or what we're waiting on, and the due date becomes the next follow-up.
+function _taskEditWaitToggle(){
+  var st=document.getElementById('taskEditStatus'), w=document.getElementById('taskEditWaitWrap'), lbl=document.getElementById('taskEditDueLabel');
+  var waiting=!!st&&st.value==='waiting';
+  if(w)w.style.display=waiting?'':'none';
+  if(lbl)lbl.textContent=waiting?'Next follow-up':'Due date';
+}
 // Edit an existing task — name, due date, and note all in one modal
 function editTodoTask(id){
   var todos=getTodos();var t=todos.find(function(x){return String(x.id)===String(id);});if(!t)return;
@@ -5378,10 +5400,11 @@ function editTodoTask(id){
     due:t.due||'',
     note:t.note||'',
     client:t.client||'',
+    category:t.category||'',assignee:t.assignee||'',priority:t.priority||'normal',status:t.status||'open',waitingOn:t.waitingOn||'',
     okText:'Save Changes',
     onSave:function(vals){
       var todos2=getTodos();var t2=todos2.find(function(x){return String(x.id)===String(id);});if(!t2)return;
-      t2.text=vals.name;t2.due=vals.due||'';t2.note=vals.note||'';t2.client=vals.client||'';
+      t2.text=vals.name;Object.assign(t2,_taskFieldsFrom(vals));
       saveTodos(todos2);saveTaskAPI(t2);renderTodos();updateTaskBadge();
     }
   });
@@ -5395,11 +5418,12 @@ function addFollowUpTask(parentId){
     name:'',
     due:'',
     note:'',
+    client:parent.client||'',category:parent.category||'',assignee:parent.assignee||'',
     okText:'Add Follow-up',
     onSave:function(vals){
       var todos2=getTodos();
       var idx=todos2.findIndex(function(x){return String(x.id)===String(parentId);});
-      var newTask={id:todoId(),text:vals.name,client:parent.client||'',due:vals.due||'',note:vals.note||'',parentId:String(parentId),done:false,created:new Date().toLocaleString()};
+      var newTask=Object.assign({id:todoId(),text:vals.name,parentId:String(parentId),done:false,created:new Date().toLocaleString()},_taskFieldsFrom(vals));
       if(idx>=0)todos2.splice(idx+1,0,newTask);else todos2.unshift(newTask);
       saveTodos(todos2);saveTaskAPI(newTask);renderTodos();updateTaskBadge();
     }
@@ -5468,114 +5492,207 @@ function addTaskForClient(clientName){
     okText:'Add Task',
     onSave:function(vals){
       var todos=getTodos();
-      todos.unshift({id:todoId(),text:vals.name,client:clientName,due:vals.due||'',note:vals.note||'',done:false,created:new Date().toLocaleString()});
+      todos.unshift(Object.assign({id:todoId(),text:vals.name,done:false,created:new Date().toLocaleString()},_taskFieldsFrom(vals),{client:clientName}));
       saveTodos(todos);saveTaskAPI(todos[0]);updateTaskBadge();
       renderOverviewPane();
       logActivity('client','Task added for '+clientName+': '+vals.name);
     }
   });
 }
+// ── Tasks: views, filters, waiting, assignee ────────────────
+var TASK_CATEGORIES=[['authorization','Authorization'],['care-team','Care team'],['onboarding','Onboarding'],
+  ['documents','Documents'],['billing','Billing'],['general','General']];
+function _taskCatLabel(c){for(var i=0;i<TASK_CATEGORIES.length;i++)if(TASK_CATEGORIES[i][0]===c)return TASK_CATEGORIES[i][1];return '';}
+var _taskView={tab:'today',assignee:'',category:'',priority:'',q:''};
+function _taskIsAuto(t){return !!(t&&(t.sourceKey||t.kind==='dhs-reassess'||/^(DHS-1210 reassessment|Carrier authorization ends )/.test(t.text||'')));}
+function _taskWho(email){
+  if(!email)return 'Unassigned';
+  var me=(typeof currentUserEmail==='function')?currentUserEmail():'';
+  if(me&&email.toLowerCase()===String(me).toLowerCase())return 'Me';
+  var n=String(email).split('@')[0].replace(/[._-]+/g,' ');
+  return n.charAt(0).toUpperCase()+n.slice(1);
+}
+// Which tab a task belongs to. Today = overdue or due today (including waiting follow-ups).
+function taskBuckets(todos,today){
+  today=today||_todayYmd();
+  var b={today:[],upcoming:[],waiting:[],open:[],done:[]};
+  (todos||[]).forEach(function(t){
+    if(t.done){b.done.push(t);return;}
+    b.open.push(t);
+    var due=String(t.due||'').slice(0,10);
+    if(t.status==='waiting')b.waiting.push(t);
+    if(due&&due<=today)b.today.push(t);
+    else if(t.status!=='waiting')b.upcoming.push(t);
+  });
+  var byDue=function(a,c){var x=String(a.due||'9999'),y=String(c.due||'9999');return x<y?-1:x>y?1:0;};
+  b.today.sort(byDue);b.upcoming.sort(byDue);b.waiting.sort(byDue);b.open.sort(byDue);
+  b.done.sort(function(a,c){return String(c.doneAt||'').localeCompare(String(a.doneAt||''));});
+  return b;
+}
+function _taskPasses(t,v){
+  var me=(typeof currentUserEmail==='function')?String(currentUserEmail()).toLowerCase():'';
+  if(v.assignee==='me'&&String(t.assignee||'').toLowerCase()!==me)return false;
+  if(v.assignee==='none'&&t.assignee)return false;
+  if(v.assignee&&v.assignee!=='me'&&v.assignee!=='none'&&t.assignee!==v.assignee)return false;
+  if(v.category&&(t.category||'general')!==v.category)return false;
+  if(v.priority==='high'&&t.priority!=='high')return false;
+  if(v.q){var q=v.q.toLowerCase();if((t.text+' '+(t.client||'')+' '+(t.note||'')+' '+(t.waitingOn||'')).toLowerCase().indexOf(q)<0)return false;}
+  return true;
+}
+function setTaskView(k,val){_taskView[k]=val;renderTodos();}
+function _taskDueLabel(t,today){
+  var due=String(t.due||'').slice(0,10); if(!due)return '';
+  var mdy=due.slice(5,7)+'/'+due.slice(8,10);
+  if(t.status==='waiting')return {cls:due<=today?'late':'',txt:'Follow up '+(due===today?'today':mdy)};
+  if(due<today)return {cls:'late',txt:'Overdue · '+mdy};
+  if(due===today)return {cls:'today',txt:'Due today'};
+  return {cls:'',txt:'Due '+mdy};
+}
+function _taskRow(t,today,filterClient){
+  var auto=_taskIsAuto(t), d=_taskDueLabel(t,today), id=escJsAttr(t.id);
+  var chips=(t.category?'<span class="tk-chip">'+esc(_taskCatLabel(t.category))+'</span>':'')+
+    (t.priority==='high'?'<span class="tk-chip tk-high">High</span>':'')+
+    (t.status==='waiting'?'<span class="tk-chip tk-wait">Waiting'+(t.waitingOn?' on '+esc(t.waitingOn):'')+'</span>':'')+
+    (auto?'<span class="tk-chip tk-auto" title="'+esc(t.autoReason||'Created automatically')+'">Auto</span>':'')+
+    (t.parentId?'<span class="tk-chip">Follow-up</span>':'');
+  return '<div class="tk-row'+(t.done?' tk-done':'')+'">'+
+    '<input type="checkbox" class="todo-cb" aria-label="'+(t.done?'Reopen':'Mark done')+': '+esc(t.text)+'"'+(t.done?' checked':'')+' onchange="toggleTodo(\''+id+'\')">'+
+    '<div class="tk-main">'+
+      '<div class="tk-title">'+esc(t.text)+chips+'</div>'+
+      (t.note?'<div class="tk-note">'+esc(t.note)+'</div>':'')+
+      '<div class="tk-meta">'+
+        (d?'<span class="tk-due '+d.cls+'">'+esc(d.txt)+'</span>':'')+
+        (!filterClient&&t.client?'<span class="todo-link" onclick="navDetail(\''+escJsAttr(t.client)+'\')">'+esc(t.client)+'</span>':'')+
+        (t.done?(t.doneAt?'<span>Completed '+esc(t.doneAt)+'</span>':''):'<span>'+esc(_taskWho(t.assignee))+'</span>')+
+      '</div>'+
+    '</div>'+
+    '<div class="tk-actions">'+
+      (!t.done&&!t.assignee?'<button class="btn btn-secondary btn-sm" onclick="takeTask(\''+id+'\')" title="Assign this task to me">Take it</button>':'')+
+      (!t.done?'<button class="btn btn-secondary btn-sm" onclick="editTodoTask(\''+id+'\')">Edit</button>':'')+
+      (!t.done?'<button class="btn btn-secondary btn-sm" onclick="addFollowUpTask(\''+escJsAttr(t.parentId||t.id)+'\')" title="Add a follow-up that comes after this one">+ Follow-up</button>':'')+
+      // An open automatic task would just come back: finish it instead of removing it.
+      ((t.done||!auto)?'<button class="btn btn-danger btn-sm" onclick="deleteTodo(\''+id+'\')">Remove</button>':'')+
+    '</div></div>';
+}
 function renderTodos(filterClient){
-  var todos=getTodos();
-  if(filterClient)todos=todos.filter(function(t){return t.client===filterClient;});
-  var open=todos.filter(function(t){return !t.done;});
-  var done=todos.filter(function(t){return t.done;});
-  var now=new Date();
-  var oc=document.getElementById('openTaskCount');if(oc)oc.textContent='('+open.length+')';
-  var dc=document.getElementById('doneTaskCount');if(dc)dc.textContent='('+done.length+')';
+  var all=getTodos(), today=_todayYmd();
+  if(filterClient)all=all.filter(function(t){return t.client===filterClient;});
+  var v=_taskView, b=taskBuckets(all,today);
+  var tabs=[['today','Today'],['upcoming','Upcoming'],['waiting','Waiting'],['open','All open'],['done','Completed']];
+  var tabsEl=document.getElementById('taskTabs');
+  if(tabsEl)tabsEl.innerHTML=tabs.map(function(x){
+    var n=b[x[0]].filter(function(t){return _taskPasses(t,v);}).length;
+    var late=x[0]==='today'?b.today.filter(function(t){return String(t.due).slice(0,10)<today;}).length:0;
+    return '<button type="button" role="tab" aria-selected="'+(v.tab===x[0])+'" class="tk-tab'+(v.tab===x[0]?' active':'')+'" onclick="setTaskView(\'tab\',\''+x[0]+'\')">'+
+      x[1]+' <span class="tk-count'+(late?' late':'')+'">'+n+'</span></button>';
+  }).join('');
+  var asg=document.getElementById('taskFilterAssignee');
+  if(asg){
+    var seen={}; getTodos().forEach(function(t){if(t.assignee)seen[t.assignee]=1;});
+    var me=(typeof currentUserEmail==='function')?currentUserEmail():''; if(me&&me!=='Local User')delete seen[me];
+    asg.innerHTML='<option value="">Anyone</option><option value="me">Me</option><option value="none">Unassigned</option>'+
+      Object.keys(seen).sort().map(function(e){return '<option value="'+esc(e)+'">'+esc(_taskWho(e))+'</option>';}).join('');
+    asg.value=v.assignee;
+  }
+  var cat=document.getElementById('taskFilterCategory');
+  if(cat&&cat.options.length<2)cat.innerHTML='<option value="">All categories</option>'+TASK_CATEGORIES.map(function(c){return '<option value="'+c[0]+'">'+c[1]+'</option>';}).join('');
+  if(cat)cat.value=v.category;
+  var list=document.getElementById('todoList'); if(!list)return;
+  var rows=b[v.tab].filter(function(t){return _taskPasses(t,v);});
+  var empty={today:'Nothing overdue or due today.',upcoming:'Nothing scheduled.',waiting:'Nothing waiting on anyone.',open:'No open tasks.',done:'Nothing completed yet.'};
+  list.innerHTML=rows.length?rows.map(function(t){return _taskRow(t,today,filterClient);}).join(''):'<div class="tk-empty">'+empty[v.tab]+'</div>';
+  var clr=document.getElementById('taskClearDone'); if(clr)clr.style.display=v.tab==='done'&&rows.length?'':'none';
+}
+function takeTask(id){
+  var todos=getTodos(),t=todos.find(function(x){return String(x.id)===String(id);}); if(!t)return;
+  t.assignee=currentUserEmail(); saveTodos(todos); saveTaskAPI(t); renderTodos();
+}
+function newTaskModal(){
+  showTaskEditModal({title:'New Task',okText:'Add Task',category:'general',status:'open',
+    onSave:function(vals){
+      var todos=getTodos();
+      todos.unshift(Object.assign({id:todoId(),text:vals.name,done:false,created:new Date().toLocaleString()},_taskFieldsFrom(vals)));
+      saveTodos(todos);saveTaskAPI(todos[0]);renderTodos();updateTaskBadge();
+    }});
+}
+function _taskFieldsFrom(vals){
+  return {due:vals.due||'',note:vals.note||'',client:vals.client||'',category:vals.category||'',
+    assignee:vals.assignee||'',priority:vals.priority||'normal',status:vals.status||'open',
+    waitingOn:vals.status==='waiting'?(vals.waitingOn||''):''};
+}
 
-  // OPEN TASKS — render parents flat, with collapsible follow-ups under each
-  var openC=document.getElementById('todoList');
-  if(openC){
-    openC.innerHTML='';
-    if(!open.length){openC.innerHTML='<div style="color:#5c7590;font-size:13px;padding:8px 0;">No open tasks.</div>';}
-    else {
-      // Group: parents (no parentId) + follow-ups attached to them
-      var parents=open.filter(function(t){return !t.parentId;});
-      var followUpsByParent={};
-      open.filter(function(t){return t.parentId;}).forEach(function(t){
-        if(!followUpsByParent[t.parentId])followUpsByParent[t.parentId]=[];
-        followUpsByParent[t.parentId].push(t);
-      });
-      // Orphaned follow-ups (parent already done/removed) — promote to top level
-      var allParentIds={};parents.forEach(function(t){allParentIds[t.id]=true;});
-      Object.keys(followUpsByParent).forEach(function(pid){
-        if(!allParentIds[pid]){followUpsByParent[pid].forEach(function(t){t.parentId=null;parents.push(t);});delete followUpsByParent[pid];}
-      });
-
-      function renderTaskRow(t,opts){
-        opts=opts||{};
-        var overdue=t.due&&_isOverdueYmd(t.due);
-        var isFollowUp=!!opts.followUp;
-        var item=document.createElement('div');item.className='todo-item';
-        var indentStyle=isFollowUp?'margin-left:32px;':'';
-        item.style.cssText='background:'+(isFollowUp?'#fafbfc':'#f5f8fc')+';border:1px solid #e1e5ea;border-left:3px solid '+(isFollowUp?'#b0c8e8':'#185FA5')+';border-radius:6px;padding:10px;margin-bottom:6px;'+indentStyle;
-        item.innerHTML=
-          '<input type="checkbox" class="todo-cb" onchange="toggleTodo(\''+t.id+'\')" style="margin-top:3px;">'+
-          '<div class="todo-body">'+
-            (isFollowUp?'<div style="font-size:10px;color:#5c7590;margin-bottom:2px;">↳ Follow-up</div>':'')+
-            '<div class="todo-text" style="font-weight:600;">'+esc(t.text)+'</div>'+
-            (t.note?'<div style="font-size:11px;color:#4a6a8a;margin-top:4px;padding:4px 6px;background:#e8f0fb;border-radius:3px;white-space:pre-wrap;">'+esc(t.note)+'</div>':'')+
-            '<div class="todo-meta">'+
-              (t.due?'<span class="'+(overdue?'todo-due-overdue':'')+'">Due: '+t.due+'</span>':'')+
-              (!filterClient&&t.client?'<span class="todo-link" onclick="navDetail(\''+escJsAttr(t.client)+'\')">'+esc(t.client)+'</span>':'')+
-            '</div>'+
-          '</div>'+
-          '<button class="btn btn-secondary btn-sm" onclick="editTodoTask(\''+t.id+'\')" style="padding:3px 7px;font-size:11px;" title="Edit task name, due date, or note">Edit</button>'+
-          '<button class="btn btn-secondary btn-sm" onclick="addFollowUpTask(\''+(isFollowUp?(t.parentId||t.id):t.id)+'\')" style="padding:3px 7px;font-size:11px;" title="Add a follow-up that comes after this one">+ Follow-up</button>'+
-          '<button class="btn btn-danger btn-sm" onclick="deleteTodo(\''+t.id+'\')" style="padding:3px 7px;font-size:11px;">Remove</button>';
-        return item;
+// ── Automatic tasks ──────────────────────────────────────────
+// Rules (approved 2026-12-16): active client with no caregiver, no caseworker/coordinator, or no
+// authorization gets one task; it closes itself when the gap is fixed. Overdue MDHHS reassessments and
+// expired carrier authorizations escalate their existing renewal task instead of adding another.
+// Each task has a stable key so it is never duplicated, and a task staff finished is not recreated.
+// Manual tasks are never touched.
+function _autoClientKey(name,prof){return String(prof&&prof._dbId!=null&&prof._dbId!==''?prof._dbId:name);}
+function autoTaskPlan(profiles,cgs,cws,todos,today){
+  var plan={create:[],close:[],escalate:[],deescalate:[]}, cwIds={};
+  (cws||[]).forEach(function(c){cwIds[c.id]=1;});
+  var byKey={}; (todos||[]).forEach(function(t){if(t.sourceKey)(byKey[t.sourceKey]=byKey[t.sourceKey]||[]).push(t);});
+  var haveCg=Object.keys(cgs||{}).length>0, haveCw=(cws||[]).length>0;
+  Object.keys(profiles||{}).forEach(function(name){
+    var c=profiles[name], active=(c.clientStatus||'active')==='active', carrier=isCarrierClient(c), cid=_autoClientKey(name,c);
+    var rules=[
+      {key:'nocg:'+cid,need:active&&haveCg&&!(c.caregiverId&&cgs[c.caregiverId]),known:haveCg,cat:'care-team',
+        text:'Assign a caregiver',reason:'Active client with no caregiver assigned',fixed:'caregiver assigned or client no longer active'},
+      {key:'nocw:'+cid,need:active&&haveCw&&!(c.caseworkerId&&cwIds[c.caseworkerId])&&!String(c.worker||'').trim(),known:haveCw,cat:'care-team',
+        text:carrier?'Assign a care coordinator':'Assign a caseworker',reason:'Active client with no caseworker or coordinator',fixed:'caseworker assigned or client no longer active'},
+      {key:'noauth:'+cid,need:active&&(carrier?!(c.carrierAuth&&c.carrierAuth.startDate):!hasAuthorization(c)),known:true,cat:'authorization',
+        text:carrier?'Add the carrier authorization':'Get the DHS-1210 authorization on file',reason:'Active client with no authorization recorded',fixed:'authorization recorded or client no longer active'}
+    ];
+    rules.forEach(function(r){
+      var existing=byKey[r.key]||[];
+      if(r.need){
+        if(!existing.length)plan.create.push({id:todoId(),text:r.text,client:name,due:today,done:false,priority:'normal',
+          status:'open',category:r.cat,recordType:'client',recordId:cid,sourceKey:r.key,autoReason:r.reason,
+          note:'',created:new Date().toLocaleString()});
+      } else if(r.known&&existing.length){
+        existing.forEach(function(t){plan.close.push({task:t,why:r.fixed});});
       }
-
-      parents.forEach(function(parent){
-        var fups=followUpsByParent[parent.id]||[];
-        var parentRow=renderTaskRow(parent);
-        // If has follow-ups, append a small toggle bar inside the parent row
-        if(fups.length){
-          var toggleBar=document.createElement('div');
-          toggleBar.style.cssText='margin-top:8px;padding:8px 12px;background:#eef3fb;border:1px solid #d0dbe9;border-radius:5px;cursor:pointer;font-size:12px;color:#185FA5;font-weight:600;display:flex;justify-content:space-between;align-items:center;user-select:none;width:100%;transition:background 0.15s;';
-          var toggleLabel=document.createElement('span');
-          toggleLabel.style.cssText='display:flex;align-items:center;gap:8px;';
-          toggleLabel.innerHTML='<span class="fup-arrow" style="display:inline-block;font-size:14px;transition:transform 0.18s;">▶</span><span>'+fups.length+' follow-up'+(fups.length>1?'s':'')+'</span>';
-          var clearBtn=document.createElement('span');clearBtn.style.cssText='font-size:11px;color:#5c7590;font-weight:400;';clearBtn.textContent='click to expand';
-          toggleBar.appendChild(toggleLabel);toggleBar.appendChild(clearBtn);
-          toggleBar.addEventListener('mouseenter',function(){this.style.background='#dde8f5';});
-          toggleBar.addEventListener('mouseleave',function(){this.style.background='#eef3fb';});
-          // Insert toggle bar at end of parentRow body
-          parentRow.querySelector('.todo-body').appendChild(toggleBar);
-          openC.appendChild(parentRow);
-          // Container for follow-ups (collapsed by default)
-          var fupContainer=document.createElement('div');fupContainer.style.cssText='display:none;';
-          fups.forEach(function(fu){fupContainer.appendChild(renderTaskRow(fu,{followUp:true}));});
-          openC.appendChild(fupContainer);
-          toggleBar.addEventListener('click',function(){
-            var isOpen=fupContainer.style.display!=='none';
-            fupContainer.style.display=isOpen?'none':'block';
-            var arrow=toggleLabel.querySelector('.fup-arrow');
-            if(arrow)arrow.style.transform=isOpen?'rotate(0deg)':'rotate(90deg)';
-            clearBtn.textContent=isOpen?'click to expand':'click to collapse';
-          });
-        } else {
-          openC.appendChild(parentRow);
-        }
-      });
-    }
-  }
-  // DONE TASKS — compact
-  var doneC=document.getElementById('todoListDone');
-  if(doneC){
-    doneC.innerHTML='';
-    if(!done.length){doneC.innerHTML='<div style="color:#5c7590;font-size:13px;padding:8px 0;">Nothing completed yet.</div>';return;}
-    done.forEach(function(t){
-      var row=document.createElement('div');row.className='todo-item';row.style.opacity='0.6';
-      row.innerHTML='<input type="checkbox" class="todo-cb" checked onchange="toggleTodo(\''+t.id+'\')">'+
-        '<div class="todo-body"><div class="todo-text done">'+esc(t.text)+'</div>'+
-        (t.doneAt?'<div class="todo-meta"><span>Completed: '+esc(t.doneAt)+'</span></div>':'')+
-        '</div>'+
-        '<button class="btn btn-danger btn-sm" onclick="deleteTodo(\''+t.id+'\')" style="padding:3px 6px;font-size:10px;">Remove</button>';
-      doneC.appendChild(row);
     });
+    if(!active)return;
+    // Renewal escalation: reuse the renewal task the DHS-1210 import or carrier schedule already made.
+    var rx=carrier?/^Carrier authorization ends /:/^DHS-1210 reassessment/;
+    var openRenewal=(todos||[]).find(function(t){return t.client===name&&!t.done&&rx.test(t.text||'');});
+    var date=carrier?String((c.carrierAuth||{}).endDate||''):_mdyToYmd((c.authorization||{}).reassessDate||'');
+    if(!date||!openRenewal)return;
+    if(date<today&&openRenewal.priority!=='high')plan.escalate.push({task:openRenewal,why:carrier?'Carrier authorization has expired':'MDHHS reassessment date has passed'});
+    if(date>=today&&openRenewal.priority==='high'&&openRenewal.autoReason)plan.deescalate.push(openRenewal);
+  });
+  return plan;
+}
+var _autoTasksLast=0, _tasksLoadedOnce=false;
+function runAutoTasks(force){
+  // Only on complete, fresh data: never after a failed or partial load, which would look like
+  // every client lost their caregiver.
+  if(!force&&Date.now()-_autoTasksLast<5*60*1000)return null;
+  if(!_tasksLoadedOnce||!window._initialLoadDone||window._dbSyncPending>0)return null;
+  if(typeof _savesInFlight!=='undefined'&&_savesInFlight>0)return null;
+  var err=document.getElementById('dbErrorBanner'); if(err&&err.style.display!=='none')return null;
+  var profiles=getProfiles(); if(!Object.keys(profiles).length)return null;
+  _autoTasksLast=Date.now();
+  var today=_todayYmd(), todos=getTodos();
+  var plan=autoTaskPlan(profiles,getCaregivers(),getCaseworkers(),todos,today), changed=[];
+  plan.create.forEach(function(t){todos.unshift(t);changed.push(t);});
+  plan.close.forEach(function(x){
+    var t=x.task;
+    if(!t.done){t.done=true;t.doneAt=new Date().toLocaleString();t.note=(t.note?t.note+'\n':'')+'Closed automatically: '+x.why+'.';}
+    // Retire the key so the same gap later gets a fresh task.
+    t.sourceKey=t.sourceKey+'|resolved:'+today;
+    changed.push(t);
+  });
+  plan.escalate.forEach(function(x){x.task.priority='high';x.task.autoReason=x.why;x.task.category=x.task.category||'authorization';changed.push(x.task);});
+  plan.deescalate.forEach(function(t){t.priority='normal';t.autoReason='';changed.push(t);});
+  if(changed.length){saveTodos(todos);changed.forEach(function(t){saveTaskAPI(t);});}
+  if(changed.length){
+    updateTaskBadge();
+    var tp=document.getElementById('page-tasks'); if(tp&&tp.classList.contains('active'))renderTodos();
+    var dp=document.getElementById('page-dashboard'); if(dp&&dp.classList.contains('active')&&typeof renderDashboard==='function')renderDashboard();
   }
+  return plan;
 }
 function updateTaskBadge(){
   var overdue=getTodos().filter(function(t){
@@ -8489,6 +8606,7 @@ function syncEnd(){
     document.body.classList.remove('db-syncing');
     // Mark initial load complete — every subsequent sync is background revalidation
     window._initialLoadDone=true;
+    if(typeof runAutoTasks==='function')setTimeout(function(){runAutoTasks();},1500);
   }
 }
 // ── DB load-error banner: surface a failed load instead of leaving a silent empty page ──
@@ -9255,12 +9373,21 @@ function loadTasksAPI() {
           due: t.due_date ? t.due_date.split('T')[0] : '', client: t.client_name || '',
           priority: t.priority || 'normal', note: t.note || '',
           parentId: t.parent_id ? String(t.parent_id) : null,
+          status: t.status || 'open', waitingOn: t.waiting_on || '', assignee: t.assigned_to || '',
+          category: t.category || '', recordType: t.record_type || '', recordId: t.record_id || '',
+          sourceKey: t.source_key || '', autoReason: t.auto_reason || '',
         };
       });
       // Merge so a task created during the load survives; a task with a dbId that's gone from the server was
       // deleted elsewhere. Skip merging while a save is in flight, or the just-ticked task reverts.
       if(_savesInFlight>0)return;
+      // A server without the task-workflow update returns no key; keep ours, or every load would
+      // re-create the same automatic task.
+      var _keys={}; getTodos().forEach(function(t){if(t&&t.dbId&&t.sourceKey)_keys[t.dbId]=t.sourceKey;});
+      var _keyless=0;
+      todos.forEach(function(t){if(!t.sourceKey&&_keys[t.dbId]){t.sourceKey=_keys[t.dbId];_keyless++;}});
       saveTodos(_mergeByIdKeepUnsynced(todos, getTodos(), 'dbId'));
+      _tasksLoadedOnce=!_keyless; setTimeout(function(){runAutoTasks();},1500);
       // Re-render if user is currently on the tasks page so DB-loaded tasks become clickable
       if(document.getElementById('page-tasks')&&document.getElementById('page-tasks').classList.contains('active')){
         renderTodos();updateTaskBadge();
@@ -9291,11 +9418,19 @@ function _saveTaskAPIInner(todo) {
         id: todo.dbId || undefined, text: todo.text, done: todo.done ? 1 : 0,
         due: todo.due || null, client: todo.client || '', priority: todo.priority || 'normal', source: 'homecare',
         parent_id: _taskParentDbId(todo), note: todo.note || null, done_at: todo.doneAt || null,
+        status: todo.status || 'open', waiting_on: todo.waitingOn || null, assigned_to: todo.assignee || null,
+        category: todo.category || null, record_type: todo.recordType || null, record_id: todo.recordId || null,
+        source_key: todo.sourceKey || null, auto_reason: todo.autoReason || null,
       }),
     }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (result) {
+      // Another browser already made this automatic task: keep theirs, drop our copy.
+      if (result && result.existing && !todo.dbId) {
+        try{ var _a=getTodos(); if(_a.some(function(x){return x && String(x.dbId)===String(result.id);})){
+          saveTodos(_a.filter(function(x){return !(x && x.id===todo.id);})); return result; } }catch(e){}
+      }
       if (!todo.dbId && result.id) {
         todo.dbId = result.id;
         // Persist the new dbId: callers run saveTodos() before this resolves, so without the write-back the next

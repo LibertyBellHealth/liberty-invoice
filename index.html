@@ -664,12 +664,22 @@ function aiTrack(name, props){
 
   <!-- TASKS PAGE -->
   <div class="page" id="page-tasks">
-    <div class="home-header" style="margin-bottom:16px;">
-      <div><div class="home-title">Tasks &amp; Reminders</div><div class="home-subtitle">Track follow-ups, link to clients, build workflows.</div></div>
-      <button class="btn btn-secondary" onclick="openWorkflowModal()">New Workflow</button>
+    <div class="home-header" style="margin-bottom:12px;">
+      <div><div class="home-title">Tasks</div><div class="home-subtitle">The office work queue: what's due, what's waiting, and who has it.</div></div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-secondary" onclick="openWorkflowModal()">New Workflow</button>
+        <button class="btn btn-primary" onclick="newTaskModal()">+ New Task</button>
+      </div>
     </div>
     <div class="todo-panel">
-      <h3>Open Tasks <span id="openTaskCount" style="font-size:11px;color:#5c7590;font-weight:normal;text-transform:none;letter-spacing:0;"></span></h3>
+      <div class="tk-tabs" id="taskTabs" role="tablist" aria-label="Task views"></div>
+      <div class="tk-filters">
+        <input id="taskSearch" class="ct-search" placeholder="Search tasks…" oninput="setTaskView('q',this.value)" aria-label="Search tasks">
+        <select id="taskFilterAssignee" class="ct-filter" onchange="setTaskView('assignee',this.value)" aria-label="Assigned to"></select>
+        <select id="taskFilterCategory" class="ct-filter" onchange="setTaskView('category',this.value)" aria-label="Category"></select>
+        <select id="taskFilterPriority" class="ct-filter" onchange="setTaskView('priority',this.value)" aria-label="Priority"><option value="">Any priority</option><option value="high">High only</option></select>
+        <button class="btn btn-danger btn-sm" id="taskClearDone" onclick="clearDoneTasks()" style="display:none;">Clear completed</button>
+      </div>
       <div id="todoList"></div>
       <div class="todo-add-row">
         <input id="todoText" placeholder="New task…" style="flex:1;min-width:180px;" onkeydown="if(event.key==='Enter')addTodo()">
@@ -680,10 +690,6 @@ function aiTrack(name, props){
       <div id="todoNoteRow" style="margin-top:6px;display:flex;gap:7px;align-items:center;">
         <input id="todoNote" placeholder="Add a note to this task (optional)…" style="flex:1;padding:6px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:12px;font-family:Arial,sans-serif;color:#1a2b45;outline:none;">
       </div>
-    </div>
-    <div class="todo-panel" style="opacity:0.8;">
-      <h3>Completed <span id="doneTaskCount" style="font-size:11px;color:#5c7590;font-weight:normal;text-transform:none;letter-spacing:0;"></span> <button class="btn btn-danger btn-sm" onclick="clearDoneTasks()" style="margin-left:auto;font-size:10px;">Clear Done</button></h3>
-      <div id="todoListDone"></div>
     </div>
   </div>
 
@@ -1244,8 +1250,15 @@ function aiTrack(name, props){
     <select id="taskEditClient" style="width:100%;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;margin-bottom:12px;background:#fff;">
       <option value="">— No client —</option>
     </select>
-    <label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditDue">Due date <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#5c7590;">(optional)</span></label>
+    <label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditDue"><span id="taskEditDueLabel">Due date</span> <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#5c7590;">(optional)</span></label>
     <input id="taskEditDue" type="date" style="width:100%;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;margin-bottom:12px;">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+      <div><label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditStatus">Status</label><select id="taskEditStatus" style="width:100%;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;" onchange="_taskEditWaitToggle()"><option value="open">Open</option><option value="waiting">Waiting</option></select></div>
+      <div><label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditAssignee">Assigned to</label><select id="taskEditAssignee" style="width:100%;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;"></select></div>
+      <div><label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditCategory">Category</label><select id="taskEditCategory" style="width:100%;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;"></select></div>
+      <div><label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditPriority">Priority</label><select id="taskEditPriority" style="width:100%;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;"><option value="normal">Normal</option><option value="high">High</option></select></div>
+    </div>
+    <div id="taskEditWaitWrap" style="display:none;margin-bottom:12px;"><label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditWaitingOn">Waiting on</label><input id="taskEditWaitingOn" maxlength="200" placeholder="Who or what, e.g. caseworker’s reply, signed 4676" style="width:100%;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;"></div>
     <label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditNote">Note <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#5c7590;">(optional)</span></label>
     <textarea id="taskEditNote" rows="3" placeholder="Any details or context…" style="width:100%;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;font-family:Arial,sans-serif;outline:none;box-sizing:border-box;resize:vertical;"></textarea>
     <div class="modal-row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
