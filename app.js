@@ -81,7 +81,7 @@ function _showAuthExpiredBanner(){
   if(!bar){
     bar = document.createElement('div');
     bar.id = 'authExpiredBar';
-    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#b03030;color:#fff;'+
+    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#B91C1C;color:#fff;'+
       'font-size:13px;font-weight:600;text-align:center;padding:10px 14px;box-shadow:0 2px 8px rgba(0,0,0,.25);';
     bar.innerHTML = 'Your sign-in expired — a recent change may not have saved. '+
       '<a href="#" style="color:#fff;text-decoration:underline;" onclick="_reauthNow();return false;">Sign in again</a>';
@@ -376,15 +376,15 @@ function _programBadge(prof){
   if(!prof)return '';
   var carrier=prof.program==='carrier';
   var label=carrier?(prof.carrier||'Managed Care'):'CHAMPS';
-  var bg=carrier?'#e8f0fe':'#eaf5ec', fg=carrier?'#1a56b8':'#1a7740';
+  var bg=carrier?'#FDFDEF':'#F1F1F1', fg=carrier?'#55232C':'#444444';
   return '<span style="display:inline-block;font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;background:'+bg+';color:'+fg+';vertical-align:middle;">'+esc(label)+'</span>';
 }
-// Caseworker Org pill: MDHHS (green) vs a managed-care carrier (blue). Empty org → no badge.
+// Caseworker Org pill: MDHHS (neutral) vs a managed-care carrier (brand). Empty org → no badge.
 function _cwOrgBadge(cw){
   var org=(cw&&cw.org||'').trim();
   if(!org)return '';
   var isMdhhs=/mdhhs/i.test(org);
-  var bg=isMdhhs?'#eaf5ec':'#e8f0fe', fg=isMdhhs?'#1a7740':'#1a56b8';
+  var bg=isMdhhs?'#F1F1F1':'#FDFDEF', fg=isMdhhs?'#444444':'#55232C';
   return '<span style="display:inline-block;font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;background:'+bg+';color:'+fg+';vertical-align:middle;">'+esc(org)+'</span>';
 }
 
@@ -662,36 +662,24 @@ function navCaregivers(){
   if(typeof spToken!=='undefined'&&spToken&&Object.keys(getCaregivers()).length===0&&typeof loadCaregiversAPI==='function')loadCaregiversAPI();
   if(typeof revalidate==='function')revalidate();
 }
-function navSettings(){showPage('settings');bc([{l:'Settings'}]);document.getElementById('topbarActions').innerHTML='';renderSigSettings();updateSettingsAuth();renderEmailAuditTable();if(typeof loadSigningTemplates==='function')loadSigningTemplates();if(typeof revalidate==='function')revalidate();var sr=document.getElementById('stateRateInput');if(sr)sr.value=stateRate();var srs=document.getElementById('stateRateStatus');if(srs){if(stateRateIsDefault()){srs.style.color='#8a6d3b';srs.textContent='⚠ Not saved — invoices are using the built-in default $'+STATE_RATE_DEFAULT+'/hr. Press Save to confirm it.';}else{srs.style.color='#1a7740';srs.textContent='';}}if(typeof renderAgencySettings==='function')renderAgencySettings();}
+function navSettings(){showPage('settings');bc([{l:'Settings'}]);document.getElementById('topbarActions').innerHTML='';renderSigSettings();updateSettingsAuth();renderEmailAuditTable();if(typeof loadSigningTemplates==='function')loadSigningTemplates();if(typeof revalidate==='function')revalidate();var sr=document.getElementById('stateRateInput');if(sr)sr.value=stateRate();var srs=document.getElementById('stateRateStatus');if(srs){if(stateRateIsDefault()){srs.style.color='#8a6d3b';srs.textContent='⚠ Not saved — invoices are using the built-in default $'+STATE_RATE_DEFAULT+'/hr. Press Save to confirm it.';}else{srs.style.color='#166534';srs.textContent='';}}if(typeof renderAgencySettings==='function')renderAgencySettings();}
 function navTasks(){showPage('tasks');bc([{l:'Tasks'}]);document.getElementById('topbarActions').innerHTML='';populateTodoClientSelect();renderTodos();if(typeof revalidate==='function')revalidate();}
 function navReports(){showPage('reports');bc([{l:'Reports'}]);document.getElementById('topbarActions').innerHTML='';renderReports();}
 
 //  SIDEBAR
 function toggleSidebar(){document.getElementById('sidebar').classList.toggle('collapsed');}
+// Sidebar: the last few records opened (clients, caregivers, caseworkers). The full client list
+// lives on the Clients page and in the top-bar search.
 function renderSidebarClients(){
-  var list=document.getElementById('sbClientList'),profiles=getProfiles();
-  // Active clients only in sidebar — terminated/inactive/lost stay accessible via main Clients page filter
-  var keys=Object.keys(profiles).filter(function(k){return (profiles[k].clientStatus||'active')==='active';});
-  list.innerHTML='';
-  if(!keys.length){list.innerHTML='<div style="padding:8px 14px;font-size:11px;color:#435f7a;">No clients yet.</div>';return;}
-  keys.slice(0,15).forEach(function(name){
-    var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
-    // Use <a href> so right-click → "Open in new tab" works natively
-    var row=document.createElement('a');
-    row.className='sb-client-row'+(name===activeProfileName?' active':'');
-    row.href=buildClientUrl(name);
-    row.style.textDecoration='none';
-    var sbDisplay=name+(profiles[name].nickname?' ('+profiles[name].nickname+')':'');
-    row.innerHTML='<div class="sb-avatar">'+ini+'</div><div class="sb-client-info"><div class="sb-client-name">'+esc(sbDisplay)+'</div><div class="sb-client-meta">'+esc(profiles[name].medicaidId||'No ID')+'</div></div>';
-    list.appendChild(row);
-  });
-  if(keys.length>15){
-    var m=document.createElement('a');
-    m.href='#/';
-    m.style.cssText='padding:5px 14px;font-size:10px;color:#435f7a;cursor:pointer;display:block;text-decoration:none;';
-    m.textContent='+'+(keys.length-15)+' more — view all';
-    list.appendChild(m);
-  }
+  var list=document.getElementById('sbClientList'); if(!list)return;
+  var items=(typeof _dashRecent==='function')?_dashRecent().slice(0,5):[];
+  if(!items.length){list.innerHTML='<div class="sb-empty">Records you open show up here.</div>';return;}
+  list.innerHTML=items.map(function(r){
+    var ini=String(r.label).split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
+    var act=(r.kind==='Client'&&r.label===activeProfileName)?' active':'';
+    return '<a class="sb-client-row'+act+'" href="'+esc(r.href)+'"><div class="sb-avatar">'+esc(ini)+'</div>'+
+      '<div class="sb-client-info"><div class="sb-client-name">'+esc(r.label)+'</div><div class="sb-client-meta">'+esc(r.kind)+'</div></div></a>';
+  }).join('');
 }
 
 //  HOME
@@ -823,11 +811,12 @@ var _DASH_LISTS={
   active:'Active clients', onboarding:'In Progress (onboarding)', reassessSoon:'MDHHS reassessment due in 30 days',
   reassessOverdue:'MDHHS reassessment overdue', authSoon:'Carrier authorization ending in 30 days',
   authExpired:'Carrier authorization expired', authMissing:'Active, no authorization on file',
-  noCaregiver:'Active, no caregiver assigned', noCaseworker:'Active, no caseworker or coordinator'
+  noCaregiver:'Active, no caregiver assigned', noCaseworker:'Active, no caseworker or coordinator',
+  renewSoon:'Renewal due in 30 days (MDHHS reassessment or carrier authorization)'
 };
 var _dashLast=null;
 function dashOpen(key){
-  if(key==='tasks'){navTasks();return;}
+  if(key==='tasks'){_taskView.tab='today';navTasks();return;}
   var d=_dashLast||dashboardData();
   navClientsPreset(_DASH_LISTS[key]||key, d[key]||[]);
 }
@@ -838,6 +827,7 @@ function _dashRemember(type,id){
     var r=JSON.parse(localStorage.getItem('lhca_recent')||'[]').filter(function(x){return !(x.t===type&&x.id===id);});
     r.unshift({t:type,id:id}); localStorage.setItem('lhca_recent',JSON.stringify(r.slice(0,8)));
   }catch(e){}
+  renderSidebarClients();
 }
 function _dashRecent(){
   var out=[], p=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers()||[];
@@ -851,59 +841,59 @@ function _dashRecent(){
 }
 function _dashMdy(ymd){var p=String(ymd||'').slice(0,10).split('-');return p.length===3?p[1]+'/'+p[2]+'/'+p[0]:'';}
 function dashCompleteTask(id){toggleTodo(id);renderDashboard();}
+function _initials(s){return String(s||'').split(/\s+/).map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();}
+function _daysUntil(ymd,today){
+  var a=Date.UTC(+ymd.slice(0,4),+ymd.slice(5,7)-1,+ymd.slice(8,10)), b=Date.UTC(+today.slice(0,4),+today.slice(5,7)-1,+today.slice(8,10));
+  return Math.round((a-b)/864e5);
+}
 function renderDashboard(){
   var el=document.getElementById('dashBody'); if(!el)return;
   var d=_dashLast=dashboardData(), today=_dashYmd(0);
-  function card(key,n,label,sub,tone){
-    var live=n>0||key==='active'||key==='onboarding';
-    return '<button type="button" class="dash-card'+(n>0&&tone?' dash-'+tone:'')+(live?'':' dash-zero')+'"'+
-      (live?' onclick="dashOpen(\''+key+'\')"':' disabled')+'>'+
-      '<span class="dash-n">'+n+'</span><span class="dash-l">'+esc(label)+'</span>'+
-      (sub?'<span class="dash-s">'+esc(sub)+'</span>':'')+'</button>';
+  var hd=document.getElementById('dashDate'); if(hd)hd.textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+  d.renewSoon=d.reassessSoon.concat(d.authSoon.filter(function(k){return d.reassessSoon.indexOf(k)<0;}));
+  var nTasks=d.tasksOverdue.length+d.tasksToday.length;
+  function big(key,n,label,sub,tone){
+    return '<button type="button" class="dash-big'+(n>0&&tone?' dash-'+tone:'')+'" onclick="dashOpen(\''+key+'\')">'+
+      '<span class="dash-l">'+esc(label)+'</span><span class="dash-n">'+n+'</span><span class="dash-s">'+esc(sub)+'</span></button>';
   }
   var cards=
-    card('active',d.active.length,'Active clients',d.champs+' MDHHS · '+d.carrier+' carrier')+
-    card('onboarding',d.onboarding.length,'Onboarding','In Progress status')+
-    card('tasks',d.tasksOverdue.length,'Tasks overdue','','danger')+
-    card('tasks',d.tasksToday.length,'Tasks due today','','warn')+
-    card('reassessSoon',d.reassessSoon.length,'Reassessment due soon','MDHHS · next 30 days','warn')+
-    card('reassessOverdue',d.reassessOverdue.length,'Reassessment overdue','MDHHS','danger')+
-    card('authSoon',d.authSoon.length,'Authorization ending soon','Carrier · next 30 days','warn')+
-    card('authExpired',d.authExpired.length,'Authorization expired','Carrier','danger')+
-    card('authMissing',d.authMissing.length,'Authorization missing','Active clients','danger')+
-    card('noCaregiver',d.noCaregiver.length,'No caregiver','Active clients','warn')+
-    card('noCaseworker',d.noCaseworker.length,'No caseworker','Active clients','warn');
+    big('active',d.active.length,'Active clients',d.champs+' MDHHS · '+d.carrier+' managed care')+
+    big('onboarding',d.onboarding.length,'Clients onboarding','In Progress')+
+    big('renewSoon',d.renewSoon.length,'Upcoming renewals','Next 30 days','warn')+
+    big('tasks',nTasks,'Tasks needing attention','Overdue and due today',d.tasksOverdue.length?'danger':'warn');
+  var att=[['reassessOverdue','Reassessment overdue','MDHHS','danger'],['authExpired','Authorization expired','Managed care','danger'],
+    ['authMissing','Authorization missing','Active clients','danger'],['noCaregiver','No caregiver','Active clients','warn'],
+    ['noCaseworker','No caseworker','Active clients','warn'],['reassessSoon','Reassessment due soon','MDHHS · next 30 days','warn'],
+    ['authSoon','Authorization ending soon','Managed care · next 30 days','warn']];
+  var attHtml=att.map(function(x){
+    var n=d[x[0]].length;
+    return '<button type="button" class="dash-att'+(n?'':' dash-zero')+'"'+(n?' onclick="dashOpen(\''+x[0]+'\')"':' disabled')+'>'+
+      '<span class="dash-row-main"><span class="dash-row-t">'+esc(x[1])+'</span><span class="dash-row-sub">'+esc(x[2])+'</span></span>'+
+      '<span class="dash-pill '+(n?'dash-pill-'+x[3]:'')+'">'+n+'</span></button>';
+  }).join('');
   var pri=d.tasksOverdue.concat(d.tasksToday).sort(function(a,b){return String(a.due)<String(b.due)?-1:1;}).slice(0,6);
   var priHtml=pri.length?pri.map(function(x){
     var due=String(x.due||'').slice(0,10), late=due<today;
+    var chips=(x.category?'<span class="tk-chip">'+esc(_taskCatLabel(x.category))+'</span>':'')+(x.priority==='high'?'<span class="tk-chip tk-high">High</span>':'')+
+      (x.status==='waiting'?'<span class="tk-chip tk-wait">Waiting'+(x.waitingOn?' on '+esc(x.waitingOn):'')+'</span>':'');
     return '<div class="dash-row"><input type="checkbox" aria-label="Mark done: '+esc(x.text)+'" onclick="dashCompleteTask(\''+escJsAttr(x.id)+'\')">'+
       '<span class="dash-row-main"><span class="dash-row-t">'+esc(x.text)+'</span>'+
-      (x.client?'<span class="dash-row-sub">'+esc(x.client)+'</span>':'')+'</span>'+
-      '<span class="dash-badge '+(late?'dash-badge-late':'dash-badge-today')+'">'+(late?'Overdue':'Today')+'</span></div>';
+      '<span class="dash-row-sub">'+(x.client?esc(x.client)+' · Client':'')+chips+'</span></span>'+
+      '<span class="dash-due"><b class="'+(late?'late':'today')+'">'+(late?'Overdue':'Today')+'</b>'+(late?_dashMdy(due):'')+'</span></div>';
   }).join(''):'<div class="dash-empty">Nothing overdue or due today.</div>';
-  var ren=d.renewals.slice(0,5);
+  var ren=d.renewals.slice(0,6);
   var renHtml=ren.length?ren.map(function(r){
-    return '<a class="dash-row dash-link" href="'+esc(buildClientUrl(r.name))+'"><span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span>'+
-      '<span class="dash-row-sub">'+esc(r.kind)+'</span></span><span class="dash-date">'+_dashMdy(r.date)+'</span></a>';
+    var n=_daysUntil(String(r.date).slice(0,10),today);
+    return '<a class="dash-row dash-link" href="'+esc(buildClientUrl(r.name))+'"><span class="dash-av">'+esc(_initials(r.name))+'</span>'+
+      '<span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span><span class="dash-row-sub">'+esc(r.kind==='Reassessment'?'MDHHS · Reassessment':'Managed care · Authorization ends')+'</span></span>'+
+      '<span class="dash-due"><b>'+_dashMdy(r.date)+'</b>'+(n<0?'<span class="late">'+(-n)+' days ago</span>':n+' day'+(n===1?'':'s'))+'</span></a>';
   }).join(''):'<div class="dash-empty">No upcoming reassessments or authorization end dates.</div>';
-  var rec=_dashRecent();
-  var recHtml=rec.length?rec.map(function(r){
-    return '<a class="dash-row dash-link" href="'+esc(r.href)+'"><span class="dash-row-main"><span class="dash-row-t">'+esc(r.label)+'</span>'+
-      '<span class="dash-row-sub">'+r.kind+'</span></span></a>';
-  }).join(''):'<div class="dash-empty">Records you open will show up here.</div>';
   el.innerHTML=
     '<div class="dash-cards">'+cards+'</div>'+
     '<div class="dash-panels">'+
-      '<section class="dash-panel"><h2>Today’s priorities <a href="#/tasks" onclick="return navClick(event,\'#/tasks\',navTasks)">All tasks →</a></h2>'+priHtml+'</section>'+
+      '<section class="dash-panel"><h2>Today’s priorities <a class="btn btn-secondary btn-sm" href="#/tasks" onclick="return navClick(event,\'#/tasks\',navTasks)">View all tasks</a></h2>'+priHtml+'</section>'+
       '<section class="dash-panel"><h2>Upcoming renewals</h2>'+renHtml+'</section>'+
-      '<section class="dash-panel"><h2>Recently viewed</h2>'+recHtml+'</section>'+
-      '<section class="dash-panel"><h2>Quick create</h2><div class="dash-quick">'+
-        '<button class="btn btn-secondary" data-sync-disable="1" onclick="navNewClient()">+ Client</button>'+
-        '<button class="btn btn-secondary" data-sync-disable="1" onclick="dashQuick(\'caregiver\')">+ Caregiver</button>'+
-        '<button class="btn btn-secondary" data-sync-disable="1" onclick="dashQuick(\'caseworker\')">+ Caseworker</button>'+
-        '<button class="btn btn-secondary" onclick="dashQuick(\'supervisor\')">+ Supervisor</button>'+
-        '<button class="btn btn-secondary" onclick="dashQuick(\'task\')">+ Task</button>'+
-      '</div></section>'+
+      '<section class="dash-panel dash-panel-wide"><h2>Needs attention</h2><div class="dash-att-grid">'+attHtml+'</div></section>'+
     '</div>';
 }
 function dashQuick(kind){
@@ -912,6 +902,76 @@ function dashQuick(kind){
   else if(kind==='supervisor'){openSupervisorModal();}
   else if(kind==='task'){navTasks();setTimeout(function(){var t=document.getElementById('todoText');if(t)t.focus();},60);}
 }
+// ── Top bar: global search and the + New menu ──
+function gsResults(q){
+  q=String(q||'').trim().toLowerCase(); if(q.length<2)return [];
+  var out=[], p=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers()||[], sups=getSupervisors();
+  var hit=function(){for(var i=0;i<arguments.length;i++){var v=arguments[i];if(v&&String(v).toLowerCase().indexOf(q)>=0)return true;}return false;};
+  Object.keys(p).forEach(function(n){var c=p[n];
+    if(hit(n,c.nickname,c.medicaidId,c.clientEmail)||_phoneMatch(c.phone,q)||_phoneMatch(c.homePhone,q))
+      out.push({kind:'Clients',label:n,meta:c.medicaidId||'',go:function(){navDetail(n);}});});
+  Object.keys(cgs).forEach(function(id){var g=cgs[id];
+    if(hit(g.name,g.email)||_phoneMatch(g.phone,q))out.push({kind:'Caregivers',label:g.name||'Caregiver',meta:fmtPhone(g.phone||''),go:function(){openCgDetail(id);}});});
+  cws.forEach(function(w){
+    if(hit(w.name,w.email,w.org)||_phoneMatch(w.phone,q))out.push({kind:'Caseworkers',label:w.name||'Caseworker',meta:w.org||'',go:function(){openCwDetail(w.id);}});});
+  Object.keys(sups).forEach(function(id){var s=sups[id];
+    if(hit(s.name,s.email)||_phoneMatch(s.phone,q))out.push({kind:'Supervisors',label:s.name||'Supervisor',meta:s.org||'',go:function(){openSupDetail(id);}});});
+  getTodos().forEach(function(t){
+    if(!t.done&&hit(t.text,t.note))out.push({kind:'Tasks',label:t.text,meta:t.client||'',go:function(){navTasks();_taskView.tab='open';_taskView.q=t.text;var s=document.getElementById('taskSearch');if(s)s.value=t.text;renderTodos();}});});
+  var per={}; return out.filter(function(r){per[r.kind]=(per[r.kind]||0)+1;return per[r.kind]<=5;});
+}
+var _gsList=[], _gsSel=-1;
+function gsRender(q){
+  var box=document.getElementById('globalResults'), inp=document.getElementById('globalSearch'); if(!box)return;
+  _gsList=gsResults(q); _gsSel=_gsList.length?0:-1;
+  if(String(q||'').trim().length<2){box.style.display='none';if(inp)inp.setAttribute('aria-expanded','false');return;}
+  var html='', last='';
+  _gsList.forEach(function(r,i){
+    if(r.kind!==last){html+='<div class="gr-section">'+esc(r.kind)+'</div>';last=r.kind;}
+    html+='<div class="gr-item'+(i===_gsSel?' sel':'')+'" role="option" id="gs-'+i+'" aria-selected="'+(i===_gsSel)+'" onmousedown="event.preventDefault();gsOpen('+i+')"><span class="gr-label">'+esc(r.label)+'</span><span class="gr-meta">'+esc(r.meta)+'</span></div>';
+  });
+  box.innerHTML=html||'<div class="gr-empty">No matches.</div>';
+  box.style.display='block'; if(inp)inp.setAttribute('aria-expanded','true');
+}
+function gsOpen(i){
+  var r=_gsList[i]; if(!r)return;
+  var inp=document.getElementById('globalSearch'); if(inp){inp.value='';inp.blur();}
+  document.getElementById('globalResults').style.display='none';
+  r.go();
+}
+function gsKey(e){
+  var box=document.getElementById('globalResults');
+  if(e.key==='Escape'){e.target.value='';box.style.display='none';return;}
+  if(!_gsList.length)return;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+    e.preventDefault(); _gsSel=(_gsSel+(e.key==='ArrowDown'?1:-1)+_gsList.length)%_gsList.length;
+    box.querySelectorAll('.gr-item').forEach(function(el,i){el.classList.toggle('sel',i===_gsSel);el.setAttribute('aria-selected',i===_gsSel);});
+    var s=document.getElementById('gs-'+_gsSel); if(s)s.scrollIntoView({block:'nearest'});
+  } else if(e.key==='Enter'){e.preventDefault();gsOpen(_gsSel<0?0:_gsSel);}
+}
+function tbNewToggle(force){
+  var m=document.getElementById('tbNewMenu'), b=document.getElementById('tbNewBtn'); if(!m)return;
+  var open=force!=null?force:m.style.display==='none';
+  m.style.display=open?'block':'none'; if(b)b.setAttribute('aria-expanded',String(open));
+  if(open){var f=m.querySelector('button');if(f)f.focus();}
+}
+function tbNew(kind){
+  tbNewToggle(false);
+  if(kind==='client')navNewClient();
+  else if(kind==='task')newTaskModal();
+  else dashQuick(kind);
+}
+document.addEventListener('click',function(e){
+  if(!e.target.closest)return;
+  if(!e.target.closest('.tb-new'))tbNewToggle(false);
+  if(!e.target.closest('.tb-search')){var b=document.getElementById('globalResults');if(b)b.style.display='none';}
+});
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape')tbNewToggle(false);
+  if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')&&!(document.activeElement||{}).isContentEditable){
+    var s=document.getElementById('globalSearch'); if(s){e.preventDefault();s.focus();}
+  }
+});
 function navDashboard(){
   if(!document.getElementById('page-dashboard')){navHome();return;}
   showPage('dashboard');bc([{l:'Home'}]);document.getElementById('topbarActions').innerHTML='';
@@ -966,7 +1026,7 @@ function _clientSortCompare(a,b,profiles,cgs,cwsArr){
 // ── Client-table column widths + pagination, persisted per device ──
 // Widths are % of table width (excluding the 32px checkbox column) and sum to 100, so the browser never
 // auto-expands a column.
-var _clientColDefaults={name:18,status:7,phone:14,caregiver:16,caseworker:16,county:11,lastInvoice:14};
+var _clientColDefaults={name:18,status:11,phone:13,caregiver:15,caseworker:15,county:10,lastInvoice:14};
 var _clientColumnWidths=null;
 var _clientPage=1;
 var _clientPageSize=25;
@@ -1100,8 +1160,8 @@ function renderClientTable(forceStatus){
     var hrefCl=buildClientUrl(name);
     tr.innerHTML=
       '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" '+checked+' onchange="toggleBulkClient(\''+escJsAttr(name)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
-      '<td><a href="'+hrefCl+'" class="link-plain" style="display:block;" onclick="return navClick(event,this.getAttribute(\'href\'))"><div class="ct-name">'+esc(name)+(prof.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(prof.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(prof.medicaidId||'No Medicaid ID')+' '+_programBadge(prof)+'</div></a></td>'+
-      '<td><span class="status-inline"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
+      '<td><a href="'+hrefCl+'" class="link-plain ct-namecell" onclick="return navClick(event,this.getAttribute(\'href\'))"><span class="ct-av" aria-hidden="true">'+esc(_initials(name))+'</span><span class="ct-namebox"><div class="ct-name">'+esc(name)+(prof.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(prof.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(prof.medicaidId||'No Medicaid ID')+' '+_programBadge(prof)+'</div></span></a></td>'+
+      '<td><span class="status-inline st-pill st-'+st+'"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(phone)+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cgName)+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cwName)+'</td>'+
@@ -1244,15 +1304,15 @@ function renderOverviewPane(){
     tasksHtml=clientTasks.slice(0,4).map(function(t){
       var overdue=t.due&&_isOverdueYmd(t.due);
       return '<div class="ov-inv-row" style="cursor:pointer;" onclick="navTasks()" title="Go to Tasks">'+
-        '<span style="font-size:11px;'+(overdue?'color:#b03030;font-weight:600;':'color:#1a2b45;')+'">'+esc(t.text)+'</span>'+
-        (t.due?'<span style="font-size:10px;color:'+(overdue?'#b03030':'#5c7590')+';">'+t.due+'</span>':'')+
+        '<span style="font-size:11px;'+(overdue?'color:#B91C1C;font-weight:600;':'color:#222222;')+'">'+esc(t.text)+'</span>'+
+        (t.due?'<span style="font-size:10px;color:'+(overdue?'#B91C1C':'#5B5B5B')+';">'+t.due+'</span>':'')+
       '</div>';
     }).join('');
   } else {
-    tasksHtml='<div style="color:#5c7590;font-size:12px;padding:4px 0;">No open tasks.</div>';
+    tasksHtml='<div style="color:#5B5B5B;font-size:12px;padding:4px 0;">No open tasks.</div>';
   }
   var recentInvHtmlRO='';
-  if(!invoices.length){recentInvHtmlRO='<div style="color:#5c7590;font-size:12px;padding:6px 0;">No invoices yet.</div>';}
+  if(!invoices.length){recentInvHtmlRO='<div style="color:#5B5B5B;font-size:12px;padding:6px 0;">No invoices yet.</div>';}
   else{invoices.slice(0,4).forEach(function(inv){
     var st=inv.status||'draft';
     var daysSince=Math.floor((Date.now()-new Date(inv.savedAt))/86400000);
@@ -1260,30 +1320,30 @@ function renderOverviewPane(){
     recentInvHtmlRO+='<div class="ov-inv-row" style="cursor:pointer;" onclick="switchTab(\'history\')" title="Open Invoices tab">'+
       '<span class="inv-badge" style="min-width:60px;text-align:center;">'+esc(inv.billingPeriod)+'</span>'+
       '<span class="inv-badge st-'+st+'" style="min-width:70px;text-align:center;">'+st.charAt(0).toUpperCase()+st.slice(1)+overdueFlag+'</span>'+
-      '<span style="flex:1;color:#5c7590;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+esc(inv.invoiceNote||'')+'</span>'+
-      '<span style="font-size:11px;color:#4d6c88;white-space:nowrap;">'+esc(inv.savedAt.split(',')[0])+'</span></div>';
+      '<span style="flex:1;color:#5B5B5B;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+esc(inv.invoiceNote||'')+'</span>'+
+      '<span style="font-size:11px;color:#5B5B5B;white-space:nowrap;">'+esc(inv.savedAt.split(',')[0])+'</span></div>';
   });}
   // Authorization (DHS-1210) card — only when the client has an imported authorization.
   var auth=prof.authorization, authCardHtml='';
   if(auth){
-    var dueTxt='', dueColor='#1a2b45';
+    var dueTxt='', dueColor='#222222';
     if(auth.reassessDate){
       var dp=auth.reassessDate.split('/');
       if(dp.length===3){var dd=new Date(+dp[2],(+dp[0])-1,+dp[1]);var days=Math.floor((dd-new Date())/86400000);
-        if(days<0){dueTxt=' · overdue';dueColor='#b03030';}else if(days<=30){dueTxt=' · '+days+'d';dueColor='#c67605';}}
+        if(days<0){dueTxt=' · overdue';dueColor='#B91C1C';}else if(days<=30){dueTxt=' · '+days+'d';dueColor='#92400E';}}
     }
     // Slim read-only glance — the editable version lives in the Profile tab. Click to go there.
     authCardHtml='<div class="ov-card" style="cursor:pointer;" onclick="switchTab(\'auth\')" title="Open Authorization tab">'+
       '<h4>Authorization (DHS-1210)</h4>'+
       '<div class="ov-row"><span class="ov-label">Approved / mo</span><span class="ov-value">'+(auth.hours!=null?auth.hours+'h '+(auth.minutes||0)+'m':'—')+'</span></div>'+
       '<div class="ov-row"><span class="ov-label">Reassess due</span><span class="ov-value" style="color:'+dueColor+';">'+esc(auth.reassessDate||'—')+dueTxt+'</span></div>'+
-      '<div style="margin-top:6px;font-size:10px;color:#94a7bd;">Click to open the Authorization tab</div>'+
+      '<div style="margin-top:6px;font-size:10px;color:#767676;">Click to open the Authorization tab</div>'+
     '</div>';
   }
   var ca=isCarrierClient(prof)&&prof.carrierAuth;
   if(ca&&ca.startDate){
-    var caUm=_caUnitMinutes(ca), caWk=_caWeekUnits(ca), caLeft=_caDaysUntil(ca.endDate), caEndTxt='', caEndColor='#1a2b45';
-    if(caLeft!=null){ if(caLeft<0){caEndTxt=' · ended';caEndColor='#b03030';} else if(caLeft<=30){caEndTxt=' · '+caLeft+'d';caEndColor='#c67605';} }
+    var caUm=_caUnitMinutes(ca), caWk=_caWeekUnits(ca), caLeft=_caDaysUntil(ca.endDate), caEndTxt='', caEndColor='#222222';
+    if(caLeft!=null){ if(caLeft<0){caEndTxt=' · ended';caEndColor='#B91C1C';} else if(caLeft<=30){caEndTxt=' · '+caLeft+'d';caEndColor='#92400E';} }
     var caNowYm=new Date().getFullYear()+'-'+('0'+(new Date().getMonth()+1)).slice(-2);
     var caMonth=_carrierAuthMonths(ca).find(function(m){return m.ym===caNowYm;});
     authCardHtml+='<div class="ov-card" style="cursor:pointer;" onclick="switchTab(\'auth\')" title="Open Authorization tab">'+
@@ -1291,7 +1351,7 @@ function renderOverviewPane(){
       '<div class="ov-row"><span class="ov-label">Per week</span><span class="ov-value">'+caWk+' units · '+_caHoursLabel(caWk,caUm)+'</span></div>'+
       (caMonth?'<div class="ov-row"><span class="ov-label">This month</span><span class="ov-value">'+caMonth.units+' units · '+_caHoursLabel(caMonth.units,caUm)+'</span></div>':'')+
       '<div class="ov-row"><span class="ov-label">Ends</span><span class="ov-value" style="color:'+caEndColor+';">'+esc(_caYmdToMdy(ca.endDate)||'—')+caEndTxt+'</span></div>'+
-      '<div style="margin-top:6px;font-size:10px;color:#94a7bd;">Click to open the Authorization tab</div>'+
+      '<div style="margin-top:6px;font-size:10px;color:#767676;">Click to open the Authorization tab</div>'+
     '</div>';
   }
   pane.innerHTML='<div class="overview-grid">'+
@@ -1301,20 +1361,20 @@ function renderOverviewPane(){
       '<div class="ov-row"><span class="ov-label">Hourly Rate</span><span class="ov-value">'+(prof.hourlyRate?'$'+esc(prof.hourlyRate)+'/hr':'—')+'</span></div>'+
       '<div class="ov-row"><span class="ov-label">Phone</span><span class="ov-value">'+esc(fmtPhone(prof.phone)||'—')+'</span></div>'+
       (addrStr.trim()?'<div class="ov-row"><span class="ov-label">Address</span><span class="ov-value">'+esc(addrStr.trim())+'</span></div>':'')+
-      '<div class="ov-row"><span class="ov-label">Caregiver</span>'+(cgName&&prof.caregiverId?'<span class="ov-value" style="color:#185FA5;cursor:pointer;text-decoration:underline;" onclick="navCaregivers();setTimeout(function(){openCgDetail(\''+escJsAttr(prof.caregiverId)+'\');},50)">'+esc(cgName)+'</span>':'<span class="ov-value">'+esc(cgName||'Unassigned')+'</span>')+'</div>'+
-      (prof.liveIn?'<div class="ov-row"><span class="ov-label">Live-In</span><span class="ov-value" style="display:inline-block;background:#fff3cd;color:#856404;font-size:11px;font-weight:600;padding:2px 10px;border-radius:10px;border:1px solid #ffeaa7;">YES</span></div>':'')+
-      '<div class="ov-row"><span class="ov-label">Caseworker</span>'+(cwRec?'<span class="ov-value" style="color:#185FA5;cursor:pointer;text-decoration:underline;" onclick="navCaseworkers();setTimeout(function(){openCwDetail(\''+escJsAttr(cwRec.id)+'\');},50)">'+esc(cwName)+'</span>':'<span class="ov-value">'+esc(cwName||'—')+'</span>')+'</div>'+
+      '<div class="ov-row"><span class="ov-label">Caregiver</span>'+(cgName&&prof.caregiverId?'<span class="ov-value" style="color:#55232C;cursor:pointer;text-decoration:underline;" onclick="navCaregivers();setTimeout(function(){openCgDetail(\''+escJsAttr(prof.caregiverId)+'\');},50)">'+esc(cgName)+'</span>':'<span class="ov-value">'+esc(cgName||'Unassigned')+'</span>')+'</div>'+
+      (prof.liveIn?'<div class="ov-row"><span class="ov-label">Live-In</span><span class="ov-value" style="display:inline-block;background:#FFF4DB;color:#92400E;font-size:11px;font-weight:600;padding:2px 10px;border-radius:10px;border:1px solid #ffeaa7;">YES</span></div>':'')+
+      '<div class="ov-row"><span class="ov-label">Caseworker</span>'+(cwRec?'<span class="ov-value" style="color:#55232C;cursor:pointer;text-decoration:underline;" onclick="navCaseworkers();setTimeout(function(){openCwDetail(\''+escJsAttr(cwRec.id)+'\');},50)">'+esc(cwName)+'</span>':'<span class="ov-value">'+esc(cwName||'—')+'</span>')+'</div>'+
       (prof.startDate?'<div class="ov-row"><span class="ov-label">Service Start</span><span class="ov-value">'+esc(prof.startDate)+'</span></div>':'')+
     '</div>'+
     authCardHtml+
     '<div class="ov-card"><h4>Invoice Summary</h4>'+
       '<div class="ov-row"><span class="ov-label">Total Saved</span><span class="ov-value">'+invoices.length+'</span></div>'+
-      '<div class="ov-row"><span class="ov-label">Paid</span><span class="ov-value" style="color:#1e7e34;">'+paid+'</span></div>'+
-      '<div class="ov-row"><span class="ov-label">Submitted</span><span class="ov-value" style="color:#1565a0;">'+submitted+'</span></div>'+
+      '<div class="ov-row"><span class="ov-label">Paid</span><span class="ov-value" style="color:#166534;">'+paid+'</span></div>'+
+      '<div class="ov-row"><span class="ov-label">Submitted</span><span class="ov-value" style="color:#55232C;">'+submitted+'</span></div>'+
       '<div class="ov-row"><span class="ov-label">Draft / Unsent</span><span class="ov-value" style="color:#666;">'+draft+'</span></div>'+
-      '<div style="margin-top:10px;border-top:1px solid #f0f3f7;padding-top:10px;">'+recentInvHtmlRO+'</div>'+
+      '<div style="margin-top:10px;border-top:1px solid #F3F3F3;padding-top:10px;">'+recentInvHtmlRO+'</div>'+
     '</div>'+
-    '<div class="ov-card"><h4>Tasks <span style="font-size:10px;color:#5c7590;font-weight:normal;text-transform:none;letter-spacing:0;">('+clientTasks.length+' open)</span>'+
+    '<div class="ov-card"><h4>Tasks <span style="font-size:10px;color:#5B5B5B;font-weight:normal;text-transform:none;letter-spacing:0;">('+clientTasks.length+' open)</span>'+
       '<div style="margin-left:auto;display:flex;gap:6px;">'+
         '<button class="btn btn-secondary btn-sm" style="font-size:10px;" onclick="addTaskForClient(\''+escJsAttr(activeProfileName)+'\')">+ Add Task</button>'+
         '<button class="btn btn-secondary btn-sm" style="font-size:10px;" onclick="openWorkflowModal()">Workflow</button>'+
@@ -1351,7 +1411,7 @@ function openAllInvoicesModal(filter){
       '<div class="inv-file-info">'+
         '<div style="display:flex;align-items:center;gap:8px;">'+
           '<span class="inv-file-period">'+esc(r.inv.billingPeriod)+'</span>'+
-          '<span style="font-size:11px;color:#185FA5;font-weight:600;">'+esc(r.client)+'</span>'+
+          '<span style="font-size:11px;color:#55232C;font-weight:600;">'+esc(r.client)+'</span>'+
         '</div>'+
         '<div class="inv-file-meta">'+esc(r.inv.savedAt)+(r.inv.invoiceNote?' · '+esc(r.inv.invoiceNote):'')+'</div>'+
       '</div>'+
@@ -1476,7 +1536,7 @@ function renderInfoPane(){
   eiProgramToggle();
   // Date of Birth — needed on DHS-390 / MDHHS-6200 / MSA-4676 state forms
   var dDob=document.createElement('div');dDob.className='info-field';
-  dDob.innerHTML='<label for="ei-dob">Date of Birth <span style="font-weight:400;font-size:11px;color:#5c7590;">(double-click to copy)</span></label><input id="ei-dob" type="date" value="'+esc(prof.dob||'')+'" autocomplete="off" oninput="unsavedChanges=true;" ondblclick="_copyField(this,\'mdy\')" title="Double-click to copy as MM/DD/YYYY">';
+  dDob.innerHTML='<label for="ei-dob">Date of Birth <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(double-click to copy)</span></label><input id="ei-dob" type="date" value="'+esc(prof.dob||'')+'" autocomplete="off" oninput="unsavedChanges=true;" ondblclick="_copyField(this,\'mdy\')" title="Double-click to copy as MM/DD/YYYY">';
   g.appendChild(dDob);
   var dGender=document.createElement('div');dGender.className='info-field';
   var gv=prof.gender||'';
@@ -1493,7 +1553,7 @@ function renderInfoPane(){
   // SSN masked by default; reveals on focus, re-masks a few seconds after blur (#9).
   // Double-click copies the 9 digits with no dashes (#6).
   var dSsn=document.createElement('div');dSsn.className='info-field';
-  dSsn.innerHTML='<label for="ei-ssn">Social Security # <span style="font-weight:400;font-size:11px;color:#5c7590;">(double-click to copy, no dashes)</span></label>'+
+  dSsn.innerHTML='<label for="ei-ssn">Social Security # <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(double-click to copy, no dashes)</span></label>'+
     '<input id="ei-ssn" type="password" autocomplete="off" maxlength="11" placeholder="XXX-XX-XXXX" value="'+esc(prof.ssn||'')+'" oninput="formatSSN(this);unsavedChanges=true;" onfocus="_revealSecret(this)" onblur="_maskSecretSoon(this)" ondblclick="_copyField(this,\'digits\')" title="Double-click to copy without dashes">';
   g.appendChild(dSsn);
   mkField('ei-phone','Client Phone',prof.phone||'',false);
@@ -1515,7 +1575,7 @@ function renderInfoPane(){
 
   // Service Start Date — moved ABOVE caregiver per user
   var dStart=document.createElement('div');dStart.className='info-field full';
-  dStart.innerHTML='<label for="ei-start-date">Service Start Date <span style="font-weight:400;font-size:11px;color:#5c7590;">(prevents missing-invoice warnings for months before this date)</span></label><input type="date" id="ei-start-date" value="'+esc(prof.startDate||'')+'" oninput="unsavedChanges=true;" ondblclick="_copyField(this,\'mdy\')" title="Double-click to copy as MM/DD/YYYY">';
+  dStart.innerHTML='<label for="ei-start-date">Service Start Date <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(prevents missing-invoice warnings for months before this date)</span></label><input type="date" id="ei-start-date" value="'+esc(prof.startDate||'')+'" oninput="unsavedChanges=true;" ondblclick="_copyField(this,\'mdy\')" title="Double-click to copy as MM/DD/YYYY">';
   g.appendChild(dStart);
 
   // Assigned Caregiver — full width, with Open button (now matches the Caseworker layout below)
@@ -1524,9 +1584,9 @@ function renderInfoPane(){
   dCg.innerHTML='<label for="ei-caregiver-search">Assigned Caregiver</label>'+
     '<div style="display:flex;align-items:center;gap:6px;position:relative;">'+
       '<div style="flex:1;position:relative;">'+
-        '<input id="ei-caregiver-search" placeholder="Click to browse, or type to search…" maxlength="80" autocomplete="off" value="'+esc(cgName)+'" oninput="cgSearch(this,\'ei-caregiver-val\',\'ei-caregiver-drop\');unsavedChanges=true;" onfocus="cgSearch(this,\'ei-caregiver-val\',\'ei-caregiver-drop\')" onblur="setTimeout(function(){var d=document.getElementById(\'ei-caregiver-drop\');if(d)d.style.display=\'none\';},200)" style="width:100%;padding:7px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;font-family:Arial,sans-serif;outline:none;">'+
+        '<input id="ei-caregiver-search" placeholder="Click to browse, or type to search…" maxlength="80" autocomplete="off" value="'+esc(cgName)+'" oninput="cgSearch(this,\'ei-caregiver-val\',\'ei-caregiver-drop\');unsavedChanges=true;" onfocus="cgSearch(this,\'ei-caregiver-val\',\'ei-caregiver-drop\')" onblur="setTimeout(function(){var d=document.getElementById(\'ei-caregiver-drop\');if(d)d.style.display=\'none\';},200)" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;">'+
         '<input type="hidden" id="ei-caregiver-val" value="'+esc(prof.caregiverId||'')+'">'+
-        '<div id="ei-caregiver-drop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #d0d8e4;border-radius:0 0 6px 6px;z-index:200;max-height:180px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,0.1);"></div>'+
+        '<div id="ei-caregiver-drop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #C8C8C8;border-radius:0 0 6px 6px;z-index:200;max-height:180px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,0.1);"></div>'+
       '</div>'+
       (prof.caregiverId?'<button class="btn-open" onclick="navCaregivers();setTimeout(function(){openCgDetail(\''+escJsAttr(prof.caregiverId)+'\');},50)">Open ↗</button>':'')+
     '</div>';
@@ -1545,9 +1605,9 @@ function renderInfoPane(){
   dCw.innerHTML='<label for="ei-worker-search">Caseworker</label>'+
     '<div style="display:flex;align-items:center;gap:6px;position:relative;">'+
       '<div style="flex:1;position:relative;">'+
-        '<input id="ei-worker-search" placeholder="Click to browse, or type to search…" maxlength="80" autocomplete="off" value="'+esc(cwName)+'" oninput="cwSearch(this,\'ei-worker-val\',\'ei-worker-drop\');unsavedChanges=true;" onfocus="cwSearch(this,\'ei-worker-val\',\'ei-worker-drop\')" onblur="setTimeout(function(){var d=document.getElementById(\'ei-worker-drop\');if(d)d.style.display=\'none\';},200)" style="width:100%;padding:7px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;font-family:Arial,sans-serif;outline:none;">'+
+        '<input id="ei-worker-search" placeholder="Click to browse, or type to search…" maxlength="80" autocomplete="off" value="'+esc(cwName)+'" oninput="cwSearch(this,\'ei-worker-val\',\'ei-worker-drop\');unsavedChanges=true;" onfocus="cwSearch(this,\'ei-worker-val\',\'ei-worker-drop\')" onblur="setTimeout(function(){var d=document.getElementById(\'ei-worker-drop\');if(d)d.style.display=\'none\';},200)" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;">'+
         '<input type="hidden" id="ei-worker-val" value="'+esc(prof.caseworkerId||'')+'">'+
-        '<div id="ei-worker-drop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #d0d8e4;border-radius:0 0 6px 6px;z-index:200;max-height:180px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,0.1);"></div>'+
+        '<div id="ei-worker-drop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #C8C8C8;border-radius:0 0 6px 6px;z-index:200;max-height:180px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,0.1);"></div>'+
       '</div>'+
       (cwOpenId?'<button class="btn-open" onclick="navCaseworkers();setTimeout(function(){openCwDetail(\''+escJsAttr(cwOpenId)+'\');},50)">Open ↗</button>':'')+
     '</div>';
@@ -1626,19 +1686,19 @@ function renderAuthPane(edit){
   if(edit){ host.innerHTML=_authEditHtml(a||{}); _renderAuthTaskRows((a&&a.tasks)||[]); return; }
   if(!a || (a.hours==null && !(a.tasks&&a.tasks.length) && !a.effectiveDate)){
     host.innerHTML='<div class="form-card" style="max-width:640px;text-align:center;padding:28px;">'+
-      '<div style="font-size:13px;color:#5c7590;margin-bottom:12px;">No DHS-1210 authorization on file for this client yet.</div>'+
+      '<div style="font-size:13px;color:#5B5B5B;margin-bottom:12px;">No DHS-1210 authorization on file for this client yet.</div>'+
       '<button class="btn btn-primary" onclick="importDHS1210()">Import DHS-1210 / MDHHS-6064</button>'+
-      '<div style="font-size:11px;color:#94a7bd;margin-top:10px;">or <a href="#" onclick="renderAuthPane(true);return false;">enter it manually</a></div>'+
+      '<div style="font-size:11px;color:#767676;margin-top:10px;">or <a href="#" onclick="renderAuthPane(true);return false;">enter it manually</a></div>'+
     '</div>';
     return;
   }
-  var dueTxt='',dueColor='#1a2b45';
+  var dueTxt='',dueColor='#222222';
   if(a.reassessDate){var dp=a.reassessDate.split('/');if(dp.length===3){var dd=new Date(+dp[2],(+dp[0])-1,+dp[1]);var days=Math.floor((dd-new Date())/86400000);
-    if(days<0){dueTxt=' · overdue';dueColor='#b03030';}else if(days<=30){dueTxt=' · '+days+' days';dueColor='#c67605';}}}
-  var kv=function(l,v,color){return '<div style="display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid #f0f3f7;"><span style="color:#5c7590;font-size:13px;">'+l+'</span><span style="font-weight:600;color:'+(color||'#1a2b45')+';font-size:13px;">'+v+'</span></div>';};
+    if(days<0){dueTxt=' · overdue';dueColor='#B91C1C';}else if(days<=30){dueTxt=' · '+days+' days';dueColor='#92400E';}}}
+  var kv=function(l,v,color){return '<div style="display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid #F3F3F3;"><span style="color:#5B5B5B;font-size:13px;">'+l+'</span><span style="font-weight:600;color:'+(color||'#222222')+';font-size:13px;">'+v+'</span></div>';};
   var _sheetTasks=_taskSheetPaddedTasks(a.tasks, (a.hours!=null)?(a.hours*60+(a.minutes||0)):0);
   var rows=_sheetTasks.map(function(t){
-    return '<tr><td style="padding:4px 8px;">'+esc(t.task||'')+'</td><td style="padding:4px 8px;color:#5c7590;">'+esc(t.perDay||'—')+'</td><td style="padding:4px 8px;color:#5c7590;">'+esc(t.freq||'')+'</td><td style="padding:4px 8px;text-align:right;">'+esc(t.perMonth||'')+'</td><td style="padding:4px 8px;text-align:right;">'+(t.amount!=null?'$'+Number(t.amount).toFixed(2):'—')+'</td></tr>';
+    return '<tr><td style="padding:4px 8px;">'+esc(t.task||'')+'</td><td style="padding:4px 8px;color:#5B5B5B;">'+esc(t.perDay||'—')+'</td><td style="padding:4px 8px;color:#5B5B5B;">'+esc(t.freq||'')+'</td><td style="padding:4px 8px;text-align:right;">'+esc(t.perMonth||'')+'</td><td style="padding:4px 8px;text-align:right;">'+(t.amount!=null?'$'+Number(t.amount).toFixed(2):'—')+'</td></tr>';
   }).join('');
   // First invoice: offer it when there's no invoice yet for the authorization's effective month.
   var _effP=(a.effectiveDate||'').split('/'); var _effPeriod=(_effP.length===3)?(_effP[0]+'/'+_effP[2]):'';
@@ -1662,9 +1722,9 @@ function renderAuthPane(edit){
       kv('Monthly total', (a.total!=null&&a.total!=='')?'$'+esc(Number(a.total).toFixed(2)):'—')+
       kv('Caseworker (ASW)', esc(a.aswName||prof.worker||'—'))+
     '</div>'+
-    (rows?'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;margin:18px 0 4px;">Tasks</div>'+
-      '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#8296ab;text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.3px;"><th style="padding:4px 8px;">Task</th><th style="padding:4px 8px;">Time/Day</th><th style="padding:4px 8px;">Number of Days</th><th style="padding:4px 8px;text-align:right;">Time/Month</th><th style="padding:4px 8px;text-align:right;">Amount</th></tr></thead><tbody>'+rows+'</tbody></table>':'')+
-    (a.importedAt?'<div style="font-size:10px;color:#94a7bd;margin-top:14px;">Imported '+esc(a.importedAt)+(a.sourceFile?' · '+esc(a.sourceFile):'')+'</div>':'')+
+    (rows?'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin:18px 0 4px;">Tasks</div>'+
+      '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#767676;text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.3px;"><th style="padding:4px 8px;">Task</th><th style="padding:4px 8px;">Time/Day</th><th style="padding:4px 8px;">Number of Days</th><th style="padding:4px 8px;text-align:right;">Time/Month</th><th style="padding:4px 8px;text-align:right;">Amount</th></tr></thead><tbody>'+rows+'</tbody></table>':'')+
+    (a.importedAt?'<div style="font-size:10px;color:#767676;margin-top:14px;">Imported '+esc(a.importedAt)+(a.sourceFile?' · '+esc(a.sourceFile):'')+'</div>':'')+
   '</div>';
 }
 function _authEditHtml(a){
@@ -1674,18 +1734,18 @@ function _authEditHtml(a){
       '<button type="button" class="btn btn-secondary btn-sm" onclick="importDHS1210()">Import DHS-1210 / MDHHS-6064</button>'+
     '</div>'+
     '<div class="info-field-row" style="grid-template-columns:1fr 1fr;margin-bottom:16px;">'+
-      '<div class="info-field"><label for="ei-auth-permonth">Approved Hours / Month <span style="font-weight:400;font-size:10px;color:#5c7590;">(HH:MM)</span></label><input id="ei-auth-permonth" placeholder="HH:MM" value="'+esc(_authHM(a))+'"></div>'+
+      '<div class="info-field"><label for="ei-auth-permonth">Approved Hours / Month <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(HH:MM)</span></label><input id="ei-auth-permonth" placeholder="HH:MM" value="'+esc(_authHM(a))+'"></div>'+
       '<div class="info-field"><label for="ei-auth-rate">Rate ($/hr)</label><input id="ei-auth-rate" value="'+esc(a.rate!=null?String(a.rate):'')+'" inputmode="decimal"></div>'+
     '</div>'+
     '<div class="info-field-row" style="grid-template-columns:1fr 1fr;margin-bottom:16px;">'+
-      '<div class="info-field"><label for="ei-auth-eff">Effective <span style="font-weight:400;font-size:10px;color:#5c7590;">(MM/DD/YYYY)</span></label><input id="ei-auth-eff" placeholder="MM/DD/YYYY" value="'+esc(a.effectiveDate||'')+'" onchange="_autoReassessFromEff()"></div>'+
-      '<div class="info-field"><label for="ei-auth-reassess">Reassessment due <span style="font-weight:400;font-size:10px;color:#5c7590;">(MM/DD/YYYY)</span></label><input id="ei-auth-reassess" placeholder="MM/DD/YYYY" value="'+esc(a.reassessDate||'')+'">'+
-        '<button type="button" onclick="_fillReassess()" style="margin-top:5px;font-size:10px;background:none;border:none;color:#185FA5;text-decoration:underline;cursor:pointer;padding:0;">Set to 6 months after effective</button></div>'+
+      '<div class="info-field"><label for="ei-auth-eff">Effective <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MM/DD/YYYY)</span></label><input id="ei-auth-eff" placeholder="MM/DD/YYYY" value="'+esc(a.effectiveDate||'')+'" onchange="_autoReassessFromEff()"></div>'+
+      '<div class="info-field"><label for="ei-auth-reassess">Reassessment due <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MM/DD/YYYY)</span></label><input id="ei-auth-reassess" placeholder="MM/DD/YYYY" value="'+esc(a.reassessDate||'')+'">'+
+        '<button type="button" onclick="_fillReassess()" style="margin-top:5px;font-size:10px;background:none;border:none;color:#55232C;text-decoration:underline;cursor:pointer;padding:0;">Set to 6 months after effective</button></div>'+
     '</div>'+
     '<div class="info-field" style="margin-bottom:16px;"><label for="ei-auth-total">Monthly Total ($)</label><input id="ei-auth-total" value="'+esc(a.total!=null?String(a.total):'')+'" inputmode="decimal"></div>'+
     '<div style="margin-top:14px;">'+
-      '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;margin-bottom:6px;">Tasks</div>'+
-      '<div style="display:grid;grid-template-columns:1.7fr 0.9fr 1.4fr 0.9fr 0.9fr 24px;gap:6px;margin-bottom:5px;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:#8296ab;">'+
+      '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin-bottom:6px;">Tasks</div>'+
+      '<div style="display:grid;grid-template-columns:1.7fr 0.9fr 1.4fr 0.9fr 0.9fr 24px;gap:6px;margin-bottom:5px;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:#767676;">'+
         '<span style="min-width:0;overflow:hidden;">Task</span><span style="min-width:0;overflow:hidden;">Time/Day</span><span style="min-width:0;overflow:hidden;">Number of Days</span><span style="min-width:0;overflow:hidden;">Time/Month</span><span style="min-width:0;overflow:hidden;">Amount</span><span></span>'+
       '</div>'+
       '<div id="ei-auth-tasks"></div>'+
@@ -1812,33 +1872,33 @@ function _caQueueSave(clientName){
   return q.done;
 }
 function _caDiffHtml(units,posted){
-  if(posted==null||posted==='')return '<span style="color:#94a7bd;">—</span>';
+  if(posted==null||posted==='')return '<span style="color:#767676;">—</span>';
   var d=units-posted;
-  if(d===0)return '<span style="color:#1e7e34;font-weight:600;">✓ all posted</span>';
-  return d>0?'<span style="color:#c67605;font-weight:600;">'+d+' left</span>':'<span style="color:#b03030;font-weight:600;">'+(-d)+' over</span>';
+  if(d===0)return '<span style="color:#166534;font-weight:600;">✓ all posted</span>';
+  return d>0?'<span style="color:#92400E;font-weight:600;">'+d+' left</span>':'<span style="color:#B91C1C;font-weight:600;">'+(-d)+' over</span>';
 }
 function _carrierAuthViewHtml(prof){
   var ca=prof.carrierAuth, carrier=prof.carrier||'the carrier';
   if(!ca||!ca.startDate){
     return '<div class="form-card" style="max-width:640px;text-align:center;padding:28px;">'+
-      '<div style="font-size:13px;color:#5c7590;margin-bottom:12px;">This is a <b>managed-care</b> client ('+esc(carrier)+'). Billing is entered in the carrier’s system, not invoiced here.<br>No authorization schedule on file yet.</div>'+
+      '<div style="font-size:13px;color:#5B5B5B;margin-bottom:12px;">This is a <b>managed-care</b> client ('+esc(carrier)+'). Billing is entered in the carrier’s system, not invoiced here.<br>No authorization schedule on file yet.</div>'+
       '<button class="btn btn-primary" onclick="renderAuthPane(true)">Enter authorization schedule</button>'+
     '</div>';
   }
   var um=_caUnitMinutes(ca), rate=_caRate(ca), wk=_caWeekUnits(ca);
-  var kv=function(l,v,color){return '<div style="display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid #f0f3f7;"><span style="color:#5c7590;font-size:13px;">'+l+'</span><span style="font-weight:600;color:'+(color||'#1a2b45')+';font-size:13px;text-align:right;">'+v+'</span></div>';};
-  var left=_caDaysUntil(ca.endDate), endTxt='', endColor='#1a2b45';
-  if(left!=null){ if(left<0){endTxt=' · ended';endColor='#b03030';} else if(left<=30){endTxt=' · '+left+' days left';endColor='#c67605';} }
+  var kv=function(l,v,color){return '<div style="display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid #F3F3F3;"><span style="color:#5B5B5B;font-size:13px;">'+l+'</span><span style="font-weight:600;color:'+(color||'#222222')+';font-size:13px;text-align:right;">'+v+'</span></div>';};
+  var left=_caDaysUntil(ca.endDate), endTxt='', endColor='#222222';
+  if(left!=null){ if(left<0){endTxt=' · ended';endColor='#B91C1C';} else if(left<=30){endTxt=' · '+left+' days left';endColor='#92400E';} }
   var th='padding:4px 8px;', thR=th+'text-align:right;';
-  var weekRow=_CA_DAYS.map(function(_,i){ var u=+((ca.week||[])[i])||0; return '<td style="padding:6px 8px;text-align:center;border:1px solid #e3e9f0;">'+(u?u:'')+'</td>'; }).join('');
+  var weekRow=_CA_DAYS.map(function(_,i){ var u=+((ca.week||[])[i])||0; return '<td style="padding:6px 8px;text-align:center;border:1px solid #F3F3F3;">'+(u?u:'')+'</td>'; }).join('');
   var nowYm=new Date().getFullYear()+'-'+('0'+(new Date().getMonth()+1)).slice(-2);
   var clientArg=escJsAttr(activeProfileName);
   var posted=ca.posted||{};
   var monthRows=_carrierAuthMonths(ca).map(function(m){
     var pv=posted[m.ym], cur=m.ym===nowYm;
-    return '<tr style="'+(cur?'background:#f3f8fd;':'')+'border-bottom:1px solid #f0f3f7;">'+
-      '<td style="'+th+'font-weight:600;">'+esc(m.label)+(cur?' <span style="font-size:10px;color:#185FA5;">(this month)</span>':'')+'</td>'+
-      '<td style="'+th+'color:#5c7590;">'+esc(_caYmdToMdy(m.from).slice(0,5))+'–'+esc(_caYmdToMdy(m.to).slice(0,5))+'</td>'+
+    return '<tr style="'+(cur?'background:#FAFAFA;':'')+'border-bottom:1px solid #F3F3F3;">'+
+      '<td style="'+th+'font-weight:600;">'+esc(m.label)+(cur?' <span style="font-size:10px;color:#55232C;">(this month)</span>':'')+'</td>'+
+      '<td style="'+th+'color:#5B5B5B;">'+esc(_caYmdToMdy(m.from).slice(0,5))+'–'+esc(_caYmdToMdy(m.to).slice(0,5))+'</td>'+
       '<td style="'+thR+'font-weight:600;">'+m.units+'</td>'+
       '<td style="'+thR+'">'+_caHoursLabel(m.units,um)+'</td>'+
       '<td style="'+thR+'">'+_caMoney(m.amount)+'</td>'+
@@ -1857,15 +1917,15 @@ function _carrierAuthViewHtml(prof){
       kv('Dates', esc(_caYmdToMdy(ca.startDate))+' – '+esc(_caYmdToMdy(ca.endDate)||'no end date')+endTxt, endColor)+
       kv('Per week', wk+' units · '+_caHoursLabel(wk,um)+(rate!=null?' · '+_caMoney(_caAmount(wk,rate)):''))+
     '</div>'+
-    '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;margin:18px 0 6px;">Weekly schedule (units, 1 unit = '+um+' min)</div>'+
-    '<div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:13px;"><thead><tr style="color:#8296ab;font-size:10px;text-transform:uppercase;">'+
+    '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin:18px 0 6px;">Weekly schedule (units, 1 unit = '+um+' min)</div>'+
+    '<div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:13px;"><thead><tr style="color:#767676;font-size:10px;text-transform:uppercase;">'+
       _CA_DAYS.map(function(d){return '<th style="padding:4px 8px;min-width:44px;">'+d+'</th>';}).join('')+'<th style="padding:4px 8px;">Week</th></tr></thead>'+
-      '<tbody><tr>'+weekRow+'<td style="padding:6px 8px;text-align:center;border:1px solid #e3e9f0;font-weight:700;">'+wk+'</td></tr></tbody></table></div>'+
-    '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;margin:18px 0 6px;">By month</div>'+
-    '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#8296ab;text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.3px;">'+
+      '<tbody><tr>'+weekRow+'<td style="padding:6px 8px;text-align:center;border:1px solid #F3F3F3;font-weight:700;">'+wk+'</td></tr></tbody></table></div>'+
+    '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin:18px 0 6px;">By month</div>'+
+    '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#767676;text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.3px;">'+
       '<th style="'+th+'">Month</th><th style="'+th+'">Dates</th><th style="'+thR+'">Authorized units</th><th style="'+thR+'">Hours</th><th style="'+thR+'">Amount</th><th style="'+thR+'">Posted units</th><th style="'+thR+'"></th>'+
     '</tr></thead><tbody>'+monthRows+'</tbody></table></div>'+
-    '<div style="font-size:11px;color:#94a7bd;margin-top:10px;">Authorized units are counted from the weekly schedule. If the carrier’s portal shows a different number, the portal is right — check the schedule here. Type what you posted in the carrier’s system to track what’s left.</div>'+
+    '<div style="font-size:11px;color:#767676;margin-top:10px;">Authorized units are counted from the weekly schedule. If the carrier’s portal shows a different number, the portal is right — check the schedule here. Type what you posted in the carrier’s system to track what’s left.</div>'+
   '</div>';
 }
 function _carrierAuthEditHtml(prof){
@@ -1877,7 +1937,7 @@ function _carrierAuthEditHtml(prof){
   }).join('');
   return '<div class="form-card" style="max-width:720px;">'+
     '<h3 style="margin:0 0 6px;">Edit Authorization ('+esc(prof.carrier||'carrier')+')</h3>'+
-    '<div style="font-size:12px;color:#5c7590;margin-bottom:14px;">Copy it from the carrier’s service schedule. If the schedule has more than one line (e.g. Thu/Sat 12 units and the other days 10), put each day’s units in its box — add them together if two lines share a day.</div>'+
+    '<div style="font-size:12px;color:#5B5B5B;margin-bottom:14px;">Copy it from the carrier’s service schedule. If the schedule has more than one line (e.g. Thu/Sat 12 units and the other days 10), put each day’s units in its box — add them together if two lines share a day.</div>'+
     '<div class="info-field-row" style="grid-template-columns:1fr 1fr 1fr;margin-bottom:16px;">'+
       f('ca-proc','Procedure code',ca.procedure||'','placeholder="T1019" autocomplete="off"')+
       f('ca-rate','Rate ($ per unit)',ca.rate||'','inputmode="decimal" placeholder="7.46" oninput="_caEditTotals()"')+
@@ -1887,9 +1947,9 @@ function _carrierAuthEditHtml(prof){
       f('ca-start','Start date',ca.startDate||'','type="date"')+
       f('ca-end','End date',ca.endDate||'','type="date"')+
     '</div>'+
-    '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;margin-bottom:6px;">Units per day</div>'+
+    '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin-bottom:6px;">Units per day</div>'+
     '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;">'+dayCells+'</div>'+
-    '<div id="ca-edit-totals" style="font-size:12px;color:#1a2b45;margin-top:8px;"></div>'+
+    '<div id="ca-edit-totals" style="font-size:12px;color:#222222;margin-top:8px;"></div>'+
     '<div style="display:flex;gap:8px;margin-top:16px;align-items:center;">'+
       '<button class="btn btn-primary" onclick="saveCarrierAuthPane()">Save</button>'+
       '<button class="btn btn-secondary" onclick="renderAuthPane(false)">Cancel</button>'+
@@ -2084,7 +2144,7 @@ function renderInvHistory(){
     c.innerHTML='<div class="empty-state"><h3>No invoices yet</h3><p style="font-size:13px;">Click "+ New Invoice" to create one.</p></div>';
     return;
   }
-  c.innerHTML='<div style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;"><span style="font-size:13px;color:#4d6c88;">'+invoices.length+' invoice'+(invoices.length!==1?'s':'')+' saved</span></div>';
+  c.innerHTML='<div style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;"><span style="font-size:13px;color:#5B5B5B;">'+invoices.length+' invoice'+(invoices.length!==1?'s':'')+' saved</span></div>';
   invoices.forEach(function(inv,idx){
     var st=inv.status||'draft';
     var daysSince=Math.floor((Date.now()-new Date(inv.savedAt))/86400000);
@@ -2269,12 +2329,12 @@ function renderNotesPane(){
   };
   ta.addEventListener('input',ta._nl);
   var c=document.getElementById('invNotesContent'),invoices=(prof&&prof.invoices)?prof.invoices:[];
-  if(!invoices.length){c.innerHTML='<div style="color:#5c7590;font-size:13px;">No saved invoices yet.</div>';return;}
+  if(!invoices.length){c.innerHTML='<div style="color:#5B5B5B;font-size:13px;">No saved invoices yet.</div>';return;}
   c.innerHTML='';
   invoices.forEach(function(inv,idx){
     var row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:10px;margin-bottom:8px;';
-    row.innerHTML='<span style="min-width:72px;font-size:12px;font-weight:600;color:#185FA5;">'+esc(inv.billingPeriod)+'</span>'+
-      '<input maxlength="1000" style="flex:1;padding:6px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:12px;font-family:Arial,sans-serif;outline:none;color:#1a2b45;" value="'+esc(inv.invoiceNote||'')+'" placeholder="Note…" data-idx="'+idx+'">';
+    row.innerHTML='<span style="min-width:72px;font-size:12px;font-weight:600;color:#55232C;">'+esc(inv.billingPeriod)+'</span>'+
+      '<input maxlength="1000" style="flex:1;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:12px;font-family:inherit;outline:none;color:#222222;" value="'+esc(inv.invoiceNote||'')+'" placeholder="Note…" data-idx="'+idx+'">';
     c.appendChild(row);
   });
   c.querySelectorAll('input[data-idx]').forEach(function(inp){
@@ -2544,7 +2604,7 @@ function handleDhsImport(input){
   });
 }
 
-function _dhsChip(ok){return ok?'<span style="color:#1a7f4b;font-weight:700;">✓</span>':(ok===false?'<span style="color:#c0392b;font-weight:700;">✗</span>':'<span style="color:#5c7590;">–</span>');}
+function _dhsChip(ok){return ok?'<span style="color:#166534;font-weight:700;">✓</span>':(ok===false?'<span style="color:#B91C1C;font-weight:700;">✗</span>':'<span style="color:#5B5B5B;">–</span>');}
 
 // Find the caseworker a form's ASW already is, so the import doesn't create a duplicate. MDHHS prints
 // initial + surname ("A Smith") while the roster holds the full name. Match email first (authoritative),
@@ -2607,14 +2667,14 @@ function showDhsReview(file,res){
   var cws=getCaseworkers();
   var match=_dhsMatchCaseworker(res, cws);
   var hasCw=!!prof.caseworkerId;
-  var row=function(l,v){return '<div style="display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:13px;"><span style="color:#5c7590;">'+l+'</span><span style="font-weight:600;color:#1a2b45;text-align:right;">'+v+'</span></div>';};
-  var warn=(res.warnings&&res.warnings.length)?'<div style="background:#fff3cd;border:1px solid #ffeaa7;color:#856404;font-size:12px;padding:6px 10px;border-radius:6px;margin:8px 0;">Couldn\'t read: '+esc(res.warnings.join(', '))+' — verify before saving.</div>':'';
+  var row=function(l,v){return '<div style="display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:13px;"><span style="color:#5B5B5B;">'+l+'</span><span style="font-weight:600;color:#222222;text-align:right;">'+v+'</span></div>';};
+  var warn=(res.warnings&&res.warnings.length)?'<div style="background:#FFF4DB;border:1px solid #ffeaa7;color:#92400E;font-size:12px;padding:6px 10px;border-radius:6px;margin:8px 0;">Couldn\'t read: '+esc(res.warnings.join(', '))+' — verify before saving.</div>':'';
   var tasksHtml=(res.tasks||[]).map(function(t){
-    return '<tr><td style="padding:2px 6px;">'+esc(t.task)+'</td><td style="padding:2px 6px;color:#5c7590;">'+esc(t.freq)+'</td><td style="padding:2px 6px;text-align:right;">'+esc(t.perMonth)+'</td><td style="padding:2px 6px;text-align:right;">'+(t.amount!=null?'$'+t.amount.toFixed(2):'—')+'</td></tr>';
+    return '<tr><td style="padding:2px 6px;">'+esc(t.task)+'</td><td style="padding:2px 6px;color:#5B5B5B;">'+esc(t.freq)+'</td><td style="padding:2px 6px;text-align:right;">'+esc(t.perMonth)+'</td><td style="padding:2px 6px;text-align:right;">'+(t.amount!=null?'$'+t.amount.toFixed(2):'—')+'</td></tr>';
   }).join('');
   var cwSection='';
   if(match){
-    cwSection='<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;"><input type="checkbox" id="dhs-link-cw" '+(!hasCw?'checked':'')+' style="margin-top:3px;"><span>Set this client\'s caseworker to <b>'+esc(match.name)+'</b> <span style="color:#1a7f4b;">(matched by email)</span></span></label>';
+    cwSection='<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;"><input type="checkbox" id="dhs-link-cw" '+(!hasCw?'checked':'')+' style="margin-top:3px;"><span>Set this client\'s caseworker to <b>'+esc(match.name)+'</b> <span style="color:#166534;">(matched by email)</span></span></label>';
   } else if(res.aswName){
     cwSection='<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;"><input type="checkbox" id="dhs-add-cw" checked style="margin-top:3px;"><span>Add <b>'+esc(res.aswName)+'</b> ('+esc(res.aswEmail||'no email')+') as a caseworker and assign to this client</span></label>';
   }
@@ -2625,8 +2685,8 @@ function showDhsReview(file,res){
   var updates=_dhsSuggestedUpdates(res, prof, cwForUpdate);
   var updatesSection='';
   if(updates.length){
-    updatesSection='<div style="border-top:1px solid #e8ecf0;margin-top:12px;padding-top:10px;">'+
-      '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;margin-bottom:6px;">Update from this form?</div>'+
+    updatesSection='<div style="border-top:1px solid #E8E8E8;margin-top:12px;padding-top:10px;">'+
+      '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin-bottom:6px;">Update from this form?</div>'+
       updates.map(function(u,i){
         // Filling a BLANK is pre-checked; REPLACING a value already on file is not — the stored one
         // may well be the correct one, and this is OCR output, not a verified read.
@@ -2635,7 +2695,7 @@ function showDhsReview(file,res){
         if(u.verify)notes.push('read from anywhere on the form (could be a county main line/fax)');
         if(u.shared)notes.push('shared caseworker record — changes it for every client assigned to them');
         return '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:6px;"><input type="checkbox" id="dhs-upd-'+i+'"'+(u.overwrite?'':' checked')+' style="margin-top:3px;"><span>'+esc(u.label)+': '+
-          (u.from?'<span style="color:#b03030;text-decoration:line-through;">'+esc(u.from)+'</span> &rarr; ':'<span style="color:#94a7bd;">(empty) &rarr; </span>')+
+          (u.from?'<span style="color:#B91C1C;text-decoration:line-through;">'+esc(u.from)+'</span> &rarr; ':'<span style="color:#767676;">(empty) &rarr; </span>')+
           '<b>'+esc(u.to)+'</b>'+
           (notes.length?'<span style="display:block;color:#b8860b;font-size:11px;font-weight:600;">⚠ '+esc(notes.join(' · '))+'</span>':'')+
           '</span></label>';
@@ -2646,7 +2706,7 @@ function showDhsReview(file,res){
   var _recRan=(res.timeReconciles!=null)||(res.amountReconciles!=null);
   var _recFail=(res.timeReconciles===false)||(res.amountReconciles===false);
   var reconcileNote=_recRan
-    ? '<div style="font-size:12px;color:'+(_recFail?'#c0392b':'#1a7f4b')+';margin-top:6px;'+(_recFail?'font-weight:700;':'')+'">'+
+    ? '<div style="font-size:12px;color:'+(_recFail?'#B91C1C':'#166534')+';margin-top:6px;'+(_recFail?'font-weight:700;':'')+'">'+
         (res.timeReconciles!=null?(_dhsChip(res.timeReconciles)+' Task times '+(res.timeReconciles?'match':'DO NOT match')+' the approved hours'):'')+
         (res.amountReconciles!=null?(' &nbsp; '+_dhsChip(res.amountReconciles)+' Task $ '+(res.amountReconciles?'match':'DO NOT match')+' the printed total'):'')+
       '</div>'
@@ -2657,12 +2717,12 @@ function showDhsReview(file,res){
     '<h3>'+esc(res.formType||'DHS-1210')+' — review before saving</h3>'+
     // Provenance, stated accurately: scans are uploaded to Document Intelligence, so never claim PHI stayed
     // local when it didn't.
-    '<p style="font-size:12px;color:#5c7590;margin:-4px 0 8px;">Read from <b>'+esc(file.name)+'</b>. '+
+    '<p style="font-size:12px;color:#5B5B5B;margin:-4px 0 8px;">Read from <b>'+esc(file.name)+'</b>. '+
       (res.viaOcr
         ? 'No text in this file, so it was uploaded to your agency\'s Azure Document Intelligence service to be read.'
         : 'Nothing was sent anywhere — parsed in your browser.')+'</p>'+
     warn+
-    '<div style="background:#f4f6f9;border-radius:8px;padding:10px 12px;">'+
+    '<div style="background:#F3F3F3;border-radius:8px;padding:10px 12px;">'+
       row('Approved / month', (res.hours!=null?res.hours+'h '+res.minutes+'m':'—'))+
       row('Effective', esc(res.effectiveDate||'—'))+
       row('Reassessment due', esc(res.reassessDate||'—'))+
@@ -2671,17 +2731,17 @@ function showDhsReview(file,res){
       row('Adult Services Worker', esc((res.aswName||'—')+(res.aswEmail?' · '+res.aswEmail:'')))+
     '</div>'+
     reconcileNote+
-    (tasksHtml?'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#4d6c88;margin:12px 0 4px;">Tasks ('+res.tasks.length+')</div>'+
-      '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#5c7590;text-align:left;"><th style="padding:2px 6px;">Task</th><th style="padding:2px 6px;">Frequency</th><th style="padding:2px 6px;text-align:right;">Time/mo</th><th style="padding:2px 6px;text-align:right;">Amount</th></tr></thead><tbody>'+tasksHtml+'</tbody></table>':'')+
-    (cwSection?'<div style="border-top:1px solid #e8ecf0;margin-top:12px;padding-top:10px;">'+cwSection+'</div>':'')+
+    (tasksHtml?'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin:12px 0 4px;">Tasks ('+res.tasks.length+')</div>'+
+      '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#5B5B5B;text-align:left;"><th style="padding:2px 6px;">Task</th><th style="padding:2px 6px;">Frequency</th><th style="padding:2px 6px;text-align:right;">Time/mo</th><th style="padding:2px 6px;text-align:right;">Amount</th></tr></thead><tbody>'+tasksHtml+'</tbody></table>':'')+
+    (cwSection?'<div style="border-top:1px solid #E8E8E8;margin-top:12px;padding-top:10px;">'+cwSection+'</div>':'')+
     updatesSection+
     // #6: a DHS-1210 makes you the client's agency → offer to set them Active with a start date.
-    '<div style="border-top:1px solid #e8ecf0;margin-top:12px;padding-top:10px;">'+
+    '<div style="border-top:1px solid #E8E8E8;margin-top:12px;padding-top:10px;">'+
       '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;"><input type="checkbox" id="dhs-set-active" '+((prof.clientStatus||'active')!=='active'?'checked':'')+' style="margin-top:3px;"><span>Set <b>'+esc(targetName)+'</b> to <b>Active</b> — this DHS-1210 officially makes you their agency</span></label>'+
       '<div style="display:flex;align-items:center;gap:8px;margin-top:8px;padding-left:24px;flex-wrap:wrap;">'+
-        '<label for="dhs-start-date" style="font-size:12px;color:#5c7590;">Service start date</label>'+
-        '<input type="date" id="dhs-start-date" value="'+esc(_firstOfEffectiveMonth(res.effectiveDate))+'" style="padding:5px 8px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;">'+
-        '<span style="font-size:11px;color:#94a7bd;">defaults to the 1st of the effective month — edit if needed</span>'+
+        '<label for="dhs-start-date" style="font-size:12px;color:#5B5B5B;">Service start date</label>'+
+        '<input type="date" id="dhs-start-date" value="'+esc(_firstOfEffectiveMonth(res.effectiveDate))+'" style="padding:5px 8px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;">'+
+        '<span style="font-size:11px;color:#767676;">defaults to the 1st of the effective month — edit if needed</span>'+
       '</div>'+
     '</div>'+
     '<div class="modal-row" style="justify-content:flex-end;gap:8px;margin-top:14px;">'+
@@ -3107,13 +3167,13 @@ function renderDocsPane(){
   var _dprof=getProfiles()[activeProfileName]||{};
   c.innerHTML=
     (isCarrierClient(_dprof)?'':   // no DHS-1210 import prompt for managed-care clients
-    '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;background:#eef4fb;border:1px solid #d5e4f3;border-radius:8px;padding:10px 14px;margin-bottom:12px;flex-wrap:wrap;">'+
-      '<div style="font-size:12px;color:#2b4a6b;"><b>📄 DHS-1210 or MDHHS-6064?</b> Import it to auto-fill authorized hours &amp; tasks — and file the PDF here.</div>'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;background:#FDFDEF;border:1px solid #FDFDEF;border-radius:8px;padding:10px 14px;margin-bottom:12px;flex-wrap:wrap;">'+
+      '<div style="font-size:12px;color:#5B5B5B;"><b>📄 DHS-1210 or MDHHS-6064?</b> Import it to auto-fill authorized hours &amp; tasks — and file the PDF here.</div>'+
       '<button class="btn btn-primary btn-sm" onclick="importDHS1210()" style="white-space:nowrap;">Import DHS-1210 / MDHHS-6064</button>'+
     '</div>')+
     docUploaderHtml({title:'Client Documents',subtitle:"SSN cards, driver's licenses, insurance cards, authorizations, etc.",hasCategory:true,catId:'hcDocCategory',fileId:'hcDocFileInput',scanId:'docScanInput',scanFn:'handleDocScan(this)',uploadFn:'uploadHcDoc()',statusId:'hcDocStatus',listId:'hcDocList'});
   if(clientId){loadHcDocs(clientId);}
-  else{document.getElementById('hcDocList').innerHTML='<div style="color:#5c7590;font-size:12px;">Save this client to the database first before uploading documents.</div>';}
+  else{document.getElementById('hcDocList').innerHTML='<div style="color:#5B5B5B;font-size:12px;">Save this client to the database first before uploading documents.</div>';}
 }
 // Render a load FAILURE with a retry, never a false "No documents yet", or a worker may re-upload
 // duplicates. retryExpr re-runs the loader.
@@ -3121,9 +3181,9 @@ function _renderDocLoadError(listId, retryExpr, err){
   var el=document.getElementById(listId); if(!el)return;
   el.className='';
   var is401=/\b401\b/.test(String((err&&err.message)||''));
-  el.innerHTML='<div style="color:#b03030;font-size:12px;padding:8px 2px;line-height:1.5;">'+
+  el.innerHTML='<div style="color:#B91C1C;font-size:12px;padding:8px 2px;line-height:1.5;">'+
     (is401?'Your sign-in expired — <b>sign in again</b>, then ':'Couldn’t load documents (connection issue) — ')+
-    'your files are safe on the server. <a href="#" style="color:#185FA5;font-weight:600;" onclick="'+retryExpr+';return false;">Retry</a></div>';
+    'your files are safe on the server. <a href="#" style="color:#55232C;font-weight:600;" onclick="'+retryExpr+';return false;">Retry</a></div>';
 }
 // A documents response belongs on screen only if that pane is still open, or one client's list repaints
 // another's. see DECISIONS.md#current-record-across-async
@@ -3307,13 +3367,13 @@ function _openDocEmailModal(d, to, subject, body, opts){
   ov.innerHTML='<div class="modal-box" style="max-width:520px;">'+
     '<h3>'+(d?'Email document':'Compose email')+'</h3>'+
     // A warning about the RECIPIENT must reach the person clicking Send, not only the model.
-    (opts.warn?('<div style="background:#fff3cd;border:1px solid #ffeaa7;color:#856404;font-size:12px;padding:8px 10px;border-radius:6px;margin:6px 0;">'+esc(opts.warn)+'</div>'):'')+
-    '<p style="font-size:12px;color:#5c7590;margin-top:-4px;">'+(d?('Sends “'+esc(_lbl)+'” as an attachment from your Microsoft account. '):'Sends from your Microsoft account. ')+'Edit anything below before sending.</p>'+
+    (opts.warn?('<div style="background:#FFF4DB;border:1px solid #ffeaa7;color:#92400E;font-size:12px;padding:8px 10px;border-radius:6px;margin:6px 0;">'+esc(opts.warn)+'</div>'):'')+
+    '<p style="font-size:12px;color:#5B5B5B;margin-top:-4px;">'+(d?('Sends “'+esc(_lbl)+'” as an attachment from your Microsoft account. '):'Sends from your Microsoft account. ')+'Edit anything below before sending.</p>'+
     '<label class="qc-l" for="dem-to">To</label><input id="dem-to" class="qc-i" value="'+esc(to)+'" placeholder="caregiver@email.com">'+
     '<label class="qc-l" for="dem-subj">Subject</label><input id="dem-subj" class="qc-i" value="'+esc(subject)+'">'+
-    '<label class="qc-l" for="dem-body">Message <span style="font-weight:400;color:#5c7590;">(delete the intro line if you’ve emailed them before)</span></label>'+
-    '<textarea id="dem-body" class="qc-i" style="min-height:180px;resize:vertical;font-family:Arial,sans-serif;">'+esc(body)+'</textarea>'+
-    '<div id="dem-status" style="font-size:12px;color:#c0392b;min-height:16px;margin-top:4px;"></div>'+
+    '<label class="qc-l" for="dem-body">Message <span style="font-weight:400;color:#5B5B5B;">(delete the intro line if you’ve emailed them before)</span></label>'+
+    '<textarea id="dem-body" class="qc-i" style="min-height:180px;resize:vertical;font-family:inherit;">'+esc(body)+'</textarea>'+
+    '<div id="dem-status" style="font-size:12px;color:#B91C1C;min-height:16px;margin-top:4px;"></div>'+
     '<div class="modal-row"><button class="btn btn-primary" id="dem-send">Send Email</button><button class="btn btn-secondary" id="dem-cancel">Cancel</button></div>'+
   '</div>';
   document.body.appendChild(ov);
@@ -3325,9 +3385,9 @@ function _openDocEmailModal(d, to, subject, body, opts){
     var subjV=(ov.querySelector('#dem-subj').value||'').trim();
     var bodyText=ov.querySelector('#dem-body').value||'';
     var status=ov.querySelector('#dem-status');
-    if(!toV||!/@/.test(toV)){status.style.color='#c0392b';status.textContent='Enter a valid recipient email.';return;}
-    if(typeof spToken==='undefined'||!spToken){status.style.color='#c0392b';status.textContent='Sign in first (Settings) to send email.';return;}
-    var btn=ov.querySelector('#dem-send');btn.disabled=true;btn.textContent='Sending…';status.style.color='#5c7590';status.textContent=(d?'Attaching document…':'Sending…');
+    if(!toV||!/@/.test(toV)){status.style.color='#B91C1C';status.textContent='Enter a valid recipient email.';return;}
+    if(typeof spToken==='undefined'||!spToken){status.style.color='#B91C1C';status.textContent='Sign in first (Settings) to send email.';return;}
+    var btn=ov.querySelector('#dem-send');btn.disabled=true;btn.textContent='Sending…';status.style.color='#5B5B5B';status.textContent=(d?'Attaching document…':'Sending…');
     var bodyHtml=esc(bodyText).replace(/\n/g,'<br>');
     var attachP=d?_docToBase64(d.url||d.downloadUrl).then(function(b64){return [{name:(d.displayName||d.name||'document.pdf'),base64:b64}];}):Promise.resolve([]);
     attachP.then(function(atts){
@@ -3341,7 +3401,7 @@ function _openDocEmailModal(d, to, subject, body, opts){
       if(typeof aiTrack==='function')aiTrack('DocEmailedToCaregiver',{recipient:toV,docName:_lbl});
       close();
     }).catch(function(err){
-      btn.disabled=false;btn.textContent='Send Email';status.style.color='#c0392b';
+      btn.disabled=false;btn.textContent='Send Email';status.style.color='#B91C1C';
       status.textContent='Could not send: '+((err&&err.message)||'error')+'. Try again.';
     });
   });
@@ -3441,18 +3501,18 @@ function _showCardReview(fields,conf,targetName){
   if(!rows.length){showAlert('Nothing new to apply from that card.');return;}
   var warnTag='<span style="color:#b8860b;font-weight:600;font-size:11px;"> ⚠ verify — not clearly labeled on the card</span>';
   var bodyHtml=rows.map(function(r,i){
-    if(r.state==='match') return '<div style="padding:6px 0;font-size:13px;"><span style="color:#1a7740;font-weight:700;">✓</span> <b>'+esc(r.label)+'</b> matches the card ('+esc(r.ext)+')</div>';
-    if(r.state==='fill') return '<label style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;font-size:13px;"><input type="checkbox" data-idx="'+i+'" class="cardfill"'+(r.lowconf?'':' checked')+' style="margin-top:3px;"><span>Fill <b>'+esc(r.label)+'</b> → <span style="color:#185FA5;font-weight:600;">'+esc(r.ext)+'</span>'+(r.lowconf?warnTag:'')+'</span></label>';
-    return '<div style="padding:6px 0;font-size:13px;border-top:1px dashed #e1e5ea;">'+
+    if(r.state==='match') return '<div style="padding:6px 0;font-size:13px;"><span style="color:#166534;font-weight:700;">✓</span> <b>'+esc(r.label)+'</b> matches the card ('+esc(r.ext)+')</div>';
+    if(r.state==='fill') return '<label style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;font-size:13px;"><input type="checkbox" data-idx="'+i+'" class="cardfill"'+(r.lowconf?'':' checked')+' style="margin-top:3px;"><span>Fill <b>'+esc(r.label)+'</b> → <span style="color:#55232C;font-weight:600;">'+esc(r.ext)+'</span>'+(r.lowconf?warnTag:'')+'</span></label>';
+    return '<div style="padding:6px 0;font-size:13px;border-top:1px dashed #DDDDDD;">'+
       '<div style="color:#b8860b;font-weight:700;">⚠ '+esc(r.label)+' differs from the card</div>'+
       '<label style="display:block;margin-top:3px;"><input type="radio" name="card'+i+'" value="keep" checked> Keep on file: <b>'+esc(r.cur)+'</b></label>'+
-      '<label style="display:block;"><input type="radio" name="card'+i+'" value="use"> Use card: <span style="color:#185FA5;font-weight:600;">'+esc(r.ext)+'</span>'+(r.lowconf?warnTag:'')+'</label>'+
+      '<label style="display:block;"><input type="radio" name="card'+i+'" value="use"> Use card: <span style="color:#55232C;font-weight:600;">'+esc(r.ext)+'</span>'+(r.lowconf?warnTag:'')+'</label>'+
     '</div>';
   }).join('');
   var ov=document.createElement('div');ov.className='modal-overlay open';ov.id='cardReviewModal';
   ov.innerHTML='<div class="modal-box" style="max-width:480px;">'+
     '<h3>Apply card details to '+esc(targetName||'client')+'?</h3>'+
-    '<p style="font-size:12px;color:#5c7590;margin-top:-4px;">Blanks are filled, matches are confirmed, and differences are yours to choose. Nothing changes until you click Apply.</p>'+
+    '<p style="font-size:12px;color:#5B5B5B;margin-top:-4px;">Blanks are filled, matches are confirmed, and differences are yours to choose. Nothing changes until you click Apply.</p>'+
     '<div style="max-height:340px;overflow:auto;">'+bodyHtml+'</div>'+
     '<div class="modal-row"><button class="btn btn-primary" id="card-apply">Apply</button><button class="btn btn-secondary" id="card-cancel">Cancel</button></div>'+
   '</div>';
@@ -3538,8 +3598,8 @@ function openDocPreview(index){
 }
 // Clean colour-coded file icon for non-image documents.
 function _docFileIcon(ext){
-  var colors={pdf:'#e2574c',doc:'#2b7cd3',docx:'#2b7cd3',txt:'#5a7290',xls:'#1e7e34',xlsx:'#1e7e34',csv:'#1e7e34'};
-  var col=colors[ext]||'#5a7290';
+  var colors={pdf:'#e2574c',doc:'#2b7cd3',docx:'#2b7cd3',txt:'#5B5B5B',xls:'#166534',xlsx:'#166534',csv:'#166534'};
+  var col=colors[ext]||'#5B5B5B';
   return '<span class="doc-fileicon" style="color:'+col+'">'+
     '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>'+
     '<span class="doc-fileicon-ext">'+esc((ext||'FILE').toUpperCase().slice(0,4))+'</span>'+
@@ -3642,8 +3702,8 @@ function deleteHcDoc(clientId,encodedName){
 // ── CAREGIVER DOCUMENTS ──────────────────────────────────────
 function loadCgDocs(cgId){
   var sec=document.getElementById('cgDocsSection');if(!sec)return;
-  sec.innerHTML='<div style="font-weight:600;font-size:12px;margin-bottom:8px;color:#1a3a5c;">Documents <span style="font-weight:normal;color:#5c7590;font-size:11px;">(SSN card, license, certs)</span></div>'+
-    '<div id="cgDocList" style="margin-bottom:8px;"><div style="color:#5c7590;font-size:12px;">Loading...</div></div>'+
+  sec.innerHTML='<div style="font-weight:600;font-size:12px;margin-bottom:8px;color:#55232C;">Documents <span style="font-weight:normal;color:#5B5B5B;font-size:11px;">(SSN card, license, certs)</span></div>'+
+    '<div id="cgDocList" style="margin-bottom:8px;"><div style="color:#5B5B5B;font-size:12px;">Loading...</div></div>'+
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">'+
     '<input type="file" id="cgDocFileInput" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" multiple style="font-size:11px;flex:1;min-width:0;">'+
     '<button class="btn btn-primary btn-sm" onclick="uploadCgDoc(\''+cgId+'\')">Upload</button>'+
@@ -3653,14 +3713,14 @@ function loadCgDocs(cgId){
   .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); })
   .then(function(docs){
     var list=document.getElementById('cgDocList');if(!list)return;
-    if(!Array.isArray(docs)||!docs.length){list.innerHTML='<div style="color:#5c7590;font-size:12px;">No documents yet.</div>';return;}
+    if(!Array.isArray(docs)||!docs.length){list.innerHTML='<div style="color:#5B5B5B;font-size:12px;">No documents yet.</div>';return;}
     list.innerHTML='';
     docs.forEach(function(d){
       var kb=d.size?Math.round(d.size/1024)+'KB':'';
       var div=document.createElement('div');
       div.style.cssText='display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid #f0f0f0;font-size:12px;';
-      div.innerHTML='<a href="'+esc(d.url)+'" target="_blank" style="flex:1;color:#1a3a5c;text-decoration:none;word-break:break-all;">'+esc(d.name)+'</a>'+
-        '<span style="color:#5c7590;font-size:11px;">'+kb+'</span>'+
+      div.innerHTML='<a href="'+esc(d.url)+'" target="_blank" style="flex:1;color:#55232C;text-decoration:none;word-break:break-all;">'+esc(d.name)+'</a>'+
+        '<span style="color:#5B5B5B;font-size:11px;">'+kb+'</span>'+
         '<button class="btn btn-danger btn-sm" style="padding:2px 8px;font-size:10px;" onclick="deleteCgDoc(\''+cgId+'\',\''+encodeURIComponent(d.name)+'\')">✕</button>';
       list.appendChild(div);
     });
@@ -3891,7 +3951,7 @@ function renderCaregiverGrid(){
     tr.innerHTML=
       '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" class="cg-select" data-id="'+esc(id)+'" '+checked+' onchange="toggleBulkCaregiver(\''+escJsAttr(id)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
       '<td><a href="'+hrefCg+'" class="link-plain" style="display:block;" onclick="return navClick(event,this.getAttribute(\'href\'))"><div class="ct-name">'+esc(displayName)+(cg.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(cg.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(cg.email||'No email')+'</div></a></td>'+
-      '<td><span class="status-inline"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
+      '<td><span class="status-inline st-pill st-'+st+'"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(fmtPhone(cg.phone)||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cg.emptype||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cg.hireDate||'—')+'</td>'+
@@ -4066,18 +4126,18 @@ async function loadSigningTemplates(){
     var resp=await fetch(API_BASE+'/signing/templates',{headers:apiHeaders()});
     if(!resp.ok)throw new Error('HTTP '+resp.status);
     var arr=await resp.json();
-    if(!arr.length){host.innerHTML='<div style="padding:14px;color:#5c7590;text-align:center;">No templates uploaded yet. Pick a PDF above to add your first one.</div>';return;}
+    if(!arr.length){host.innerHTML='<div style="padding:14px;color:#5B5B5B;text-align:center;">No templates uploaded yet. Pick a PDF above to add your first one.</div>';return;}
     host.innerHTML=arr.map(function(t){
       var when=new Date(t.created_at).toLocaleDateString();
-      return '<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #f0f3f7;">'+
+      return '<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #F3F3F3;">'+
         '<div style="flex:1;min-width:0;">'+
-          '<div style="font-weight:600;color:#1a2b45;">'+esc(t.name)+(t.version?' <span style="color:#5c7590;font-weight:400;font-size:11px;">('+esc(t.version)+')</span>':'')+'</div>'+
-          '<div style="font-size:11px;color:#5c7590;">Uploaded '+when+(t.is_active?'':' · Inactive')+'</div>'+
+          '<div style="font-weight:600;color:#222222;">'+esc(t.name)+(t.version?' <span style="color:#5B5B5B;font-weight:400;font-size:11px;">('+esc(t.version)+')</span>':'')+'</div>'+
+          '<div style="font-size:11px;color:#5B5B5B;">Uploaded '+when+(t.is_active?'':' · Inactive')+'</div>'+
         '</div>'+
       '</div>';
     }).join('');
   }catch(e){
-    host.innerHTML='<div style="padding:14px;color:#a05a00;font-size:12px;">Could not load templates: '+esc(e.message||'unknown')+'</div>';
+    host.innerHTML='<div style="padding:14px;color:#92400E;font-size:12px;">Could not load templates: '+esc(e.message||'unknown')+'</div>';
   }
 }
 async function uploadSigningTemplate(){
@@ -4112,17 +4172,17 @@ async function uploadSigningTemplate(){
 // ── SIGNING REQUESTS (per-caregiver panel) ──────────────────────
 async function loadCgSigningRequests(){
   var host=document.getElementById('cgSigList');if(!host||!activeCgId)return;
-  host.innerHTML='<div style="padding:14px;color:#5c7590;text-align:center;font-size:12px;">Loading…</div>';
+  host.innerHTML='<div style="padding:14px;color:#5B5B5B;text-align:center;font-size:12px;">Loading…</div>';
   try{
     var resp=await fetch(API_BASE+'/signing/list?caregiverId='+encodeURIComponent(activeCgId),{headers:apiHeaders()});
     if(!resp.ok)throw new Error('HTTP '+resp.status);
     var arr=await resp.json();
-    if(!arr.length){host.innerHTML='<div style="padding:14px;color:#5c7590;text-align:center;font-size:12px;">No signing requests yet. Use the Send for Signature button above to create one.</div>';return;}
+    if(!arr.length){host.innerHTML='<div style="padding:14px;color:#5B5B5B;text-align:center;font-size:12px;">No signing requests yet. Use the Send for Signature button above to create one.</div>';return;}
     var now=Date.now();
     host.innerHTML=arr.map(function(r){
       var status=r.status||'sent';
       var locked=!!r.locked_at;
-      var color=status==='signed'?'#1a7740':status==='revoked'?'#888':locked?'#a72e2e':status==='expired'?'#888':'#185FA5';
+      var color=status==='signed'?'#166534':status==='revoked'?'#888':locked?'#B91C1C':status==='expired'?'#888':'#55232C';
       var label=locked?'LOCKED':status.toUpperCase();
       var expDate=new Date(r.expires_at);
       var expDays=Math.round((expDate-now)/86400000);
@@ -4136,17 +4196,17 @@ async function loadCgSigningRequests(){
       if(status!=='signed'&&status!=='revoked')actions+='<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;" onclick="revokeSigningRequest('+r.id+')">Revoke</button>';
       if(locked||status==='expired'||status==='revoked'||(now>expDate&&status!=='signed'))actions+='<button class="btn btn-primary btn-sm" style="font-size:11px;padding:3px 8px;" onclick="resendSigningRequest('+r.id+')">Resend</button>';
       actions+='<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;" onclick="viewSigningAudit('+r.id+')">Audit</button>';
-      return '<div style="padding:10px 14px;border-bottom:1px solid #f0f3f7;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">'+
+      return '<div style="padding:10px 14px;border-bottom:1px solid #F3F3F3;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">'+
         '<div style="flex:1;min-width:200px;">'+
-          '<div style="font-weight:600;font-size:12px;color:#1a2b45;">'+esc(r.template_name||'Document')+(r.template_version?' <span style="color:#5c7590;font-weight:400;">('+esc(r.template_version)+')</span>':'')+'</div>'+
-          '<div style="font-size:11px;color:#5a7296;">'+esc(expText)+(locked?' · '+(r.verification_attempts||0)+' failed DOB attempts':'')+'</div>'+
+          '<div style="font-weight:600;font-size:12px;color:#222222;">'+esc(r.template_name||'Document')+(r.template_version?' <span style="color:#5B5B5B;font-weight:400;">('+esc(r.template_version)+')</span>':'')+'</div>'+
+          '<div style="font-size:11px;color:#5B5B5B;">'+esc(expText)+(locked?' · '+(r.verification_attempts||0)+' failed DOB attempts':'')+'</div>'+
         '</div>'+
         '<span style="font-size:10px;font-weight:700;color:#fff;background:'+color+';padding:2px 7px;border-radius:3px;">'+label+'</span>'+
         '<div style="display:flex;gap:5px;">'+actions+'</div>'+
       '</div>';
     }).join('');
   }catch(e){
-    host.innerHTML='<div style="padding:14px;color:#a05a00;font-size:12px;">Could not load requests: '+esc(e.message||'unknown')+'</div>';
+    host.innerHTML='<div style="padding:14px;color:#92400E;font-size:12px;">Could not load requests: '+esc(e.message||'unknown')+'</div>';
   }
 }
 async function downloadSignedDoc(id){
@@ -4272,12 +4332,12 @@ async function openSendForSignatureModal(){
   var prefillDob=(cg.dob||cg.dateOfBirth||cg.birthDate||'').trim();
   ov.innerHTML='<div class="modal-box" style="max-width:540px;">'+
     '<h3>📝 Send for Signature</h3>'+
-    '<div style="font-size:13px;color:#4a5d7a;margin:8px 0 14px;">Sends <b>'+esc(cg.name||'')+'</b> a secure link to '+esc(cg.email)+'. They verify their DOB, then sign — no CRM login needed.</div>'+
-    '<label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="sendSigTemplate">Document</label>'+
-    '<select id="sendSigTemplate" style="width:100%;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;outline:none;background:#fff;margin-bottom:12px;">'+tplOptions+'</select>'+
-    '<label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="sendSigDob">Recipient Date of Birth <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#a05a00;">(used to verify identity at signing — 3 wrong attempts locks the link)</span></label>'+
-    '<input id="sendSigDob" type="date" value="'+esc(prefillDob)+'" style="width:200px;padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:13px;outline:none;margin-bottom:14px;">'+
-    '<div style="font-size:11px;color:#5c7590;margin-bottom:14px;">Link expires in 14 days. A copy of every signed document is auto-CC\'d to <b>tommy@mybellcare.com</b>.</div>'+
+    '<div style="font-size:13px;color:#5B5B5B;margin:8px 0 14px;">Sends <b>'+esc(cg.name||'')+'</b> a secure link to '+esc(cg.email)+'. They verify their DOB, then sign — no CRM login needed.</div>'+
+    '<label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="sendSigTemplate">Document</label>'+
+    '<select id="sendSigTemplate" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;background:#fff;margin-bottom:12px;">'+tplOptions+'</select>'+
+    '<label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="sendSigDob">Recipient Date of Birth <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#92400E;">(used to verify identity at signing — 3 wrong attempts locks the link)</span></label>'+
+    '<input id="sendSigDob" type="date" value="'+esc(prefillDob)+'" style="width:200px;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;margin-bottom:14px;">'+
+    '<div style="font-size:11px;color:#5B5B5B;margin-bottom:14px;">Link expires in 14 days. A copy of every signed document is auto-CC\'d to <b>tommy@mybellcare.com</b>.</div>'+
     '<div id="sendSigError" style="display:none;background:#fdeaea;border:1px solid #e7a8a8;border-radius:5px;padding:10px;font-size:12px;color:#7a1f1f;margin-bottom:12px;"></div>'+
     '<div class="modal-row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">'+
       '<button class="btn btn-secondary" onclick="closeSendSigModal()">Cancel</button>'+
@@ -4428,9 +4488,9 @@ function renderCgOverviewPane(){
     '<div class="ov-card"><h4>Assigned Clients</h4>'+
       '<div class="ov-row" style="cursor:pointer;" onclick="switchCgTab(\'clients\')">'+
         '<span class="ov-label">Clients</span>'+
-        '<span class="ov-value" style="color:#185FA5;font-size:18px;font-weight:700;">'+assigned.length+'</span>'+
+        '<span class="ov-value" style="color:#55232C;font-size:18px;font-weight:700;">'+assigned.length+'</span>'+
       '</div>'+
-      (assigned.length?'<div style="font-size:12px;color:#4a6a8a;margin-top:6px;">'+assigned.slice(0,3).map(function(n){return esc(n);}).join(', ')+(assigned.length>3?' + '+(assigned.length-3)+' more':'')+'</div>':'<div style="font-size:12px;color:#5c7590;">No clients assigned.</div>')+
+      (assigned.length?'<div style="font-size:12px;color:#5B5B5B;margin-top:6px;">'+assigned.slice(0,3).map(function(n){return esc(n);}).join(', ')+(assigned.length>3?' + '+(assigned.length-3)+' more':'')+'</div>':'<div style="font-size:12px;color:#5B5B5B;">No clients assigned.</div>')+
     '</div>'+
   '</div>';
 }
@@ -4438,8 +4498,8 @@ function renderCgNotesPane(){
   var cg=getCaregivers()[activeCgId];
   var c=document.getElementById('cgNotesContent');
   if(!c||!cg)return;
-  c.innerHTML='<div style="margin-bottom:6px;font-size:11px;color:#5c7590;">Auto-saves as you type <span id="cgNotesSavedFlash" style="display:none;color:#1a7740;font-weight:600;">· Saved ✓</span></div>'+
-    '<textarea id="cgNotesArea" style="width:100%;min-height:200px;padding:12px;border:1px solid #d0d8e4;border-radius:6px;font-size:13px;font-family:Arial,sans-serif;outline:none;resize:vertical;max-width:620px;">'+esc(cg.notes||'')+'</textarea>';
+  c.innerHTML='<div style="margin-bottom:6px;font-size:11px;color:#5B5B5B;">Auto-saves as you type <span id="cgNotesSavedFlash" style="display:none;color:#166534;font-weight:600;">· Saved ✓</span></div>'+
+    '<textarea id="cgNotesArea" style="width:100%;min-height:200px;padding:12px;border:1px solid #C8C8C8;border-radius:6px;font-size:13px;font-family:inherit;outline:none;resize:vertical;max-width:620px;">'+esc(cg.notes||'')+'</textarea>';
   var ta=document.getElementById('cgNotesArea');
   ta.addEventListener('input',function(){
     // Capture the caregiver and text now, and write LS synchronously so a tab close or switch inside the
@@ -4476,13 +4536,13 @@ function renderCgAuditPane(){
   var pane=document.getElementById('cgpane-audit');
   var cg=getCaregivers()[activeCgId];
   if(!pane||!cg)return;
-  pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:8px 0;">Loading…</div>';
+  pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading…</div>';
   if(spToken){
     fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:cg.name||activeCgId,limit:100})})
       .then(function(r){return r.ok?r.json():Promise.reject();})
       .then(function(rows){
         pane.innerHTML='';
-        if(!rows.length){pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:16px 0;">No audit entries yet.</div>';return;}
+        if(!rows.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';return;}
         var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
         rows.forEach(function(e){
           var row=document.createElement('div');row.className='audit-row';
@@ -4492,9 +4552,9 @@ function renderCgAuditPane(){
         });
         pane.appendChild(wrap);
       })
-      .catch(function(){pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:16px 0;">No audit entries yet.</div>';});
+      .catch(function(){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';});
   } else {
-    pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:16px 0;">Sign in to view audit log.</div>';
+    pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">Sign in to view audit log.</div>';
   }
 }
 function renderCgInfoPane(){
@@ -4532,7 +4592,7 @@ function renderCgInfoPane(){
   g.appendChild(dName);
 
   // DOB + Gender row (moved up — needed for state forms / identity)
-  mkRow('<div class="info-field"><label for="cgi-dob">Date of Birth <span style="font-weight:400;font-size:11px;color:#5c7590;">(double-click to copy)</span></label><input id="cgi-dob" type="date" value="'+esc(cg.dob||cg.dateOfBirth||'')+'" autocomplete="off" ondblclick="_copyField(this,\'mdy\')" title="Double-click to copy as MM/DD/YYYY"></div>'+
+  mkRow('<div class="info-field"><label for="cgi-dob">Date of Birth <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(double-click to copy)</span></label><input id="cgi-dob" type="date" value="'+esc(cg.dob||cg.dateOfBirth||'')+'" autocomplete="off" ondblclick="_copyField(this,\'mdy\')" title="Double-click to copy as MM/DD/YYYY"></div>'+
     '<div class="info-field"><label for="cgi-gender">Gender</label><select id="cgi-gender">'+_selOpts([['','—'],['Male','Male'],['Female','Female']],cg.gender)+'</select></div>');
 
   mkRow('<div class="info-field"><label for="cgi-nickname">Nickname</label><input id="cgi-nickname" value="'+esc(cg.nickname||'')+'"></div>'+
@@ -4544,7 +4604,7 @@ function renderCgInfoPane(){
   // SSN masked; reveals on focus, re-masks a few seconds after blur (#9). Double-click copies
   // the 9 digits with no dashes (#6).
   var cgSsnDiv=document.createElement('div');cgSsnDiv.className='info-field';
-  cgSsnDiv.innerHTML='<label for="cgi-ssn">Social Security # <span style="font-weight:400;font-size:11px;color:#5c7590;">(double-click to copy, no dashes)</span></label>'+
+  cgSsnDiv.innerHTML='<label for="cgi-ssn">Social Security # <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(double-click to copy, no dashes)</span></label>'+
     '<input id="cgi-ssn" type="password" autocomplete="off" maxlength="11" placeholder="'+(cg.ssnLast4?('•••-••-'+esc(cg.ssnLast4)+' — click to show'):'XXX-XX-XXXX')+'" value="'+esc(cg.ssn||'')+'" oninput="formatSSN(this);" onfocus="_revealCgSsnField(this,activeCgId)" onblur="_maskSecretSoon(this)" ondblclick="_copyField(this,\'digits\')" title="Click to reveal; double-click to copy without dashes">';
   g.appendChild(cgSsnDiv);
   mkF('cgi-street','Street',cg.street||cg.address,true);
@@ -4553,16 +4613,16 @@ function renderCgInfoPane(){
   mkRow('<div class="info-field"><label for="cgi-state">State</label><input id="cgi-state" value="'+esc(cg.state||'')+'"></div>'+
     '<div class="info-field"><label for="cgi-county">County</label><input id="cgi-county" value="'+esc(cg.county||'')+'"></div>');
 
-  mkRow('<div class="info-field full"><label for="cgi-champs">CHAMPS Provider ID <span style="font-weight:400;color:#5c7590;">(used on BPHASA-2421)</span></label><input id="cgi-champs" value="'+esc(cg.champsId||cg.champs_id||'')+'" placeholder="e.g. 6221933"></div>');
+  mkRow('<div class="info-field full"><label for="cgi-champs">CHAMPS Provider ID <span style="font-weight:400;color:#5B5B5B;">(used on BPHASA-2421)</span></label><input id="cgi-champs" value="'+esc(cg.champsId||cg.champs_id||'')+'" placeholder="e.g. 6221933"></div>');
   mkRow(
-    '<div class="info-field"><label for="cgi-milogin-user">MI Login Username <span style="font-weight:400;color:#5c7590;">(state portal)</span></label><input id="cgi-milogin-user" value="'+esc(cg.miloginUsername||cg.milogin_username||'')+'" placeholder="username" autocomplete="off"></div>'+
-    '<div class="info-field"><label for="cgi-milogin-pass">MI Login Password <span style="font-weight:400;font-size:11px;color:#5c7590;">(click to reveal)</span></label>'+
+    '<div class="info-field"><label for="cgi-milogin-user">MI Login Username <span style="font-weight:400;color:#5B5B5B;">(state portal)</span></label><input id="cgi-milogin-user" value="'+esc(cg.miloginUsername||cg.milogin_username||'')+'" placeholder="username" autocomplete="off"></div>'+
+    '<div class="info-field"><label for="cgi-milogin-pass">MI Login Password <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(click to reveal)</span></label>'+
       '<input id="cgi-milogin-pass" type="password" value="" placeholder="•••••• (click to reveal)" autocomplete="off" onfocus="_revealMiloginField(this,\''+escJsAttr(activeCgId)+'\')" onblur="_maskSecretSoon(this)" style="width:100%;">'+
     '</div>'
   );
 
   mkDiv('Employment');
-  mkRow('<div class="info-field"><label for="cgi-hire">Hire Date <span style="font-weight:400;font-size:11px;color:#5c7590;">(double-click to copy)</span></label><input id="cgi-hire" type="date" value="'+esc(cg.hireDate||'')+'" ondblclick="_copyField(this,\'mdy\')" title="Double-click to copy as MM/DD/YYYY"></div>'+
+  mkRow('<div class="info-field"><label for="cgi-hire">Hire Date <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(double-click to copy)</span></label><input id="cgi-hire" type="date" value="'+esc(cg.hireDate||'')+'" ondblclick="_copyField(this,\'mdy\')" title="Double-click to copy as MM/DD/YYYY"></div>'+
     // No blank option meant a caregiver with no employment type set rendered as Full-Time and was
     // SAVED as Full-Time — a silent change to a plausible-looking wrong value, not an obvious blank.
     '<div class="info-field"><label for="cgi-emptype">Employment Type</label><select id="cgi-emptype">'+_selOpts([['','—'],['full-time','Full-Time'],['part-time','Part-Time'],['per-diem','Per Diem']],cg.emptype)+'</select></div>');
@@ -4630,16 +4690,16 @@ function renderCgClientsPane(){
     var prof=profiles[name];
     var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
     var row=document.createElement('div');
-    row.style.cssText='display:flex;align-items:center;gap:12px;padding:11px 14px;background:#fff;border:1px solid #e1e5ea;border-radius:8px;margin-bottom:8px;cursor:pointer;transition:border-color 0.15s;max-width:500px;';
-    var liveBadge=prof.liveIn?'<span style="display:inline-block;background:#fff3cd;color:#856404;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;border:1px solid #ffeaa7;margin-left:6px;">LIVE-IN</span>':'';
+    row.style.cssText='display:flex;align-items:center;gap:12px;padding:11px 14px;background:#fff;border:1px solid #DDDDDD;border-radius:8px;margin-bottom:8px;cursor:pointer;transition:border-color 0.15s;max-width:500px;';
+    var liveBadge=prof.liveIn?'<span style="display:inline-block;background:#FFF4DB;color:#92400E;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;border:1px solid #ffeaa7;margin-left:6px;">LIVE-IN</span>':'';
     row.innerHTML='<div class="cc-avatar" style="width:36px;height:36px;font-size:13px;">'+ini+'</div>'+
       '<div style="flex:1;min-width:0;">'+
-        '<div style="font-size:13px;font-weight:600;color:#1a2b45;">'+esc(name)+liveBadge+'</div>'+
-        '<div style="font-size:11px;color:#4d6c88;">'+esc(prof.medicaidId||'No Medicaid ID')+(prof.phone?' · '+esc(prof.phone):'')+'</div>'+
+        '<div style="font-size:13px;font-weight:600;color:#222222;">'+esc(name)+liveBadge+'</div>'+
+        '<div style="font-size:11px;color:#5B5B5B;">'+esc(prof.medicaidId||'No Medicaid ID')+(prof.phone?' · '+esc(prof.phone):'')+'</div>'+
       '</div>'+
-      '<span style="font-size:11px;color:#185FA5;font-weight:500;">Open →</span>';
-    row.addEventListener('mouseenter',function(){this.style.borderColor='#b0c8e8';});
-    row.addEventListener('mouseleave',function(){this.style.borderColor='#e1e5ea';});
+      '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
+    row.addEventListener('mouseenter',function(){this.style.borderColor='#DDDDDD';});
+    row.addEventListener('mouseleave',function(){this.style.borderColor='#DDDDDD';});
     row.addEventListener('click',function(){navDetail(name);});
     c.appendChild(row);
   });
@@ -4740,7 +4800,7 @@ function loadSignaturesAPI(){
 }
 function renderSigSettings(){
   var sigs=getSigs(),list=document.getElementById('sigStoredList');list.innerHTML='';
-  if(!sigs.length){list.innerHTML='<div style="color:#5c7590;font-size:13px;">No signatures saved yet.</div>';return;}
+  if(!sigs.length){list.innerHTML='<div style="color:#5B5B5B;font-size:13px;">No signatures saved yet.</div>';return;}
   sigs.forEach(function(s,i){
     var item=document.createElement('div');item.className='sig-stored-item';
     // Build via DOM API so quoted IDs don't break the onclick attribute
@@ -4893,7 +4953,7 @@ function _copyField(el,transform){
 function _flashCopied(el){
   try{
     var tip=document.createElement('span'); tip.textContent='Copied ✓';
-    tip.style.cssText='position:absolute;background:#1a7740;color:#fff;font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;z-index:99999;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.2);';
+    tip.style.cssText='position:absolute;background:#166534;color:#fff;font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;z-index:99999;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.2);';
     var r=el.getBoundingClientRect();
     tip.style.left=(r.left+window.scrollX)+'px'; tip.style.top=(r.top+window.scrollY-24)+'px';
     document.body.appendChild(tip); setTimeout(function(){if(tip&&tip.parentNode)tip.parentNode.removeChild(tip);},1000);
@@ -4972,8 +5032,8 @@ function openAddSigModal(){
 }
 function updateSettingsAuth(){
   var s=document.getElementById('settingsAuthStatus'),b=document.getElementById('settingsAuthBtn');
-  if(spToken){if(s){s.textContent='✓ Signed in — Azure SQL sync & email active';s.style.color='#1e7e34';}if(b){b.textContent='Sign Out';b.onclick=signOut;}}
-  else{if(s){s.textContent='Authentication required';s.style.color='#c0392b';}if(b){b.textContent='Sign In';b.onclick=signIn;}}
+  if(spToken){if(s){s.textContent='✓ Signed in — Azure SQL sync & email active';s.style.color='#166534';}if(b){b.textContent='Sign Out';b.onclick=signOut;}}
+  else{if(s){s.textContent='Authentication required';s.style.color='#B91C1C';}if(b){b.textContent='Sign In';b.onclick=signIn;}}
 }
 function clearAllDrafts(){
   showConfirm('Clear all draft invoices? Saved invoices are not affected.',function(){
@@ -5072,17 +5132,17 @@ function cwSearch(input, hiddenId, dropId) {
   drop.innerHTML = '';
   matches.slice(0, 50).forEach(function(c) {
     var item = document.createElement('div');
-    item.style.cssText = 'padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #f0f3f7;';
+    item.style.cssText = 'padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #F3F3F3;';
     item.textContent = c.name + (c.agency ? ' — ' + c.agency : '');
     item.addEventListener('mousedown', function(e){ e.preventDefault(); input.value = c.name; if(hidden)hidden.value = c.id; drop.style.display = 'none'; });
-    item.addEventListener('mouseover', function(){ this.style.background='#f0f5fb'; });
+    item.addEventListener('mouseover', function(){ this.style.background='#FDFDEF'; });
     item.addEventListener('mouseout', function(){ this.style.background=''; });
     drop.appendChild(item);
   });
   // "Add new" option only when typing AND no exact match exists
   if (val && !matches.some(function(c){ return (c.name||'').toLowerCase() === val; })) {
     var addItem = document.createElement('div');
-    addItem.style.cssText = 'padding:8px 12px;cursor:pointer;font-size:13px;color:#185FA5;font-weight:600;';
+    addItem.style.cssText = 'padding:8px 12px;cursor:pointer;font-size:13px;color:#55232C;font-weight:600;';
     addItem.textContent = '+ Add "' + input.value.trim() + '" as new caseworker';
     addItem.addEventListener('mousedown', function(e){
       e.preventDefault();
@@ -5094,7 +5154,7 @@ function cwSearch(input, hiddenId, dropId) {
     drop.appendChild(addItem);
   }
   if(!matches.length && !val){
-    var noItem=document.createElement('div');noItem.style.cssText='padding:8px 12px;font-size:13px;color:#5c7590;';noItem.textContent='No caseworkers yet';drop.appendChild(noItem);
+    var noItem=document.createElement('div');noItem.style.cssText='padding:8px 12px;font-size:13px;color:#5B5B5B;';noItem.textContent='No caseworkers yet';drop.appendChild(noItem);
   }
   drop.style.display = 'block';
 }
@@ -5113,17 +5173,17 @@ function cgSearch(input, hiddenId, dropId) {
   ids.slice(0, 50).forEach(function(id) {
     var cg = cgs[id];
     var item = document.createElement('div');
-    item.style.cssText = 'padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #f0f3f7;';
+    item.style.cssText = 'padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #F3F3F3;';
     item.textContent = cg.name + (cg.status !== 'active' ? ' (' + cg.status + ')' : '');
     item.addEventListener('mousedown', function(e){ e.preventDefault(); input.value = cg.name; if(hidden)hidden.value = id; drop.style.display = 'none'; });
-    item.addEventListener('mouseover', function(){ this.style.background='#f0f5fb'; });
+    item.addEventListener('mouseover', function(){ this.style.background='#FDFDEF'; });
     item.addEventListener('mouseout', function(){ this.style.background=''; });
     drop.appendChild(item);
   });
   // "+ Add new" option only when typing AND no exact name match exists
   if (val && !ids.some(function(id){ return (cgs[id].name||'').toLowerCase() === val; })) {
     var addItem = document.createElement('div');
-    addItem.style.cssText = 'padding:8px 12px;cursor:pointer;font-size:13px;color:#185FA5;font-weight:600;';
+    addItem.style.cssText = 'padding:8px 12px;cursor:pointer;font-size:13px;color:#55232C;font-weight:600;';
     addItem.textContent = '+ Add "' + input.value.trim() + '" as new caregiver';
     addItem.addEventListener('mousedown', function(e){
       e.preventDefault();
@@ -5136,7 +5196,7 @@ function cgSearch(input, hiddenId, dropId) {
   }
   if (!ids.length && !val) {
     var noItem = document.createElement('div');
-    noItem.style.cssText = 'padding:8px 12px;font-size:13px;color:#5c7590;';
+    noItem.style.cssText = 'padding:8px 12px;font-size:13px;color:#5B5B5B;';
     noItem.textContent = 'No caregivers yet';
     drop.appendChild(noItem);
   }
@@ -5218,8 +5278,8 @@ function renderActivityFeed(){
     var clickable=clientLink&&(e.type==='invoice'||e.type==='edit'||e.type==='status'||e.type==='client');
     item.style.cssText=clickable?'cursor:pointer;':'';
     item.innerHTML='<span class="af-icon">'+(icons[e.type]||'')+'</span>'+
-      '<div style="flex:1;"><div class="af-text"'+(clickable?' style="color:#185FA5;"':'')+'>'+esc(e.text)+'</div><div class="af-time">'+esc(e.ts)+'</div></div>'+
-      (clickable?'<span style="font-size:11px;color:#185FA5;">→</span>':'');
+      '<div style="flex:1;"><div class="af-text"'+(clickable?' style="color:#55232C;"':'')+'>'+esc(e.text)+'</div><div class="af-time">'+esc(e.ts)+'</div></div>'+
+      (clickable?'<span style="font-size:11px;color:#55232C;">→</span>':'');
     if(clickable){
       (function(n,t){item.addEventListener('click',function(){
         navDetail(n);
@@ -5276,12 +5336,12 @@ function renderAuditPane(){
   if(!activeProfileName)return;
   var pane=document.getElementById('dpane-audit');pane.innerHTML='';
   if(spToken){
-    pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:8px 0;">Loading audit history…</div>';
+    pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading audit history…</div>';
     fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:activeProfileName,limit:100})})
       .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
       .then(function(rows){
         pane.innerHTML='';
-        if(!rows.length){pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:16px 0;">No audit entries for this client yet.</div>';return;}
+        if(!rows.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries for this client yet.</div>';return;}
         var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
         rows.forEach(function(e){
           var row=document.createElement('div');row.className='audit-row';
@@ -5301,7 +5361,7 @@ function renderAuditPane(){
 }
 function _renderAuditPaneLocal(pane){
   var log=getAuditLog().filter(function(e){return e.client===activeProfileName;});
-  if(!log.length){pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:16px 0;">No audit entries for this client yet.</div>';return;}
+  if(!log.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries for this client yet.</div>';return;}
   var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
   log.forEach(function(e){
     var row=document.createElement('div');row.className='audit-row';
@@ -5561,11 +5621,11 @@ function _taskRow(t,today,filterClient){
       '<div class="tk-title">'+esc(t.text)+chips+'</div>'+
       (t.note?'<div class="tk-note">'+esc(t.note)+'</div>':'')+
       '<div class="tk-meta">'+
-        (d?'<span class="tk-due '+d.cls+'">'+esc(d.txt)+'</span>':'')+
         (!filterClient&&t.client?'<span class="todo-link" onclick="navDetail(\''+escJsAttr(t.client)+'\')">'+esc(t.client)+'</span>':'')+
         (t.done?(t.doneAt?'<span>Completed '+esc(t.doneAt)+'</span>':''):'<span>'+esc(_taskWho(t.assignee))+'</span>')+
       '</div>'+
     '</div>'+
+    (d?'<div class="tk-due '+d.cls+'">'+esc(d.txt)+'</div>':'<div class="tk-due"></div>')+
     '<div class="tk-actions">'+
       (!t.done&&!t.assignee?'<button class="btn btn-secondary btn-sm" onclick="takeTask(\''+id+'\')" title="Assign this task to me">Take it</button>':'')+
       (!t.done?'<button class="btn btn-secondary btn-sm" onclick="editTodoTask(\''+id+'\')">Edit</button>':'')+
@@ -5597,6 +5657,12 @@ function renderTodos(filterClient){
   var cat=document.getElementById('taskFilterCategory');
   if(cat&&cat.options.length<2)cat.innerHTML='<option value="">All categories</option>'+TASK_CATEGORIES.map(function(c){return '<option value="'+c[0]+'">'+c[1]+'</option>';}).join('');
   if(cat)cat.value=v.category;
+  var sum=document.getElementById('taskSummary');
+  if(sum)sum.innerHTML=[['today','Today / Overdue'],['upcoming','Upcoming'],['waiting','Waiting'],['done','Completed']].map(function(x){
+    var n=b[x[0]].length, late=x[0]==='today'&&b.today.some(function(t){return String(t.due).slice(0,10)<today;});
+    return '<button type="button" class="tk-sum'+(v.tab===x[0]?' active':'')+'" onclick="setTaskView(\'tab\',\''+x[0]+'\')" aria-pressed="'+(v.tab===x[0])+'">'+
+      '<span class="tk-sum-l">'+x[1]+'</span><span class="tk-sum-n'+(late?' late':'')+'">'+n+'</span></button>';
+  }).join('');
   var list=document.getElementById('todoList'); if(!list)return;
   var rows=b[v.tab].filter(function(t){return _taskPasses(t,v);});
   var empty={today:'Nothing overdue or due today.',upcoming:'Nothing scheduled.',waiting:'Nothing waiting on anyone.',open:'No open tasks.',done:'Nothing completed yet.'};
@@ -5698,8 +5764,11 @@ function updateTaskBadge(){
   var overdue=getTodos().filter(function(t){
     return !t.done&&t.due&&_isOverdueYmd(t.due);
   }).length;
+  // Badge = everything needing attention today (overdue + due today); red when anything is overdue.
+  var today=_todayYmd(), due=getTodos().filter(function(t){return !t.done&&t.due&&String(t.due).slice(0,10)<=today;}).length;
   var badge=document.getElementById('taskBadge');
-  if(badge){badge.style.display=overdue?'inline':'none';badge.textContent=overdue;}
+  if(badge){badge.style.display=due?'inline-block':'none';badge.textContent=due;badge.classList.toggle('late',overdue>0);
+    badge.setAttribute('aria-label',due+' task'+(due===1?'':'s')+' due'+(overdue?', '+overdue+' overdue':''));}
 }
 
 //  WORKFLOW
@@ -5749,7 +5818,7 @@ function renderWfSteps(){
     var row=document.createElement('div');row.className='wf-step';
     row.style.cssText=i===0?'':'opacity:0.7;';
     row.innerHTML='<div class="wf-step-num">'+(i+1)+'</div>'+
-      '<input type="text" value="'+esc(s.text)+'" placeholder="Step description…" onchange="wfSteps['+i+'].text=this.value" style="'+(i===0?'':'background:#f8f9fa;')+'">' +
+      '<input type="text" value="'+esc(s.text)+'" placeholder="Step description…" onchange="wfSteps['+i+'].text=this.value" style="'+(i===0?'':'background:#FAFAFA;')+'">' +
       '<input type="date" value="'+esc(s.due)+'" onchange="wfSteps['+i+'].due=this.value">'+
       '<button class="wf-step-del" onclick="wfSteps.splice('+i+',1);renderWfSteps()">✕</button>';
     list.appendChild(row);
@@ -5842,9 +5911,9 @@ function renderReports(){
     ['draft','submitted','paid'].map(function(st){
       var n=statusCounts[st],total=allInvoices.length||1;
       var pct=Math.round(n/total*100);
-      var color=st==='paid'?'#2a9a5a':st==='submitted'?'#185FA5':'#aaa';
+      var color=st==='paid'?'#166534':st==='submitted'?'#55232C':'#aaa';
       return '<tr><td style="text-transform:capitalize;">'+st+'</td><td style="font-weight:600;">'+n+'</td>'+
-        '<td style="width:200px;"><div class="report-bar"><div class="report-bar-fill" style="width:'+pct+'%;background:'+color+';"></div></div><span style="font-size:10px;color:#5c7590;">'+pct+'%</span></td></tr>';
+        '<td style="width:200px;"><div class="report-bar"><div class="report-bar-fill" style="width:'+pct+'%;background:'+color+';"></div></div><span style="font-size:10px;color:#5B5B5B;">'+pct+'%</span></td></tr>';
     }).join('')+
     '<tr class="total-row"><td>Total</td><td>'+allInvoices.length+'</td><td></td></tr></tbody></table>';
   c.appendChild(s1);
@@ -5858,9 +5927,9 @@ function renderReports(){
   s2.innerHTML='<h3>Per-Client Invoice Breakdown</h3>'+
     (clientRows.length?'<table class="report-table"><thead><tr><th>Client</th><th>Total</th><th>Paid</th><th>Open</th></tr></thead><tbody>'+
     clientRows.map(function(r){
-      return '<tr><td style="cursor:pointer;color:#185FA5;" onclick="navDetail(\''+escJsAttr(r.name)+'\')">'+esc(r.name)+'</td><td>'+r.total+'</td>'+
-        '<td style="color:#1e7e34;font-weight:600;">'+r.paid+'</td><td style="color:'+(r.open?'#b07800':'#aaa')+';font-weight:600;">'+r.open+'</td></tr>';
-    }).join('')+'</tbody></table>':'<div style="color:#5c7590;font-size:13px;">No client data yet.</div>');
+      return '<tr><td style="cursor:pointer;color:#55232C;" onclick="navDetail(\''+escJsAttr(r.name)+'\')">'+esc(r.name)+'</td><td>'+r.total+'</td>'+
+        '<td style="color:#166534;font-weight:600;">'+r.paid+'</td><td style="color:'+(r.open?'#92400E':'#aaa')+';font-weight:600;">'+r.open+'</td></tr>';
+    }).join('')+'</tbody></table>':'<div style="color:#5B5B5B;font-size:13px;">No client data yet.</div>');
   c.appendChild(s2);
   var byMonth={};
   allInvoices.forEach(function(r){var bp=r.inv.billingPeriod||'Unknown';byMonth[bp]=(byMonth[bp]||0)+1;});
@@ -5871,13 +5940,13 @@ function renderReports(){
   }).slice(0,12);
   var s3=document.createElement('div');s3.className='report-section';
   var maxV=months.reduce(function(m,k){return Math.max(m,byMonth[k]);},1);
-  s3.innerHTML='<h3>Monthly Invoice Volume <span style="font-size:11px;font-weight:normal;color:#5c7590;">(last 12 months)</span></h3>'+
+  s3.innerHTML='<h3>Monthly Invoice Volume <span style="font-size:11px;font-weight:normal;color:#5B5B5B;">(last 12 months)</span></h3>'+
     (months.length?'<table class="report-table"><thead><tr><th>Period</th><th>Count</th><th>Visual</th></tr></thead><tbody>'+
     months.map(function(m){
       var n=byMonth[m],pct=Math.round(n/maxV*100);
       return '<tr><td style="font-weight:500;">'+esc(m)+'</td><td>'+n+'</td>'+
         '<td style="width:200px;"><div class="report-bar"><div class="report-bar-fill" style="width:'+pct+'%;"></div></div></td></tr>';
-    }).join('')+'</tbody></table>':'<div style="color:#5c7590;font-size:13px;">No invoices yet.</div>');
+    }).join('')+'</tbody></table>':'<div style="color:#5B5B5B;font-size:13px;">No invoices yet.</div>');
   c.appendChild(s3);
   var s4=document.createElement('div');s4.className='report-section';
   var allPeriods=Object.keys(byMonth).sort(function(a,b){
@@ -5898,9 +5967,9 @@ function renderReports(){
   });
   s4.innerHTML='<h3>Clients Missing Invoice for Month</h3>'+
     '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">'+
-      '<label style="font-size:12px;color:#4d6c88;" for="missingPeriodSelect">Check period:</label>'+
-      '<select id="missingPeriodSelect" onchange="updateMissingReport()" style="padding:5px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:12px;font-family:Arial,sans-serif;">'+periodOpts+'</select>'+
-      '<input id="missingPeriodCustom" placeholder="or type MM/YYYY" maxlength="7" style="padding:5px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:12px;font-family:Arial,sans-serif;width:120px;" onblur="updateMissingReport(true)" onkeydown="if(event.key===\'Enter\')updateMissingReport(true)">'+
+      '<label style="font-size:12px;color:#5B5B5B;" for="missingPeriodSelect">Check period:</label>'+
+      '<select id="missingPeriodSelect" onchange="updateMissingReport()" style="padding:5px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:12px;font-family:inherit;">'+periodOpts+'</select>'+
+      '<input id="missingPeriodCustom" placeholder="or type MM/YYYY" maxlength="7" style="padding:5px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:12px;font-family:inherit;width:120px;" onblur="updateMissingReport(true)" onkeydown="if(event.key===\'Enter\')updateMissingReport(true)">'+
     '</div>'+
     '<div id="missingReportList"></div>';
   c.appendChild(s4);
@@ -5915,11 +5984,11 @@ function updateMissingReport(useCustom){
     return !((profiles[name].invoices)||[]).some(function(i){return i.billingPeriod===period;});
   });
   var list=document.getElementById('missingReportList');if(!list)return;
-  if(!missing.length){list.innerHTML='<div style="color:#1e7e34;font-size:13px;font-weight:600;">✓ All clients have an invoice for '+esc(period)+'</div>';return;}
-  list.innerHTML='<div style="font-size:12px;color:#b07800;font-weight:600;margin-bottom:8px;">'+missing.length+' client'+(missing.length>1?'s':'')+' missing invoice for '+esc(period)+':</div>'+
+  if(!missing.length){list.innerHTML='<div style="color:#166534;font-size:13px;font-weight:600;">✓ All clients have an invoice for '+esc(period)+'</div>';return;}
+  list.innerHTML='<div style="font-size:12px;color:#92400E;font-weight:600;margin-bottom:8px;">'+missing.length+' client'+(missing.length>1?'s':'')+' missing invoice for '+esc(period)+':</div>'+
     missing.map(function(name){
-      return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #f0f3f7;">'+
-        '<span style="cursor:pointer;color:#185FA5;font-size:13px;" onclick="navDetail(\''+escJsAttr(name)+'\')">'+esc(name)+'</span>'+
+      return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #F3F3F3;">'+
+        '<span style="cursor:pointer;color:#55232C;font-size:13px;" onclick="navDetail(\''+escJsAttr(name)+'\')">'+esc(name)+'</span>'+
         '<button class="btn btn-primary btn-sm" style="font-size:11px;" onclick="activeProfileName=\''+escJsAttr(name)+'\';navInvoice()">+ Create Invoice</button>'+
       '</div>';
     }).join('');
@@ -6101,7 +6170,7 @@ function renderOneDriveBackupBanner(state){
   var msg=localStorage.getItem('lhca_onedrive_backup_failed_msg')||'';
   var banner=document.createElement('div');
   banner.id='odBackupBanner';
-  banner.style.cssText='position:fixed;top:0;left:0;right:0;z-index:9997;background:linear-gradient(90deg,#fff3cd,#ffe9a8);color:#856404;padding:8px 16px;border-bottom:1px solid #ffeaa7;box-shadow:0 2px 6px rgba(0,0,0,0.08);font-family:Arial,sans-serif;font-size:13px;display:flex;align-items:center;gap:12px;';
+  banner.style.cssText='position:fixed;top:0;left:0;right:0;z-index:9997;background:linear-gradient(90deg,#FFF4DB,#ffe9a8);color:#92400E;padding:8px 16px;border-bottom:1px solid #ffeaa7;box-shadow:0 2px 6px rgba(0,0,0,0.08);font-family:inherit;font-size:13px;display:flex;align-items:center;gap:12px;';
   banner.innerHTML='<span>⚠ Last weekly OneDrive backup failed'+(msg?': '+esc(msg.slice(0,80)):'')+'</span>'+
     '<button class="btn btn-primary btn-sm" onclick="retryOneDriveBackup()" style="margin-left:auto;">Retry Now</button>'+
     '<button class="btn btn-secondary btn-sm" onclick="document.getElementById(\'odBackupBanner\').remove();">Dismiss</button>';
@@ -6929,35 +6998,35 @@ function buildAllRow(rowId,tbodyId,cols){
     var td=document.createElement('td');td.style.cssText='padding:0;vertical-align:middle;';
     (function(col,bid){
       function mk(txt,css,fn){var d=document.createElement('div');d.textContent=txt;d.style.cssText=css;d.addEventListener('click',fn);return d;}
-      var btnCss='cursor:pointer;font-size:7pt;font-weight:bold;padding:1px 0;border-bottom:1px solid #aac4e0;';
-      var allBtn=mk('All','cursor:pointer;font-size:7.5pt;color:#333;padding:1px 0;border-bottom:1px solid #aac4e0;',function(){
+      var btnCss='cursor:pointer;font-size:7pt;font-weight:bold;padding:1px 0;border-bottom:1px solid #DDDDDD;';
+      var allBtn=mk('All','cursor:pointer;font-size:7.5pt;color:#333;padding:1px 0;border-bottom:1px solid #DDDDDD;',function(){
         allBtn._on=!allBtn._on;document.getElementById(bid).querySelectorAll('tr:not(.inactive)').forEach(function(tr){var cell=tr.querySelectorAll('td')[col+2];if(cell)cell.classList.toggle('on',allBtn._on);});
       });
       allBtn.addEventListener('mouseenter',function(){this.style.background='#bbddff';});allBtn.addEventListener('mouseleave',function(){this.style.background='';});
       var wkdyBtn=mk('Wkdy',btnCss+'color:#0c5460;',function(){applyDowPattern(bid,col,[0,1,2,3,4]);});
       wkdyBtn.title='Weekdays (Mon-Fri)';
       wkdyBtn.addEventListener('mouseenter',function(){this.style.background='#bee5eb';});wkdyBtn.addEventListener('mouseleave',function(){this.style.background='';});
-      var oneBtn=mk('1x/wk',btnCss+'color:#856404;',function(){
+      var oneBtn=mk('1x/wk',btnCss+'color:#92400E;',function(){
         var cycle=parseInt(oneBtn.dataset.cycle)||0;applyDowPattern(bid,col,[cycle]);oneBtn.dataset.cycle=String((cycle+1)%7);
       });
       oneBtn.title='Once a week — click to cycle through days';
-      oneBtn.addEventListener('mouseenter',function(){this.style.background='#fff3cd';});oneBtn.addEventListener('mouseleave',function(){this.style.background='';});
+      oneBtn.addEventListener('mouseenter',function(){this.style.background='#FFF4DB';});oneBtn.addEventListener('mouseleave',function(){this.style.background='';});
       var rndBtn=mk('2x/wk',btnCss+'color:#155724;',function(){
         var patterns=[[1,3],[2,4],[3,5]],cycle=parseInt(rndBtn.dataset.cycle)||0,pair=patterns[cycle];rndBtn.dataset.cycle=String((cycle+1)%patterns.length);
         applyDowPattern(bid,col,pair);
       });
       rndBtn.title='2x a week — click to cycle patterns';
       rndBtn.addEventListener('mouseenter',function(){this.style.background='#b8dfc4';});rndBtn.addEventListener('mouseleave',function(){this.style.background='';});
-      var threeBtn=mk('3x/wk',btnCss+'color:#1a7740;',function(){
+      var threeBtn=mk('3x/wk',btnCss+'color:#166534;',function(){
         var patterns=[[0,2,4],[1,3,5],[0,2,5],[1,3,4]],cycle=parseInt(threeBtn.dataset.cycle)||0;applyDowPattern(bid,col,patterns[cycle]);threeBtn.dataset.cycle=String((cycle+1)%patterns.length);
       });
       threeBtn.title='3x a week — click to cycle patterns';
       threeBtn.addEventListener('mouseenter',function(){this.style.background='#a8e6c4';});threeBtn.addEventListener('mouseleave',function(){this.style.background='';});
-      var cpyBtn=mk('Copy','cursor:pointer;font-size:7pt;color:#721c24;font-weight:bold;padding:1px 0;border-bottom:1px solid #aac4e0;',function(){
+      var cpyBtn=mk('Copy','cursor:pointer;font-size:7pt;color:#721c24;font-weight:bold;padding:1px 0;border-bottom:1px solid #DDDDDD;',function(){
         clipboard[bid]=Array.from(document.getElementById(bid).querySelectorAll('tr')).map(function(tr){var cell=tr.querySelectorAll('td')[col+2];return cell?cell.classList.contains('on'):false;});
-        cpyBtn.style.background='#f8d7da';setTimeout(function(){cpyBtn.style.background='';},600);
+        cpyBtn.style.background='#FEECEC';setTimeout(function(){cpyBtn.style.background='';},600);
       });
-      cpyBtn.addEventListener('mouseenter',function(){this.style.background='#f8d7da';});cpyBtn.addEventListener('mouseleave',function(){this.style.background='';});
+      cpyBtn.addEventListener('mouseenter',function(){this.style.background='#FEECEC';});cpyBtn.addEventListener('mouseleave',function(){this.style.background='';});
       var pstBtn=mk('Paste','cursor:pointer;font-size:7pt;color:#004085;font-weight:bold;padding:1px 0;',function(){
         if(!clipboard[bid])return;
         Array.from(document.getElementById(bid).querySelectorAll('tr')).forEach(function(tr,i){var cell=tr.querySelectorAll('td')[col+2];if(cell&&!tr.classList.contains('inactive'))cell.classList.toggle('on',clipboard[bid][i]||false);});
@@ -7091,24 +7160,24 @@ function _showSaveStatus(state,label,onRetry){
   if(!_saveStatusEl){
     _saveStatusEl=document.createElement('div');
     _saveStatusEl.id='saveStatusToast';
-    _saveStatusEl.style.cssText='position:fixed;bottom:18px;right:18px;background:#fff;border:1px solid #d0d8e4;border-radius:8px;padding:10px 14px;box-shadow:0 4px 12px rgba(0,0,0,0.15);font-size:12px;z-index:10000;display:none;align-items:center;gap:10px;font-family:Arial,sans-serif;';
+    _saveStatusEl.style.cssText='position:fixed;bottom:18px;right:18px;background:#fff;border:1px solid #C8C8C8;border-radius:8px;padding:10px 14px;box-shadow:0 4px 12px rgba(0,0,0,0.15);font-size:12px;z-index:10000;display:none;align-items:center;gap:10px;font-family:inherit;';
     document.body.appendChild(_saveStatusEl);
   }
   _saveStatusEl.style.display='flex';
   if(state==='saving'){
-    _saveStatusEl.style.borderColor='#d0d8e4';_saveStatusEl.style.background='#fff';
-    _saveStatusEl.innerHTML='<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#cbb26b;animation:sfPulse 1.4s ease-in-out infinite;"></span><span style="color:#1a2b45;">Saving '+esc(label)+'…</span>';
+    _saveStatusEl.style.borderColor='#C8C8C8';_saveStatusEl.style.background='#fff';
+    _saveStatusEl.innerHTML='<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#cbb26b;animation:sfPulse 1.4s ease-in-out infinite;"></span><span style="color:#222222;">Saving '+esc(label)+'…</span>';
     clearTimeout(_saveStatusEl._t);_saveStatusEl._t=setTimeout(function(){_saveStatusEl.style.display='none';},5000);
   } else if(state==='saved'){
     _saveStatusEl.style.borderColor='#b9e4c9';_saveStatusEl.style.background='#eef9f1';
-    _saveStatusEl.innerHTML='<span style="color:#1a7740;font-weight:700;">✓</span><span style="color:#1a7740;">Saved '+esc(label)+'</span>';
+    _saveStatusEl.innerHTML='<span style="color:#166534;font-weight:700;">✓</span><span style="color:#166534;">Saved '+esc(label)+'</span>';
     _ariaAnnounce('Saved '+label);
     clearTimeout(_saveStatusEl._t);_saveStatusEl._t=setTimeout(function(){_saveStatusEl.style.display='none';},2800);
   } else if(state==='failed'){
-    _saveStatusEl.style.borderColor='#f0c0c0';_saveStatusEl.style.background='#fdecec';
-    _saveStatusEl.innerHTML='<span style="color:#a00;font-weight:700;">✗</span><span style="color:#a00;flex:1;">Save failed: '+esc(label)+'</span>'+
+    _saveStatusEl.style.borderColor='#f0c0c0';_saveStatusEl.style.background='#FEECEC';
+    _saveStatusEl.innerHTML='<span style="color:#B91C1C;font-weight:700;">✗</span><span style="color:#B91C1C;flex:1;">Save failed: '+esc(label)+'</span>'+
       (onRetry?'<button class="btn btn-secondary btn-sm" style="padding:4px 10px;" id="_sstRetryBtn">Retry</button>':'')+
-      '<button style="background:none;border:none;color:#a00;cursor:pointer;font-size:14px;padding:0 4px;" onclick="document.getElementById(\'saveStatusToast\').style.display=\'none\';" aria-label="Dismiss">✕</button>';
+      '<button style="background:none;border:none;color:#B91C1C;cursor:pointer;font-size:14px;padding:0 4px;" onclick="document.getElementById(\'saveStatusToast\').style.display=\'none\';" aria-label="Dismiss">✕</button>';
     _ariaAnnounce('Save failed: '+label);
     if(onRetry){
       var btn=document.getElementById('_sstRetryBtn');
@@ -7140,7 +7209,7 @@ function surfaceSaveFailure(promise,label,onRetry){
 function flashQuietSave(promise,flashElId,label,onRetry){
   return promise.then(function(){
     var f=flashElId&&document.getElementById(flashElId);
-    if(f){f.textContent='· Saved ✓';f.style.color='#1a7740';f.style.display='inline';setTimeout(function(){if(f)f.style.display='none';},2000);}
+    if(f){f.textContent='· Saved ✓';f.style.color='#166534';f.style.display='inline';setTimeout(function(){if(f)f.style.display='none';},2000);}
   }).catch(function(e){
     var f=flashElId&&document.getElementById(flashElId);
     if(f)f.style.display='none';
@@ -7756,11 +7825,11 @@ function renderEmailAuditTable(){
 }
 function _renderEmailAuditTableFromArray(arr){
   var wrap=document.getElementById('emailAuditTableWrap');if(!wrap)return;
-  if(!arr.length){wrap.innerHTML='<div style="padding:14px;color:#5c7590;text-align:center;">No log entries yet.</div>';return;}
+  if(!arr.length){wrap.innerHTML='<div style="padding:14px;color:#5B5B5B;text-align:center;">No log entries yet.</div>';return;}
   var rows=arr.slice().reverse().map(function(r){
     var dt=new Date(r.timestamp);var when=dt.toLocaleDateString()+' '+dt.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
     var clientList=(r.clientNames||[]).join(', ');
-    var statusIcon=r.success?'<span style="color:#1a7740;">✓</span>':'<span style="color:#a00;">✗</span>';
+    var statusIcon=r.success?'<span style="color:#166534;">✓</span>':'<span style="color:#B91C1C;">✗</span>';
     var detail=r.success?'Sent':('Failed: '+esc((r.errorMsg||'').toString().slice(0,80)));
     return '<tr>'+
       '<td style="padding:6px 8px;">'+statusIcon+'</td>'+
@@ -7770,19 +7839,19 @@ function _renderEmailAuditTableFromArray(arr){
       '<td style="padding:6px 8px;white-space:nowrap;">'+esc(r.billingPeriod||'')+'</td>'+
       '<td style="padding:6px 8px;text-align:center;">'+(r.attachmentCount||0)+'</td>'+
       '<td style="padding:6px 8px;">'+esc(clientList)+'</td>'+
-      '<td style="padding:6px 8px;color:'+(r.success?'#1a7740':'#a00')+';">'+detail+'</td>'+
+      '<td style="padding:6px 8px;color:'+(r.success?'#166534':'#B91C1C')+';">'+detail+'</td>'+
     '</tr>';
   }).join('');
   wrap.innerHTML='<table style="width:100%;border-collapse:collapse;font-size:11px;">'+
-    '<thead style="background:#f4f8fc;position:sticky;top:0;"><tr>'+
-      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #d0d8e4;"></th>'+
-      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #d0d8e4;">When</th>'+
-      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #d0d8e4;">Recipient</th>'+
-      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #d0d8e4;">Caseworker</th>'+
-      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #d0d8e4;">Period</th>'+
-      '<th style="padding:6px 8px;text-align:center;border-bottom:1px solid #d0d8e4;">#</th>'+
-      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #d0d8e4;">Clients</th>'+
-      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #d0d8e4;">Status</th>'+
+    '<thead style="background:#F3F3F3;position:sticky;top:0;"><tr>'+
+      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #C8C8C8;"></th>'+
+      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #C8C8C8;">When</th>'+
+      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #C8C8C8;">Recipient</th>'+
+      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #C8C8C8;">Caseworker</th>'+
+      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #C8C8C8;">Period</th>'+
+      '<th style="padding:6px 8px;text-align:center;border-bottom:1px solid #C8C8C8;">#</th>'+
+      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #C8C8C8;">Clients</th>'+
+      '<th style="padding:6px 8px;text-align:left;border-bottom:1px solid #C8C8C8;">Status</th>'+
     '</tr></thead><tbody>'+rows+'</tbody></table>';
 }
 
@@ -8040,18 +8109,18 @@ function saveStateRate(){
   var raw=(el.value||'').replace(/[^0-9.]/g,'').trim();
   var n=parseFloat(raw);
   var st=document.getElementById('stateRateStatus');
-  if(!raw||isNaN(n)||n<=0){ if(st){st.style.color='#c0392b';st.textContent='Enter a valid rate';} return; }
+  if(!raw||isNaN(n)||n<=0){ if(st){st.style.color='#B91C1C';st.textContent='Enter a valid rate';} return; }
   var val=n.toFixed(2);
   localStorage.setItem('lhca_state_rate',val); el.value=val;
-  if(st){st.style.color='#5c7590';st.textContent='Saving…';}
+  if(st){st.style.color='#5B5B5B';st.textContent='Saving…';}
   // Report the real result. loadSettingsAPI makes the SERVER authoritative on the next load, so a
   // silent failure here means the rate reverts and every invoice bills at the old rate.
   _pushSettings({state_rate:val}).then(function(){
-    if(st){st.style.color='#1a7740';st.textContent='✓ Saved — $'+val+'/hr on all invoices';}
+    if(st){st.style.color='#166534';st.textContent='✓ Saved — $'+val+'/hr on all invoices';}
   },function(e){
     if(!st)return;
-    if(e&&e.notSignedIn){ st.style.color='#1a7740'; st.textContent='✓ Saved — $'+val+'/hr on all invoices (sign in to sync it to your other devices)'; return; }
-    st.style.color='#c0392b';
+    if(e&&e.notSignedIn){ st.style.color='#166534'; st.textContent='✓ Saved — $'+val+'/hr on all invoices (sign in to sync it to your other devices)'; return; }
+    st.style.color='#B91C1C';
     st.textContent='⚠ Saved on this device only — the server rejected it ('+((e&&e.message)||'error')+'). It will revert on reload.';
   });
 }
@@ -8155,8 +8224,8 @@ function placeSignature(target){
   if(sigs.length===1){stampSignatureData(target,sigs[0].data,sigs[0].id);return;}
   var list=document.getElementById('pickSigList');list.innerHTML='';
   sigs.forEach(function(s,i){
-    var item=document.createElement('div');item.style.cssText='display:flex;align-items:center;gap:10px;padding:8px;border:1px solid #e1e5ea;border-radius:6px;cursor:pointer;';
-    item.innerHTML='<img src="'+s.data+'" style="max-height:26px;max-width:140px;"><span style="font-size:12px;color:#1a2b45;">'+esc(s.label||'Signature '+(i+1))+'</span>';
+    var item=document.createElement('div');item.style.cssText='display:flex;align-items:center;gap:10px;padding:8px;border:1px solid #DDDDDD;border-radius:6px;cursor:pointer;';
+    item.innerHTML='<img src="'+s.data+'" style="max-height:26px;max-width:140px;"><span style="font-size:12px;color:#222222;">'+esc(s.label||'Signature '+(i+1))+'</span>';
     item.addEventListener('click',function(){stampSignatureData(target,s.data,s.id);document.getElementById('pickSigModal').classList.remove('open');});
     list.appendChild(item);
   });
@@ -8249,7 +8318,7 @@ function switchSigTab(tab){
     var p=document.getElementById(panes[k]);if(p)p.style.display=(k===tab?'':'none');
     var t=document.getElementById(tabs[k]);if(t){
       var active=(k===tab);
-      t.style.cssText='flex:1;padding:7px;border:none;cursor:pointer;font-size:13px;font-family:Arial,sans-serif;background:'+(active?'#1a2b45':'#f0f3f7')+';color:'+(active?'#fff':'#1a2b45')+';';
+      t.style.cssText='flex:1;padding:7px;border:none;cursor:pointer;font-size:13px;font-family:inherit;background:'+(active?'#222222':'#F3F3F3')+';color:'+(active?'#fff':'#222222')+';';
     }
   });
   if(tab==='type'){previewCursiveSig();}
@@ -8586,7 +8655,7 @@ function updateAuthUI(on) {
   }
   var b = document.getElementById('authBtn'), s = document.getElementById('authStatus');
   if (b) { b.textContent = on ? 'Sign Out' : 'Sign In'; b.onclick = on ? signOut : signIn; }
-  if (s) { s.textContent = on ? '✓ Signed in — Azure SQL sync active' : 'Not signed in'; s.style.color = on ? '#6dcf95' : '#435f7a'; }
+  if (s) { s.textContent = on ? '✓ Signed in — Azure SQL sync active' : 'Not signed in'; s.style.color = on ? '#6dcf95' : '#5B5B5B'; }
   var lsl = document.getElementById('lastSyncedLabel');
   if (lsl) { var ls = localStorage.getItem('lhca_last_synced'); lsl.textContent = on && ls ? 'Last synced: ' + ls : (on ? 'Syncing…' : ''); }
   updateSettingsAuth();
@@ -8615,12 +8684,12 @@ function showDbError(what){
   if(!el){
     el=document.createElement('div');
     el.id='dbErrorBanner';
-    el.style.cssText='position:fixed;top:0;left:0;right:0;z-index:9999;background:#fdecec;color:#a00;padding:9px 16px;font-family:Arial,sans-serif;font-size:13px;border-bottom:1px solid #f0c0c0;box-shadow:0 2px 6px rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:center;gap:12px;';
+    el.style.cssText='position:fixed;top:0;left:0;right:0;z-index:9999;background:#FEECEC;color:#B91C1C;padding:9px 16px;font-family:inherit;font-size:13px;border-bottom:1px solid #f0c0c0;box-shadow:0 2px 6px rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:center;gap:12px;';
     document.body.appendChild(el);
   }
   el.innerHTML='<span>⚠️ Couldn’t reach the database'+(what?' ('+esc(what)+')':'')+'. Your data is safe — this is usually a brief connection hiccup.</span>'+
     '<button class="btn btn-secondary btn-sm" id="_dbRetryBtn" style="padding:3px 12px;">Retry</button>'+
-    '<button id="_dbErrDismiss" style="background:none;border:none;color:#a00;cursor:pointer;font-size:16px;line-height:1;padding:0 4px;">✕</button>';
+    '<button id="_dbErrDismiss" style="background:none;border:none;color:#B91C1C;cursor:pointer;font-size:16px;line-height:1;padding:0 4px;">✕</button>';
   el.style.display='flex';
   var rb=document.getElementById('_dbRetryBtn');
   if(rb)rb.onclick=function(){hideDbError();if(typeof loadProfilesAPI==='function')loadProfilesAPI();};
@@ -9652,13 +9721,13 @@ function renderSupCaseworkers(id){
   var host=document.getElementById('supd-caseworkers'); if(!host)return;
   var cws=getCaseworkers().filter(function(c){return String(c.supervisor_id||'')===String(id);})
     .sort(function(a,b){return (a.name||'').localeCompare(b.name||'');});
-  if(!cws.length){ host.innerHTML='<div style="color:#5c7590;font-size:13px;padding:4px 0;">No caseworkers assigned to this supervisor yet.</div>'; return; }
+  if(!cws.length){ host.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:4px 0;">No caseworkers assigned to this supervisor yet.</div>'; return; }
   host.innerHTML=cws.map(function(c){
     var nm=(c.title?c.title+' ':'')+(c.name||'');
     var sub=[c.agency||'',c.email||''].filter(Boolean).map(esc).join(' · ');
-    return '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid #e8ecf0;border-radius:6px;margin-bottom:6px;">'+
-      '<div style="min-width:0;"><div style="font-size:13px;font-weight:600;color:#1a2b45;">'+esc(nm)+'</div>'+
-      '<div style="font-size:11px;color:#5c7590;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+sub+'</div></div>'+
+    return '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid #E8E8E8;border-radius:6px;margin-bottom:6px;">'+
+      '<div style="min-width:0;"><div style="font-size:13px;font-weight:600;color:#222222;">'+esc(nm)+'</div>'+
+      '<div style="font-size:11px;color:#5B5B5B;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+sub+'</div></div>'+
       '<button class="btn btn-secondary btn-sm" onclick="openCwDetail(\''+escJsAttr(c.id)+'\')" style="white-space:nowrap;">Open ↗</button>'+
     '</div>';
   }).join('');
@@ -9750,7 +9819,7 @@ function _openSupervisorModal(editId){
         '<div class="ff" style="flex:1;"><label for="sup-name">Name *</label><input id="sup-name" value="'+esc(sup.name||'')+'" placeholder="Full name" maxlength="120"></div>'+
       '</div>'+
       '<div class="ff" style="margin-top:8px;"><label for="sup-phone">Phone</label><input id="sup-phone" value="'+esc(sup.phone||'')+'" placeholder="(555) 555-5555" maxlength="30"></div>'+
-      '<div class="ff" style="margin-top:8px;"><label for="sup-email">Email <span style="font-weight:400;font-size:10px;color:#5c7590;">(used for CC on monthly invoice emails)</span></label><input id="sup-email" type="email" value="'+esc(sup.email||'')+'" placeholder="supervisor@michigan.gov" maxlength="120"></div>'+
+      '<div class="ff" style="margin-top:8px;"><label for="sup-email">Email <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(used for CC on monthly invoice emails)</span></label><input id="sup-email" type="email" value="'+esc(sup.email||'')+'" placeholder="supervisor@michigan.gov" maxlength="120"></div>'+
       '<div class="modal-row" style="justify-content:space-between;">'+
         (editId?'<button class="btn btn-danger btn-sm" onclick="_deleteSupervisorFromModal(\''+escJsAttr(editId)+'\')">Delete</button>':'<span></span>')+
         '<div style="display:flex;gap:8px;">'+
@@ -10387,16 +10456,16 @@ function renderCwOverviewPane(){
       assignedNames.map(function(name){
         var p=profiles[name]||{};
         var st=p.clientStatus||'active';
-        var stColor=st==='active'?'#1e7e34':st==='inactive'?'#888':'#a83232';
-        return '<div onclick="navDetail(\''+escJsAttr(name)+'\')" style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:#f7faff;border:1px solid #e1e5ea;border-radius:5px;cursor:pointer;font-size:12px;" onmouseover="this.style.borderColor=\'#b0c8e8\'" onmouseout="this.style.borderColor=\'#e1e5ea\'">'+
-          '<span style="flex:1;color:#185FA5;font-weight:500;">'+esc(name)+'</span>'+
-          (p.medicaidId?'<span style="color:#5c7590;">'+esc(p.medicaidId)+'</span>':'')+
+        var stColor=st==='active'?'#166534':st==='inactive'?'#888':'#a83232';
+        return '<div onclick="navDetail(\''+escJsAttr(name)+'\')" style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:#FDFDEF;border:1px solid #DDDDDD;border-radius:5px;cursor:pointer;font-size:12px;" onmouseover="this.style.borderColor=\'#DDDDDD\'" onmouseout="this.style.borderColor=\'#DDDDDD\'">'+
+          '<span style="flex:1;color:#55232C;font-weight:500;">'+esc(name)+'</span>'+
+          (p.medicaidId?'<span style="color:#5B5B5B;">'+esc(p.medicaidId)+'</span>':'')+
           '<span style="color:'+stColor+';font-size:10px;font-weight:600;text-transform:uppercase;">'+(st==='inactive'?'In Progress':st)+'</span>'+
         '</div>';
       }).join('')+
     '</div>';
   } else {
-    clientListHtml='<div style="font-size:12px;color:#5c7590;margin-top:6px;">No clients assigned.</div>';
+    clientListHtml='<div style="font-size:12px;color:#5B5B5B;margin-top:6px;">No clients assigned.</div>';
   }
   pane.innerHTML='<div class="overview-grid">'+
     '<div class="ov-card"><h4>Contact Info</h4>'+
@@ -10445,7 +10514,7 @@ function renderCwInfoPane(){
   mkF('cwi-agency','Agency',cw.agency,true);
   var _cwOrgOpts=['','MDHHS','Humana','Priority Health','Aetna','UnitedHealthcare','HAP','Molina','Meridian','Other'];
   var dCwOrg=document.createElement('div');dCwOrg.className='info-field full';
-  dCwOrg.innerHTML='<label for="cwi-org">Organization <span style="font-weight:400;font-size:10px;color:#5c7590;">(MDHHS, or the carrier for a managed-care coordinator)</span></label>'+
+  dCwOrg.innerHTML='<label for="cwi-org">Organization <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MDHHS, or the carrier for a managed-care coordinator)</span></label>'+
     '<select id="cwi-org" onchange="cwiOrgToggle()">'+_selOpts(_cwOrgOpts.map(function(o){return [o,o||'— Select —'];}),cw.org)+'</select>';
   g.appendChild(dCwOrg);
   cwiOrgToggle();   // Agency (MDHHS office) shows only when Org = MDHHS
@@ -10454,7 +10523,7 @@ function renderCwInfoPane(){
   mkF('cwi-email','Email',cw.email,true,'');
   // Supervisor dropdown + Add/Edit buttons (CC'd on monthly invoice emails when set)
   var supDiv=document.createElement('div');supDiv.className='info-field full';
-  supDiv.innerHTML='<label for="cwi-supervisor">Supervisor <span style="font-weight:400;font-size:10px;color:#5c7590;">(CC\'d on monthly invoice emails when set)</span></label>'+
+  supDiv.innerHTML='<label for="cwi-supervisor">Supervisor <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(CC\'d on monthly invoice emails when set)</span></label>'+
     '<div style="display:flex;gap:6px;align-items:center;">'+
       '<select id="cwi-supervisor" style="flex:1;"></select>'+
       '<button type="button" class="btn btn-secondary btn-sm" onclick="openSupervisorModal()" style="white-space:nowrap;">+ Add</button>'+
@@ -10522,16 +10591,16 @@ function renderCwClientsPane(){
     var st=prof.clientStatus||'active';
     var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
     var row=document.createElement('div');
-    row.style.cssText='display:flex;align-items:center;gap:12px;padding:11px 14px;background:#fff;border:1px solid #e1e5ea;border-radius:8px;margin-bottom:8px;cursor:pointer;transition:border-color 0.15s;max-width:500px;';
+    row.style.cssText='display:flex;align-items:center;gap:12px;padding:11px 14px;background:#fff;border:1px solid #DDDDDD;border-radius:8px;margin-bottom:8px;cursor:pointer;transition:border-color 0.15s;max-width:500px;';
     row.innerHTML='<div class="cc-avatar" style="width:36px;height:36px;font-size:13px;">'+ini+'</div>'+
       '<div style="flex:1;min-width:0;">'+
-        '<div style="font-size:13px;font-weight:600;color:#1a2b45;">'+esc(name)+'</div>'+
-        '<div style="font-size:11px;color:#4d6c88;">'+esc(prof.medicaidId||'No Medicaid ID')+(prof.phone?' · '+esc(prof.phone):'')+'</div>'+
+        '<div style="font-size:13px;font-weight:600;color:#222222;">'+esc(name)+'</div>'+
+        '<div style="font-size:11px;color:#5B5B5B;">'+esc(prof.medicaidId||'No Medicaid ID')+(prof.phone?' · '+esc(prof.phone):'')+'</div>'+
       '</div>'+
       '<span class="cs-badge cs-'+st+'">'+clientStatusLabel(st)+'</span>'+
-      '<span style="font-size:11px;color:#185FA5;font-weight:500;">Open →</span>';
-    row.addEventListener('mouseenter',function(){this.style.borderColor='#b0c8e8';});
-    row.addEventListener('mouseleave',function(){this.style.borderColor='#e1e5ea';});
+      '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
+    row.addEventListener('mouseenter',function(){this.style.borderColor='#DDDDDD';});
+    row.addEventListener('mouseleave',function(){this.style.borderColor='#DDDDDD';});
     row.addEventListener('click',function(){navDetail(name);});
     c.appendChild(row);
   });
@@ -10541,8 +10610,8 @@ function renderCwNotesPane(){
   var cw=getCaseworkers().find(function(c){return c.id===activeCwId;});
   var c=document.getElementById('cwNotesContent');
   if(!c||!cw)return;
-  c.innerHTML='<div style="margin-bottom:6px;font-size:11px;color:#5c7590;">Auto-saves as you type <span id="cwNotesSavedFlash" style="display:none;color:#1a7740;font-weight:600;">· Saved ✓</span></div>'+
-    '<textarea id="cwNotesArea" style="width:100%;min-height:200px;padding:12px;border:1px solid #d0d8e4;border-radius:6px;font-size:13px;font-family:Arial,sans-serif;outline:none;resize:vertical;max-width:620px;">'+esc(cw.notes||'')+'</textarea>';
+  c.innerHTML='<div style="margin-bottom:6px;font-size:11px;color:#5B5B5B;">Auto-saves as you type <span id="cwNotesSavedFlash" style="display:none;color:#166534;font-weight:600;">· Saved ✓</span></div>'+
+    '<textarea id="cwNotesArea" style="width:100%;min-height:200px;padding:12px;border:1px solid #C8C8C8;border-radius:6px;font-size:13px;font-family:inherit;outline:none;resize:vertical;max-width:620px;">'+esc(cw.notes||'')+'</textarea>';
   var ta=document.getElementById('cwNotesArea');
   ta.addEventListener('input',function(){
     // Capture the caseworker and text now, and write LS synchronously so a tab close or switch inside the
@@ -10619,13 +10688,13 @@ function renderCwAuditPane(){
   var pane=document.getElementById('cwpane-audit');
   var cw=getCaseworkers().find(function(c){return c.id===activeCwId;});
   if(!pane||!cw)return;
-  pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:8px 0;">Loading…</div>';
+  pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading…</div>';
   if(spToken){
     fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:cw.name||activeCwId,limit:100})})
       .then(function(r){return r.ok?r.json():Promise.reject();})
       .then(function(rows){
         pane.innerHTML='';
-        if(!rows.length){pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:16px 0;">No audit entries yet.</div>';return;}
+        if(!rows.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';return;}
         var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
         rows.forEach(function(e){
           var row=document.createElement('div');row.className='audit-row';
@@ -10635,9 +10704,9 @@ function renderCwAuditPane(){
         });
         pane.appendChild(wrap);
       })
-      .catch(function(){pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:16px 0;">No audit entries yet.</div>';});
+      .catch(function(){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';});
   } else {
-    pane.innerHTML='<div style="color:#5c7590;font-size:13px;padding:16px 0;">Sign in to view audit log.</div>';
+    pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">Sign in to view audit log.</div>';
   }
 }
 
@@ -10763,15 +10832,15 @@ function openStateForm(type){
     clientNames.map(function(n){return '<option value="'+esc(n)+'"'+(n===activeFormClientName?' selected':'')+'>'+esc(n)+'</option>';}).join('');
   document.getElementById('formFillContent').innerHTML=
     '<div style="max-width:1100px;margin:0 auto;">'+
-      '<div style="font-size:12px;color:#5a7296;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">'+
+      '<div style="font-size:12px;color:#5B5B5B;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">'+
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'+
-          '<label style="font-size:12px;font-weight:600;color:#1a2b45;white-space:nowrap;" for="sfClientPicker">Pre-fill for:</label>'+
-          '<select id="sfClientPicker" onchange="changeStateFormClient(this.value)" style="padding:5px 8px;border:1px solid #d0d8e4;border-radius:5px;font-size:12px;background:#fff;min-width:220px;">'+clientOpts+'</select>'+
-          (activeFormClientName?'<span style="color:#1a7740;font-size:11px;">✓ pre-filled</span>':'<span style="color:#a05a00;font-size:11px;">type directly, or pick a client to auto-fill</span>')+
+          '<label style="font-size:12px;font-weight:600;color:#222222;white-space:nowrap;" for="sfClientPicker">Pre-fill for:</label>'+
+          '<select id="sfClientPicker" onchange="changeStateFormClient(this.value)" style="padding:5px 8px;border:1px solid #C8C8C8;border-radius:5px;font-size:12px;background:#fff;min-width:220px;">'+clientOpts+'</select>'+
+          (activeFormClientName?'<span style="color:#166534;font-size:11px;">✓ pre-filled</span>':'<span style="color:#92400E;font-size:11px;">type directly, or pick a client to auto-fill</span>')+
         '</div>'+
-        '<span id="sfPreviewStatusText" style="font-size:11px;color:#4d6c88;">Loading…</span>'+
+        '<span id="sfPreviewStatusText" style="font-size:11px;color:#5B5B5B;">Loading…</span>'+
       '</div>'+
-      '<iframe id="sfPreviewFrame" style="width:100%;height:calc(100vh - 130px);border:1px solid #d0d8e4;border-radius:8px;background:#f0f3f7;" title="Form"></iframe>'+
+      '<iframe id="sfPreviewFrame" style="width:100%;height:calc(100vh - 130px);border:1px solid #C8C8C8;border-radius:8px;background:#F3F3F3;" title="Form"></iframe>'+
     '</div>';
   scheduleSfPreview(0);
   var topbar=document.querySelector('.form-topbar');
@@ -10804,7 +10873,7 @@ function changeStateFormClient(name){
   activeFormClientName=name||'';
   var statusEl=document.querySelector('#sfClientPicker').nextElementSibling;
   if(statusEl){
-    statusEl.style.color=name?'#1a7740':'#a05a00';
+    statusEl.style.color=name?'#166534':'#92400E';
     statusEl.style.fontSize='11px';
     statusEl.textContent=name?'✓ pre-filled':'type directly, or pick a client to auto-fill';
   }
@@ -11381,7 +11450,7 @@ function openMonthlyInvModal(){
   var m=String(d.getMonth()+1).padStart(2,'0'),y=d.getFullYear();
   var inp=document.getElementById('monthlyInvPeriod');
   if(inp&&!inp.value)inp.value=m+'/'+y;
-  document.getElementById('monthlyInvResults').innerHTML='<div style="color:#5c7590;font-size:13px;text-align:center;padding:24px 0;">Enter a billing period and click <b>Preview</b> to see caseworker email groups.</div>';
+  document.getElementById('monthlyInvResults').innerHTML='<div style="color:#5B5B5B;font-size:13px;text-align:center;padding:24px 0;">Enter a billing period and click <b>Preview</b> to see caseworker email groups.</div>';
 }
 function closeMonthlyInvModal(){
   var modal=document.getElementById('monthlyInvModal');if(modal)modal.classList.remove('open');
@@ -11493,7 +11562,7 @@ function previewMonthlyInvoices(){
   // Force a fresh fetch before rendering so "No email on file" never shows against stale LS. Past 200ms,
   // show the real preview; on failure fall back to LS.
   var resultsEl=document.getElementById('monthlyInvResults');
-  if(resultsEl)resultsEl.innerHTML='<div style="color:#5c7590;font-size:13px;text-align:center;padding:24px 0;">Refreshing caseworker + client data…</div>';
+  if(resultsEl)resultsEl.innerHTML='<div style="color:#5B5B5B;font-size:13px;text-align:center;padding:24px 0;">Refreshing caseworker + client data…</div>';
   var freshFetch=Promise.all([
     (typeof loadCaseworkersAPI==='function'?loadCaseworkersAPI():Promise.resolve()),
     (typeof loadProfilesAPI==='function'?loadProfilesAPI():Promise.resolve()),
@@ -11526,7 +11595,7 @@ function _previewMonthlyInvoicesRender(period){
   });
   var groupKeys=Object.keys(groups).sort(function(a,b){return (groups[a].cwName||'').localeCompare(groups[b].cwName||'');});
   if(!groupKeys.length){
-    document.getElementById('monthlyInvResults').innerHTML='<div style="color:#5c7590;font-size:13px;text-align:center;padding:20px;">No active clients found.</div>';
+    document.getElementById('monthlyInvResults').innerHTML='<div style="color:#5B5B5B;font-size:13px;text-align:center;padding:20px;">No active clients found.</div>';
     return;
   }
   // Pre-compute global "send all" eligibility
@@ -11542,11 +11611,11 @@ function _previewMonthlyInvoicesRender(period){
   });
   // Count eligible auto-gen clients (active, missing invoice for period, have prior invoice)
   var eligibleAutoGen=findClientsEligibleForAutoGen(period).length;
-  var html='<div style="font-size:12px;color:#4d6c88;margin-bottom:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">'+
+  var html='<div style="font-size:12px;color:#5B5B5B;margin-bottom:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">'+
     '<span><b>'+groupKeys.length+'</b> caseworker group'+(groupKeys.length!==1?'s':'')+' for billing period <b>'+esc(period)+'</b></span>'+
-    '<span style="color:#1e7e34;">✓ '+totalReady+' ready</span>'+
-    (totalIssues?'<span style="color:#c07000;">⚠ '+totalIssues+' issues</span>':'')+
-    (totalSent?'<span style="color:#1565a0;">✓ '+totalSent+' already sent</span>':'')+
+    '<span style="color:#166534;">✓ '+totalReady+' ready</span>'+
+    (totalIssues?'<span style="color:#92400E;">⚠ '+totalIssues+' issues</span>':'')+
+    (totalSent?'<span style="color:#55232C;">✓ '+totalSent+' already sent</span>':'')+
     (totalEmpty?'<span style="color:#888;">— '+totalEmpty+' missing</span>':'')+
     '<div style="margin-left:auto;display:flex;gap:8px;">'+
       (eligibleAutoGen>0?'<button class="btn btn-secondary btn-sm" onclick="autoGenerateMonthlyInvoices(\''+escJsAttr(period)+'\')" style="white-space:nowrap;" title="Copy each missing client\'s last invoice into '+esc(period)+' with day-shifted patterns">🔄 Auto-Generate '+eligibleAutoGen+'</button>':'')+
@@ -11561,40 +11630,40 @@ function _previewMonthlyInvoicesRender(period){
     var missingInv=g.clients.length-hasInv;
     html+='<div class="cw-email-card">';
     html+='<div class="cw-email-hdr">';
-    html+='<div style="width:34px;height:34px;border-radius:50%;background:#e8f0f9;color:#185FA5;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">'+
+    html+='<div style="width:34px;height:34px;border-radius:50%;background:#FDFDEF;color:#55232C;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">'+
       esc((wname.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase()||'?'))+
     '</div>';
     html+='<div><div class="cw-email-name">'+esc(wname)+'</div>';
-    if(email)html+='<div style="font-size:11px;color:#4d6c88;">'+esc(email)+'</div>';
+    if(email)html+='<div style="font-size:11px;color:#5B5B5B;">'+esc(email)+'</div>';
     html+='</div>';
     html+='<div style="flex:1;"></div>';
-    if(missingInv>0)html+='<span style="font-size:11px;color:#c07000;font-weight:600;margin-right:8px;">'+missingInv+' missing invoice'+(missingInv>1?'s':'')+'</span>';
+    if(missingInv>0)html+='<span style="font-size:11px;color:#92400E;font-weight:600;margin-right:8px;">'+missingInv+' missing invoice'+(missingInv>1?'s':'')+'</span>';
     if(email){
       var clientsJson=JSON.stringify(g.clients.map(function(c){return {name:c.name,medicaidId:c.prof.medicaidId||'',invStatus:c.inv?(c.inv.status||'draft'):'none',hasIssues:(c.issues||[]).length>0,issues:c.issues||[]};}));
       html+='<button class="btn btn-primary btn-sm" style="white-space:nowrap;" onclick=\'sendMonthlyEmail('+esc(JSON.stringify(email))+','+esc(JSON.stringify(wname))+','+esc(clientsJson)+','+esc(JSON.stringify(period))+')\'>Send Email</button>';
     } else {
-      html+='<span style="font-size:11px;color:#b03030;font-style:italic;margin-right:8px;">No email on file</span>';
+      html+='<span style="font-size:11px;color:#B91C1C;font-style:italic;margin-right:8px;">No email on file</span>';
       html+='<button class="btn btn-secondary btn-sm" onclick="closeMonthlyInvModal();navCaseworkers()">Add Email</button>';
     }
     html+='</div>';
     html+='<div class="cw-client-list">';
     g.clients.forEach(function(c){
       var st=c.inv?(c.inv.status||'draft'):'none';
-      var stColor=st==='paid'?'#1e7e34':st==='submitted'?'#1565a0':st==='none'?'#b03030':'#888';
+      var stColor=st==='paid'?'#166534':st==='submitted'?'#55232C':st==='none'?'#B91C1C':'#888';
       var stLabel=st==='none'?'No invoice':st.charAt(0).toUpperCase()+st.slice(1);
       var hasIssues=c.issues&&c.issues.length>0;
       var issueTitle=hasIssues?c.issues.join('\n• '):'';
       html+='<div class="cw-client-row" style="display:flex;align-items:center;gap:6px;">';
       // Warning indicator if validation issues
       if(hasIssues){
-        html+='<span title="• '+esc(issueTitle)+'" style="color:#c07000;font-size:14px;cursor:help;flex-shrink:0;" aria-label="Has issues">⚠</span>';
+        html+='<span title="• '+esc(issueTitle)+'" style="color:#92400E;font-size:14px;cursor:help;flex-shrink:0;" aria-label="Has issues">⚠</span>';
       } else if(c.inv){
-        html+='<span title="Looks complete" style="color:#1e7e34;font-size:13px;flex-shrink:0;">✓</span>';
+        html+='<span title="Looks complete" style="color:#166534;font-size:13px;flex-shrink:0;">✓</span>';
       } else {
         html+='<span style="display:inline-block;width:14px;flex-shrink:0;"></span>';
       }
-      html+='<span style="flex:1;font-weight:500;color:#1a2b45;">'+esc(c.name)+'</span>'+
-        (c.prof.medicaidId?'<span style="color:#5c7590;font-size:11px;margin-right:6px;">ID: '+esc(c.prof.medicaidId)+'</span>':'');
+      html+='<span style="flex:1;font-weight:500;color:#222222;">'+esc(c.name)+'</span>'+
+        (c.prof.medicaidId?'<span style="color:#5B5B5B;font-size:11px;margin-right:6px;">ID: '+esc(c.prof.medicaidId)+'</span>':'');
       // Preview button (only if invoice exists)
       if(c.inv){
         html+='<button class="btn btn-secondary btn-sm" style="font-size:10px;padding:2px 8px;margin-right:6px;" onclick=\'previewClientInvoice('+esc(JSON.stringify(c.name))+','+esc(JSON.stringify(period))+')\'>Preview</button>';
@@ -11603,7 +11672,7 @@ function _previewMonthlyInvoicesRender(period){
       html+='</div>';
       // Issues detail line below row when present
       if(hasIssues){
-        html+='<div style="font-size:10px;color:#c07000;padding:2px 22px 4px;line-height:1.4;">'+
+        html+='<div style="font-size:10px;color:#92400E;padding:2px 22px 4px;line-height:1.4;">'+
           c.issues.map(function(s){return '• '+esc(s);}).join('<br>')+'</div>';
       }
     });
@@ -11694,13 +11763,13 @@ function openGenerateInvoicesModal(){
   ov.id='genInvModal';ov.className='modal-overlay open';
   ov.innerHTML='<div class="modal-box" style="max-width:480px;">'+
     '<h3>Generate Invoices</h3>'+
-    '<label style="display:block;font-size:11px;color:#4d6c88;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-top:12px;margin-bottom:4px;" for="genInvPeriod">Billing Period</label>'+
+    '<label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-top:12px;margin-bottom:4px;" for="genInvPeriod">Billing Period</label>'+
     '<input id="genInvPeriod" type="text" placeholder="MM/YYYY" maxlength="7" '+
-      'style="padding:8px 10px;border:1px solid #d0d8e4;border-radius:5px;font-size:14px;width:140px;outline:none;" '+
+      'style="padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;width:140px;outline:none;" '+
       'oninput="onMonthlyPeriodInput(this)" onblur="onMonthlyPeriodBlur(this);refreshGenInvCount();" '+
       'onkeydown="if(event.key===\'Enter\'){onMonthlyPeriodBlur(this);refreshGenInvCount();doGenerateInvoices();}">'+
-    '<div style="font-size:11px;color:#5c7590;margin-top:6px;">e.g. <b>04/2026</b>, <b>0426</b>, or <b>042026</b></div>'+
-    '<div id="genInvCount" style="margin-top:14px;font-size:13px;color:#4a5d7a;min-height:18px;"></div>'+
+    '<div style="font-size:11px;color:#5B5B5B;margin-top:6px;">e.g. <b>04/2026</b>, <b>0426</b>, or <b>042026</b></div>'+
+    '<div id="genInvCount" style="margin-top:14px;font-size:13px;color:#5B5B5B;min-height:18px;"></div>'+
     '<div class="modal-row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">'+
       '<button class="btn btn-secondary" onclick="closeGenInvModal()">Cancel</button>'+
       '<button id="genInvDoBtn" class="btn btn-primary" onclick="doGenerateInvoices()">Generate</button>'+
@@ -11719,7 +11788,7 @@ function refreshGenInvCount(){
   var period=(inp.value||'').trim();
   if(!/^\d{2}\/\d{4}$/.test(period)){lbl.textContent='';btn.disabled=true;btn.textContent='Generate';return;}
   var eligible=findClientsEligibleForAutoGen(period);
-  if(!eligible.length){lbl.innerHTML='<span style="color:#a05a00;">No clients need invoices for '+period+' (already generated, or no prior invoice to copy).</span>';btn.disabled=true;btn.textContent='Generate';}
+  if(!eligible.length){lbl.innerHTML='<span style="color:#92400E;">No clients need invoices for '+period+' (already generated, or no prior invoice to copy).</span>';btn.disabled=true;btn.textContent='Generate';}
   else{lbl.innerHTML='<b>'+eligible.length+'</b> client'+(eligible.length>1?'s':'')+' will get a new draft invoice for <b>'+period+'</b>.';btn.disabled=false;btn.textContent='Generate '+eligible.length;}
 }
 function doGenerateInvoices(){
@@ -13235,29 +13304,29 @@ function _asstInit(){
     if(typeof document==='undefined'||!document.body||document.getElementById('asst-fab'))return;
     var css=''
       +'#asst-fab{position:fixed;right:20px;bottom:20px;z-index:9998;width:56px;height:56px;border:none;border-radius:50%;'
-      +'background:linear-gradient(135deg,#2b6fb3,#1a4e86);color:#fff;font-size:24px;cursor:pointer;box-shadow:0 6px 20px rgba(20,60,110,.35);transition:transform .15s;}'
+      +'background:#55232C;color:#fff;font-size:24px;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.2);transition:transform .15s;}'
       +'#asst-fab:hover{transform:scale(1.07);}'
       +'#asst-panel{position:fixed;right:20px;bottom:88px;z-index:9999;width:390px;max-width:calc(100vw - 32px);height:560px;max-height:calc(100vh - 120px);'
-      +'background:#fff;border:1px solid #d7e2ef;border-radius:14px;box-shadow:0 18px 50px rgba(20,50,90,.28);display:flex;flex-direction:column;overflow:hidden;'
+      +'background:#fff;border:1px solid #F3F3F3;border-radius:14px;box-shadow:0 18px 50px rgba(20,50,90,.28);display:flex;flex-direction:column;overflow:hidden;'
       +'opacity:0;pointer-events:none;transform:translateY(12px);transition:opacity .18s,transform .18s;}'
       +'#asst-panel.open{opacity:1;pointer-events:auto;transform:translateY(0);}'
-      +'.asst-head{background:linear-gradient(135deg,#2b6fb3,#1a4e86);color:#fff;padding:12px 14px;display:flex;align-items:center;gap:8px;}'
+      +'.asst-head{background:#55232C;color:#fff;padding:12px 14px;display:flex;align-items:center;gap:8px;}'
       +'.asst-head b{font-size:15px;} .asst-head .asst-sub{font-size:11px;opacity:.85;font-weight:400;}'
       +'.asst-x{margin-left:auto;background:none;border:none;color:#fff;font-size:20px;cursor:pointer;opacity:.85;line-height:1;}'
-      +'#asst-msgs{flex:1;overflow-y:auto;padding:14px;background:#f6f9fd;display:flex;flex-direction:column;gap:8px;}'
+      +'#asst-msgs{flex:1;overflow-y:auto;padding:14px;background:#FDFDEF;display:flex;flex-direction:column;gap:8px;}'
       +'.asst-msg{max-width:85%;padding:9px 12px;border-radius:12px;font-size:13.5px;line-height:1.45;white-space:normal;word-wrap:break-word;}'
-      +'.asst-user{align-self:flex-end;background:#2b6fb3;color:#fff;border-bottom-right-radius:4px;}'
-      +'.asst-assistant{align-self:flex-start;background:#fff;border:1px solid #dbe6f2;color:#213547;border-bottom-left-radius:4px;}'
-      +'.asst-tool{align-self:flex-start;font-size:11.5px;color:#6a86a3;font-style:italic;padding:1px 4px;}'
-      +'.asst-typing{display:flex;gap:4px;align-items:center;} .asst-typing span{width:6px;height:6px;border-radius:50%;background:#9db4cd;animation:asstb 1s infinite;}'
+      +'.asst-user{align-self:flex-end;background:#55232C;color:#fff;border-bottom-right-radius:4px;}'
+      +'.asst-assistant{align-self:flex-start;background:#fff;border:1px solid #FDFDEF;color:#222222;border-bottom-left-radius:4px;}'
+      +'.asst-tool{align-self:flex-start;font-size:11.5px;color:#5B5B5B;font-style:italic;padding:1px 4px;}'
+      +'.asst-typing{display:flex;gap:4px;align-items:center;} .asst-typing span{width:6px;height:6px;border-radius:50%;background:#DDDDDD;animation:asstb 1s infinite;}'
       +'.asst-typing span:nth-child(2){animation-delay:.2s;} .asst-typing span:nth-child(3){animation-delay:.4s;}'
       +'@keyframes asstb{0%,60%,100%{opacity:.3;}30%{opacity:1;}}'
-      +'.asst-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 8px;background:#f6f9fd;}'
-      +'.asst-chip{font-size:11.5px;border:1px solid #cfe0f2;background:#fff;color:#2b5f96;border-radius:14px;padding:4px 9px;cursor:pointer;}'
-      +'.asst-chip:hover{background:#eaf3fc;}'
-      +'.asst-inbar{display:flex;gap:8px;padding:10px;border-top:1px solid #e3ecf6;background:#fff;}'
-      +'#asst-input{flex:1;resize:none;border:1px solid #cdd9e8;border-radius:10px;padding:9px 11px;font-size:13.5px;font-family:inherit;max-height:96px;}'
-      +'#asst-send{border:none;background:#2b6fb3;color:#fff;border-radius:10px;padding:0 15px;font-size:14px;cursor:pointer;}'
+      +'.asst-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 8px;background:#FDFDEF;}'
+      +'.asst-chip{font-size:11.5px;border:1px solid #DDDDDD;background:#fff;color:#5B5B5B;border-radius:14px;padding:4px 9px;cursor:pointer;}'
+      +'.asst-chip:hover{background:#F3F3F3;}'
+      +'.asst-inbar{display:flex;gap:8px;padding:10px;border-top:1px solid #F3F3F3;background:#fff;}'
+      +'#asst-input{flex:1;resize:none;border:1px solid #DDDDDD;border-radius:10px;padding:9px 11px;font-size:13.5px;font-family:inherit;max-height:96px;}'
+      +'#asst-send{border:none;background:#55232C;color:#fff;border-radius:10px;padding:0 15px;font-size:14px;cursor:pointer;}'
       +'#asst-send:disabled{opacity:.5;cursor:default;}'
       +'@media(max-width:480px){#asst-panel{right:8px;left:8px;width:auto;bottom:80px;height:calc(100vh - 100px);}}';
     var st=document.createElement('style'); st.textContent=css; document.head.appendChild(st);
