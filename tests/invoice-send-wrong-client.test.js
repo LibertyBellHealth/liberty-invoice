@@ -28,7 +28,7 @@ function app() {
   w.spToken = 'token';
   // saveProfileSP posts the snapshot, and sendEmail's outer try/catch turns any throw into a
   // generic "Error generating PDF" — which looks exactly like the guard having fired. Stub it.
-  w.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+  w.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ id: 1, row_version: '00000000000000AA' }) });
   w.sendMailGraph = async () => ({ ok: true });
   w.saveProfilesLS({
     Alice: { clientName: 'Alice', clientStatus: 'active', invoices: [] },

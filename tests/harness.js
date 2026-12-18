@@ -55,6 +55,12 @@ function loadApp() {
   if (typeof window._ASST_UPDATABLE === 'undefined') {
     throw new Error('harness: app.js did not evaluate to completion — late declarations are missing');
   }
+  // Most suites act as the owner, who alone may bill. Owner-only tests set this back to false.
+  window.isInvoiceAdmin = () => true;
+  // The monthly send re-reads the server first; suites that test that refresh replace this.
+  window._refreshBillingData = async () => true;
+  // Telemetry is defined by index.html in the real page.
+  if (typeof window.aiTrack !== 'function') window.aiTrack = () => {};
   _win = window;
   return window;
 }

@@ -43,14 +43,17 @@ test('Send All skips a client with no invoice instead of emailing a blank certif
   }
   // Two clients ready per the preview, but one's invoice is gone by send time.
   w.saveProfilesLS({
-    'Has Invoice': { clientName: 'Has Invoice',
+    'Has Invoice': { clientName: 'Has Invoice', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1',
       invoices: [{ billingPeriod: '08/2026', status: 'draft', data: { svcHH: '20', svcMM: '00' } }] },
-    'No Invoice': { clientName: 'No Invoice', invoices: [] },
+    'No Invoice': { clientName: 'No Invoice', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', invoices: [] },
   });
+  w.saveCaseworkersLS([{ id: 'cw1', name: 'Worker One', email: 'cw@mi.gov' }]);
+  const realValidate = w.validateInvoiceForSend;
+  w.validateInvoiceForSend = () => [];
   const captured = [];
   w.loadInvoiceForCapture = async (name) => { captured.push(name); };
   w.captureInvoicePDF = async () => 'BASE64';
-  w.markInvoiceSubmitted = () => {}; w.closeMonthlyInvModal = () => {};
+  w.markInvoiceSubmitted = async () => true; w.closeMonthlyInvModal = () => {};
   w.updateStats = () => {}; w.showToast = () => {};
   const alerts = [];
   w.showAlert = (m) => alerts.push(String(m));
@@ -59,6 +62,7 @@ test('Send All skips a client with no invoice instead of emailing a blank certif
   w.addAuditEntry = () => {}; w.logActivity = () => {};
   await w._doMonthlyEmailSendInner('cw@mi.gov', 'Worker One', '08/2026',
     [{ name: 'Has Invoice' }, { name: 'No Invoice' }], 0, [], []);
+  w.validateInvoiceForSend = realValidate;
   assert.ok(!captured.includes('No Invoice'),
     'substituting {} produced a signed, certified, COMPLETELY BLANK MSA-1904');
   assert.ok(captured.includes('Has Invoice'), 'the good client must still be sent');
