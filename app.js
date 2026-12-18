@@ -6,7 +6,7 @@ var unsavedChanges=false;
 
 //  AZURE FUNCTIONS API CONFIG
 // From localhost, use the DEV backend (fake data); every deployed host uses production. Run locally on
-// port 4280, the registered sign-in redirect: cd liberty-invoice-site && python3 -m http.server 4280
+// port 4281, a registered sign-in redirect (4280 is the Health CRM's): python3 -m http.server 4281
 var _IS_LOCAL   = (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
 // The fixed staging URL is a sandbox on the DEV backend, so destructive testing there never touches a
 // real client. Production's hostname never matches it.
