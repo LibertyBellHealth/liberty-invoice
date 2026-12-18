@@ -3877,6 +3877,11 @@ function _icStepError(n){
   var root=document.querySelector('.ic-step[data-step="'+n+'"]');
   if(root&&!ffCheck('nc-',root))return 'fix';
   if(n===1&&(!v('nc-first')||!v('nc-last')))return 'First Name and Last Name are required.';
+  if(n===1){
+    var _nm=(v('nc-first')+' '+v('nc-last')).toLowerCase();
+    var _taken=Object.keys(getProfiles()).find(function(k){return k.trim().toLowerCase()===_nm;});
+    if(_taken)return 'A client named “'+_taken+'” already exists.\n\nIf this is the same person, open their record instead. If it is someone else, add a suffix (Jr., Sr., II) to the last name.';
+  }
   if(n===2&&!v('nc-program'))return 'Please choose a Program — MDHHS (CHAMPS) or Carrier (Managed Care) — for this client.';
   if(n===3&&v('nc-status')==='active'){
     if(v('nc-program')!=='carrier')return 'A new MDHHS client starts as “In Progress”. Import the DHS-1210 to make them Active.';

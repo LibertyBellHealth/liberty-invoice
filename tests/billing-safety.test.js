@@ -292,3 +292,16 @@ test('H11: markup in attachmentCount is not rendered as HTML', () => {
     attachmentCount: '<b id="injected">Sample</b>', clientNames: 'not a list' }]);
   assert.strictEqual(w.document.getElementById('injected'), null);
 });
+
+test('C2: the intake stops at the name step when the name is taken', () => {
+  const w = loadApp(); resetStorage(w);
+  ['nc-first', 'nc-last'].forEach((id) => {
+    if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
+  });
+  w.saveProfilesLS({ 'Jane Smith': { clientName: 'Jane Smith', invoices: [] } });
+  w.document.getElementById('nc-first').value = 'jane';
+  w.document.getElementById('nc-last').value = 'Smith';
+  assert.match(w._icStepError(1), /already exists/);
+  w.document.getElementById('nc-last').value = 'Smith Jr.';
+  assert.strictEqual(w._icStepError(1), '');
+});
