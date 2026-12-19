@@ -5143,6 +5143,7 @@ function stillOn(kind, id){
     else if(kind==='caregiver'){ var el=document.getElementById('cg-editing-id');
                                  current=(el&&el.value)||activeCgId||''; }
     else if(kind==='caseworker') current=activeCwId||'';
+    else if(kind==='supervisor') current=activeSupId||'';
     else return false;
     return String(current)===String(id);
   }catch(e){ return false; }
@@ -10131,7 +10132,7 @@ function loadSupervisorsAPI(){
     .then(function(rows){
       var map={};
       (rows||[]).forEach(function(s){
-        map[s.id]={id:s.id,name:s.name||'',title:s.title||'',phone:s.phone||'',email:s.email||'',
+        map[s.id]={id:s.id,name:s.name||'',title:s.title||'',phone:s.phone||'',email:s.email||'',notes:s.notes||'',
           _rowVersion:s.row_version_hex||null};   // optimistic-concurrency token
       });
       if (_loadStale(_t)) { syncEnd(); return; }   // signed out, or a save raced this fetch
@@ -10212,14 +10213,49 @@ function refreshSupervisorDropdowns(){
   if(sel2)populateSupervisorDropdown(sel2,sel2.value||(_cwRec&&_cwRec.supervisor_id)||'');
 }
 // ── Supervisor profile (detail page) ─────────────────────────
+// Mirrors the caseworker profile: header + tabs. A supervisor's clients are their caseworkers' clients.
+var activeSupId=null;
+var supUnsavedChanges=false;
+function _supName(s){ return (s.title?s.title+' ':'')+(s.name||''); }
+function _supCaseworkers(id){
+  return getCaseworkers().filter(function(c){return String(c.supervisor_id||'')===String(id);})
+    .sort(function(a,b){return (a.name||'').localeCompare(b.name||'');});
+}
+// Same match the caseworker profile uses (caseworkerId, or the legacy `worker` name).
+function _supClientNames(id){
+  var cws=_supCaseworkers(id), ids={}, names={};
+  cws.forEach(function(c){ ids[c.id]=c; if(c.name)names[c.name]=c; });
+  var profiles=getProfiles();
+  return Object.keys(profiles).filter(function(k){var p=profiles[k]||{};return ids[p.caseworkerId]||names[p.worker];}).sort()
+    .map(function(k){var p=profiles[k]||{};return {name:k,prof:p,cw:ids[p.caseworkerId]||names[p.worker]};});
+}
 function openSupDetail(id){
   var sups=getSupervisors(); var s=sups[id]; if(!s)return;
-  // supDetailView is a sibling of the two list views inside cwGridView — hide the lists, not
-  // the wrapper (hiding cwGridView would hide the profile itself).
-  var cwList=document.getElementById('cwViewCaseworkers'); if(cwList)cwList.style.display='none';
-  var supView=document.getElementById('cwViewSupervisors'); if(supView)supView.style.display='none';
+  var pg=document.getElementById('page-caseworkers');
+  if(pg && !pg.classList.contains('active')) showPage('caseworkers');   // e.g. opened from global search
+  activeSupId=id; activeCwId=null; supUnsavedChanges=false;
+  bc([{l:'Supervisors',fn:backToSupList},{l:s.name||''}]);
+  ['cwGridView','cwFormWrap','cwDetailView'].forEach(function(v){var el=document.getElementById(v);if(el)el.style.display='none';});
   var det=document.getElementById('supDetailView'); if(det)det.style.display='block';
-  document.getElementById('supd-id').value=id;
+  _fillSupHeader(s);
+  _fillSupProfileForm(s);
+  var form=document.getElementById('supProfileForm');
+  if(form && !form._dirtyHooked){   // static form, reused for every supervisor: hook once
+    var mark=function(){ supUnsavedChanges=true; };
+    form.addEventListener('input',mark); form.addEventListener('change',mark); form._dirtyHooked=true;
+  }
+  switchSupTab('overview');
+}
+function _fillSupHeader(s){
+  var ini=(s.name||'?').split(/\s+/).map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
+  var av=document.getElementById('supDetailAvatar'); if(av)av.textContent=ini||'?';
+  var nm=document.getElementById('supDetailName'); if(nm)nm.textContent=_supName(s);
+  var n=_supCaseworkers(s.id).length;
+  var meta=document.getElementById('supDetailMeta');
+  if(meta)meta.textContent=['Supervisor',s.phone||'',s.email||'',n+' caseworker'+(n===1?'':'s')].filter(Boolean).join(' · ');
+}
+function _fillSupProfileForm(s){
+  document.getElementById('supd-id').value=s.id;
   // Static <select> in index.html holds only 7 honorifics; assigning an unlisted stored title
   // selects nothing, so .value reads '' and saving DESTROYS it. Rebuild the options to fit.
   var _supdT=document.getElementById('supd-title');
@@ -10228,16 +10264,55 @@ function openSupDetail(id){
   document.getElementById('supd-name').value=s.name||'';
   document.getElementById('supd-phone').value=s.phone||'';
   document.getElementById('supd-email').value=s.email||'';
-  var ini=(s.name||'?').split(/\s+/).map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
-  var av=document.getElementById('supDetailAvatar'); if(av)av.textContent=ini||'?';
-  var nm=document.getElementById('supDetailName'); if(nm)nm.textContent=(s.title?s.title+' ':'')+(s.name||'');
-  renderSupCaseworkers(id);
+}
+function switchSupTab(tab){
+  if(supUnsavedChanges && tab!=='info'){
+    showConfirm('You have unsaved changes on the supervisor Profile tab. Leave anyway?',function(){
+      supUnsavedChanges=false;
+      var s=getSupervisors()[activeSupId]; if(s)_fillSupProfileForm(s);
+      _doSwitchSupTab(tab);
+    },{title:'Unsaved Changes',okText:'Discard & Leave',danger:true});
+    return;
+  }
+  _doSwitchSupTab(tab);
+}
+function _doSwitchSupTab(tab){
+  ['overview','info','caseworkers','clients','notes','docs','audit'].forEach(function(t){
+    var tb=document.getElementById('suptab-'+t), pn=document.getElementById('suppane-'+t);
+    if(tb)tb.classList.toggle('active',t===tab);
+    if(pn)pn.classList.toggle('active',t===tab);
+  });
+  if(tab==='overview')renderSupOverviewPane();
+  if(tab==='caseworkers')renderSupCaseworkers(activeSupId);
+  if(tab==='clients')renderSupClientsPane();
+  if(tab==='notes')renderSupNotesPane();
+  if(tab==='docs')renderSupDocsPane();
+  if(tab==='audit')renderSupAuditPane();
+}
+function renderSupOverviewPane(){
+  var s=getSupervisors()[activeSupId]; var pane=document.getElementById('suppane-overview');
+  if(!s||!pane)return;
+  var cws=_supCaseworkers(s.id), clients=_supClientNames(s.id);
+  var cwHtml=cws.length?cws.map(function(c){
+      return '<div onclick="openCwDetail(\''+escJsAttr(c.id)+'\')" style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:#FDFDEF;border:1px solid #DDDDDD;border-radius:5px;cursor:pointer;font-size:12px;margin-top:4px;">'+
+        '<span style="flex:1;color:#55232C;font-weight:500;">'+esc(c.name||'')+'</span>'+
+        (c.agency?'<span style="color:#5B5B5B;">'+esc(c.agency)+'</span>':'')+'</div>';
+    }).join(''):'<div style="font-size:12px;color:#5B5B5B;margin-top:6px;">No caseworkers assigned.</div>';
+  pane.innerHTML='<div class="overview-grid">'+
+    '<div class="ov-card"><h4>Contact Info</h4>'+
+      (s.phone?'<div class="ov-row"><span class="ov-label">Phone</span><span class="ov-value">'+esc(s.phone)+'</span></div>':'')+
+      (s.email?'<div class="ov-row"><span class="ov-label">Email</span><span class="ov-value">'+esc(s.email)+'</span></div>':'')+
+      (!s.phone&&!s.email?'<div style="font-size:12px;color:#5B5B5B;">No contact details yet — add them on the Profile tab.</div>':'')+
+      '<div class="ov-row"><span class="ov-label">Clients</span><span class="ov-value">'+clients.length+' (through their caseworkers)</span></div>'+
+      '<div style="font-size:11px;color:#5B5B5B;margin-top:8px;">CC\'d on monthly invoice emails for their caseworkers\' clients.</div>'+
+    '</div>'+
+    '<div class="ov-card"><h4>Caseworkers ('+cws.length+')</h4>'+cwHtml+'</div>'+
+  '</div>';
 }
 function renderSupCaseworkers(id){
   var host=document.getElementById('supd-caseworkers'); if(!host)return;
-  var cws=getCaseworkers().filter(function(c){return String(c.supervisor_id||'')===String(id);})
-    .sort(function(a,b){return (a.name||'').localeCompare(b.name||'');});
-  if(!cws.length){ host.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:4px 0;">No caseworkers assigned to this supervisor yet.</div>'; return; }
+  var cws=_supCaseworkers(id);
+  if(!cws.length){ host.innerHTML='<div class="empty-state"><h3>No caseworkers assigned</h3><p style="font-size:13px;">Pick this supervisor on a caseworker\'s Profile tab.</p></div>'; return; }
   host.innerHTML=cws.map(function(c){
     var nm=(c.title?c.title+' ':'')+(c.name||'');
     var sub=[c.agency||'',c.email||''].filter(Boolean).map(esc).join(' · ');
@@ -10247,6 +10322,115 @@ function renderSupCaseworkers(id){
       '<button class="btn btn-secondary btn-sm" onclick="openCwDetail(\''+escJsAttr(c.id)+'\')" style="white-space:nowrap;">Open ↗</button>'+
     '</div>';
   }).join('');
+}
+function renderSupClientsPane(){
+  var c=document.getElementById('supClientsContent'); if(!c||!activeSupId)return;
+  var rows=_supClientNames(activeSupId);
+  if(!rows.length){c.innerHTML='<div class="empty-state"><h3>No clients</h3><p style="font-size:13px;">Clients appear here once one of this supervisor\'s caseworkers is assigned to them.</p></div>';return;}
+  c.innerHTML='';
+  rows.forEach(function(r){
+    var st=r.prof.clientStatus||'active';
+    var ini=r.name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
+    var row=document.createElement('div');
+    row.style.cssText='display:flex;align-items:center;gap:12px;padding:11px 14px;background:#fff;border:1px solid #DDDDDD;border-radius:8px;margin-bottom:8px;cursor:pointer;max-width:560px;';
+    row.innerHTML='<div class="cc-avatar" style="width:36px;height:36px;font-size:13px;">'+esc(ini)+'</div>'+
+      '<div style="flex:1;min-width:0;">'+
+        '<div style="font-size:13px;font-weight:600;color:#222222;">'+esc(r.name)+'</div>'+
+        '<div style="font-size:11px;color:#5B5B5B;">Caseworker: '+esc((r.cw&&r.cw.name)||'')+(r.prof.medicaidId?' · '+esc(r.prof.medicaidId):'')+'</div>'+
+      '</div>'+
+      '<span class="cs-badge cs-'+esc(st)+'">'+clientStatusLabel(st)+'</span>'+
+      '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
+    row.addEventListener('click',function(){navDetail(r.name);});
+    c.appendChild(row);
+  });
+}
+function renderSupNotesPane(){
+  var s=getSupervisors()[activeSupId]; var c=document.getElementById('supNotesContent');
+  if(!c||!s)return;
+  c.innerHTML='<div style="margin-bottom:6px;font-size:11px;color:#5B5B5B;">Auto-saves as you type <span id="supNotesSavedFlash" style="display:none;color:#166534;font-weight:600;">· Saved ✓</span></div>'+
+    '<textarea id="supNotesArea" aria-label="Supervisor notes" style="width:100%;min-height:200px;padding:12px;border:1px solid #C8C8C8;border-radius:6px;font-size:13px;font-family:inherit;outline:none;resize:vertical;max-width:620px;">'+esc(s.notes||'')+'</textarea>';
+  var ta=document.getElementById('supNotesArea');
+  ta.addEventListener('input',function(){
+    // Write LS now so a tab close inside the debounce can't lose the note (mirrors renderCwNotesPane).
+    var supId=activeSupId, val=ta.value;
+    var mapNow=getSupervisors();
+    if(mapNow[supId]){ mapNow[supId].notes=val; mapNow[supId]._unsaved=true; saveSupervisorsLS(mapNow); }
+    _scheduleNoteSave('supervisor:'+supId, function(){
+      var findSup=function(){return getSupervisors()[supId];};
+      if(!findSup())return;
+      var doSave=function(){
+        var rec=findSup();
+        if(!rec)return Promise.resolve();
+        var flash=stillOn('supervisor',supId)?'supNotesSavedFlash':null, sent=rec.notes;
+        var pr=saveSupervisorAPI(rec).then(function(r){
+          var now=findSup();
+          if(now&&now.notes!==sent)_rosterMarkUnsaved('supervisor',supId,true);
+          return r;
+        });
+        return flashQuietSave(pr,flash,'Supervisor note ('+(rec.name||supId)+')',doSave);
+      };
+      doSave();
+    });
+  });
+}
+function renderSupDocsPane(){
+  if(!activeSupId)return;
+  var _supDocsFor=activeSupId;   // captured now; activeSupId may have moved on by the time this resolves
+  var s=getSupervisors()[activeSupId]; var c=document.getElementById('supDocsContent');
+  if(!c||!s)return;
+  c.innerHTML=docUploaderHtml({title:'Documents for '+(s.name||'Supervisor'),subtitle:'Letters, contact sheets, etc.',hasCategory:true,catId:'supDocCategory',fileId:'supDocFileInput',scanId:'supDocScanInput',scanFn:'handleSupDocScan(this)',uploadFn:'uploadSupDoc()',statusId:'supDocUploadStatus',listId:'supDocListAzure'});
+  fetch(API_BASE+'/documents?clientType=supervisor&clientId='+encodeURIComponent(_supDocsFor),{headers:apiHeaders()})
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(docs){ if(!_docListStillCurrent('supervisor',_supDocsFor))return;
+      renderDocGrid(document.getElementById('supDocListAzure'),Array.isArray(docs)?docs:[],{clientType:'supervisor',clientId:_supDocsFor,refresh:function(){renderSupDocsPane();}}); })
+    .catch(function(err){ if(!_docListStillCurrent('supervisor',_supDocsFor))return; _renderDocLoadError('supDocListAzure', 'renderSupDocsPane()', err); });
+}
+async function uploadSupDoc(){
+  var input=document.getElementById('supDocFileInput');
+  if(!input||!input.files||!input.files.length){showAlert('Please select a file first.');return;}
+  var supId=activeSupId;
+  var status=document.getElementById('supDocUploadStatus');status.textContent='Uploading...';
+  var res=await _uploadDocsOneByOne({clientType:'supervisor',clientId:supId,category:(document.getElementById('supDocCategory')||{}).value||'Other'},
+    Array.from(input.files));
+  if(!stillOn('supervisor',supId))return;
+  if(res.failed.length){ status.textContent=_docUploadFailText(res); if(res.ok.length)renderSupDocsPane(); return; }
+  status.textContent='';input.value='';renderSupDocsPane();
+}
+function handleSupDocScan(input){
+  if(!activeSupId){showAlert('Open a supervisor first.');return;}
+  if(!input||!input.files||!input.files.length)return;
+  var supId=activeSupId;
+  var status=document.getElementById('supDocUploadStatus');
+  if(status)status.textContent='Uploading scanned image…';
+  var fd=new FormData();fd.append('clientType','supervisor');fd.append('clientId',supId);fd.append('category',(document.getElementById('supDocCategory')||{}).value||'Other');
+  fd.append('file',input.files[0]);
+  fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
+    .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');return r;})
+    .then(function(){if(!stillOn('supervisor',supId))return;if(status)status.textContent='';input.value='';renderSupDocsPane();})
+    .catch(function(e){if(!stillOn('supervisor',supId))return;if(status)status.textContent='Upload failed: '+e;});
+}
+function renderSupAuditPane(){
+  var pane=document.getElementById('suppane-audit'); var s=getSupervisors()[activeSupId];
+  if(!pane||!s)return;
+  if(!spToken){ pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">Sign in to view audit log.</div>'; return; }
+  var supId=activeSupId;
+  pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading…</div>';
+  fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:s.name||supId,limit:100})})
+    .then(function(r){return r.ok?r.json():Promise.reject();})
+    .then(function(rows){
+      if(!stillOn('supervisor',supId))return;
+      if(!rows.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';return;}
+      pane.innerHTML='';
+      var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
+      rows.forEach(function(e){
+        var row=document.createElement('div');row.className='audit-row';
+        var ts=e.created_at?new Date(e.created_at).toLocaleString():e.ts||'';
+        row.innerHTML='<span class="audit-icon">—</span><div><div class="audit-text">'+esc(e.action)+'</div><div class="audit-who">'+esc(e.who)+' · '+esc(ts)+'</div></div>';
+        wrap.appendChild(row);
+      });
+      pane.appendChild(wrap);
+    })
+    .catch(function(){ if(stillOn('supervisor',supId))pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>'; });
 }
 function saveSupDetail(){
   if(!ffCheck('supd-'))return;
@@ -10262,13 +10446,17 @@ function saveSupDetail(){
     email:(document.getElementById('supd-email').value||'').trim() });
   sups[id]=sup; saveSupervisorsLS(sups);
   saveSupervisorAPI(sup);
-  var nm=document.getElementById('supDetailName'); if(nm)nm.textContent=(sup.title?sup.title+' ':'')+sup.name;
+  supUnsavedChanges=false;
+  _fillSupHeader(sup);
+  bc([{l:'Supervisors',fn:backToSupList},{l:sup.name}]);
   if(typeof refreshSupervisorDropdowns==='function') refreshSupervisorDropdowns();
 }
 function backToSupList(){
+  activeSupId=null; supUnsavedChanges=false;
   var det=document.getElementById('supDetailView'); if(det)det.style.display='none';
-  var supView=document.getElementById('cwViewSupervisors'); if(supView)supView.style.display='block';
-  if(typeof renderSupervisorList==='function') renderSupervisorList();
+  var gv=document.getElementById('cwGridView'); if(gv)gv.style.display='';
+  bc([{l:'Caseworkers',fn:navCaseworkers},{l:'Supervisors'}]);
+  showCwView('supervisors');
 }
 // Clear every reference to a roster record that is being deleted. ONE function, called from all
 // seven delete paths, so they cannot drift apart again — that drift is the whole bug.
@@ -10912,7 +11100,8 @@ var activeCwId=null;
 function openCwDetail(id){
   var cw=getCaseworkers().find(function(c){return c.id===id;});
   if(!cw)return;
-  activeCwId=id;
+  activeCwId=id; activeSupId=null;
+  var _sv=document.getElementById('supDetailView');if(_sv)_sv.style.display='none';
   _dashRemember('caseworker',id);
   // Same topbar breadcrumb pattern as Client + Caregiver detail: "Caseworkers > [name]".
   bc([{l:'Caseworkers',fn:navCaseworkers},{l:cw.name||''}]);
@@ -10926,7 +11115,8 @@ function openCwDetail(id){
   switchCwTab('overview');
 }
 function showCwGrid(){
-  activeCwId=null;
+  activeCwId=null; activeSupId=null;
+  var sv=document.getElementById('supDetailView');if(sv)sv.style.display='none';
   var dv=document.getElementById('cwDetailView');if(dv)dv.style.display='none';
   var gv=document.getElementById('cwGridView');if(gv)gv.style.display='';
   hideCaseworkerForm();
