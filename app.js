@@ -25,6 +25,7 @@ var _savesInFlight = 0; // count of in-flight entity saves (client + roster); bl
 // began and ended inside the load, and nothing stopped a late answer refilling storage after sign-out.
 var _authGen = 0, _saveGen = 0;
 var _taskSaveChain = Object.create(null);   // per-task save queue (saveTaskAPI)
+var _docUploadedOnce = Object.create(null);   // document uploads that went through (_uploadDocsOneByOne)
 var _restoringClients = {};   // names a backup restore is writing; only these may be recreated after a 404
 function _loadTicket(){ return { a: _authGen, s: _saveGen }; }
 function _loadStale(t){ return !t || t.a !== _authGen || t.s !== _saveGen || _savesInFlight > 0; }
@@ -1573,7 +1574,7 @@ function renderInfoPane(){
   // Double-click copies the 9 digits with no dashes (#6).
   var dSsn=document.createElement('div');dSsn.className='info-field';
   dSsn.innerHTML='<label for="ei-ssn">Social Security # <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(double-click to copy, no dashes)</span></label>'+
-    '<input id="ei-ssn" type="password" autocomplete="off" maxlength="11" placeholder="XXX-XX-XXXX" value="'+esc(prof.ssn||'')+'" oninput="formatSSN(this);unsavedChanges=true;" onfocus="_revealSecret(this)" onblur="_maskSecretSoon(this)" ondblclick="_copyField(this,\'digits\')" title="Double-click to copy without dashes">';
+    '<input id="ei-ssn" type="password" autocomplete="off" maxlength="11" placeholder="'+(prof.ssnLast4&&!prof.ssn?('•••-••-'+esc(prof.ssnLast4)+' — click to show'):'XXX-XX-XXXX')+'" value="'+esc(prof.ssn||'')+'" oninput="formatSSN(this);unsavedChanges=true;" onfocus="_revealClientSsnField(this,\''+escJsAttr(activeProfileName||'')+'\')" onblur="_maskSecretSoon(this)" ondblclick="_copyField(this,\'digits\')" title="Double-click to copy without dashes">';
   g.appendChild(dSsn);
   mkField('ei-phone','Client Phone',prof.phone||'',false);
   mkField('ei-home-phone','Home Phone',prof.homePhone||'',false);
@@ -2091,7 +2092,8 @@ function saveClientInfo(){
   var langEl=document.getElementById('ei-lang');if(langEl)rec.preferredLanguage=langNormalize(langEl);
   rec.hourlyRate=document.getElementById('ei-rate').value;
   var dlEl=document.getElementById('ei-dl');if(dlEl)rec.driversLicense=dlEl.value;
-  var ssnEl=document.getElementById('ei-ssn');if(ssnEl)rec.ssn=ssnEl.value;
+  // Empty means "not loaded" (lists carry only the last 4), so it never blanks the stored SSN.
+  var ssnEl=document.getElementById('ei-ssn');if(ssnEl&&ssnEl.value.trim())rec.ssn=ssnEl.value;
   rec.phone=document.getElementById('ei-phone').value;rec.clientEmail=document.getElementById('ei-cemail').value;
   rec.homePhone=(document.getElementById('ei-home-phone')||{}).value||'';
   rec.street=document.getElementById('ei-street').value;
@@ -3683,7 +3685,33 @@ function _docDrop(e,fileId){
 function renderHcDocList(clientId,docs){
   renderDocGrid(document.getElementById('hcDocList'),docs,{clientType:'homecare',clientId:clientId,refresh:function(){loadHcDocs(clientId);}});
 }
-function uploadHcDoc(){
+// Documents go up one per request. When some fail, the ones that made it are remembered, so pressing
+// Upload again with the same selection sends only the failures instead of duplicating the rest.
+function _docFileKey(ctx,f){ return ctx+'|'+f.name+'|'+f.size+'|'+(f.lastModified||0); }
+async function _uploadDocsOneByOne(fields, files, wrap){
+  var ctx=fields.clientType+':'+fields.clientId, res={ok:[],skipped:[],failed:[],error:null}, keys=[];
+  for(var i=0;i<files.length;i++){
+    var f=files[i], key=_docFileKey(ctx,f); keys.push(key);
+    if(_docUploadedOnce[key]){ res.skipped.push(f.name); continue; }
+    var fd=new FormData();
+    Object.keys(fields).forEach(function(k){ fd.append(k,fields[k]); });
+    fd.append('file', wrap?wrap(f):f);
+    try{
+      var r=await fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd});
+      if(!r.ok)throw new Error('Upload failed ('+r.status+')');
+      _docUploadedOnce[key]=true; res.ok.push(f.name);
+    }catch(e){ res.failed.push(f.name); res.error=e; }
+  }
+  // All in: forget them, so choosing the same file again later is a deliberate new upload.
+  if(!res.failed.length) keys.forEach(function(k){ delete _docUploadedOnce[k]; });
+  return res;
+}
+function _docUploadFailText(res){
+  var done=res.ok.length+res.skipped.length;
+  return 'Upload failed for '+res.failed.join(', ')+' ('+((res.error&&res.error.message)||'error')+').'+
+    (done?' The other '+done+' uploaded. Press Upload again to send only the failed one'+(res.failed.length>1?'s':'')+'.':'');
+}
+async function uploadHcDoc(){
   var clientId=getHcClientId();
   if(!clientId){showAlert('Save this client first before uploading documents.');return;}
   var input=document.getElementById('hcDocFileInput');
@@ -3691,20 +3719,12 @@ function uploadHcDoc(){
   var cat=_catKey((document.getElementById('hcDocCategory')&&document.getElementById('hcDocCategory').value)||'Other');
   var status=document.getElementById('hcDocStatus');
   status.textContent='Uploading...';
-  var fd=new FormData();
-  fd.append('clientType','homecare');fd.append('clientId',clientId);fd.append('category',cat);
-  Array.from(input.files).forEach(function(f){
-    var prefixedFile=new File([f],cat+'__'+f.name,{type:f.type});
-    fd.append('file',prefixedFile);
-  });
-  var fileNames=Array.from(input.files).map(function(f){return f.name;}).join(', ');
-  fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-  .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');return r;})
-  .then(function(){
-    aiTrack('DocumentUploaded',{clientType:'homecare',clientId:clientId,category:cat,files:fileNames});
-    status.textContent='';input.value='';loadHcDocs(clientId);
-  })
-  .catch(function(e){status.textContent='Upload failed: '+e;});
+  var files=Array.from(input.files);
+  var res=await _uploadDocsOneByOne({clientType:'homecare',clientId:clientId,category:cat}, files,
+    function(f){ return new File([f],cat+'__'+f.name,{type:f.type}); });
+  if(res.ok.length) aiTrack('DocumentUploaded',{clientType:'homecare',clientId:clientId,category:cat,files:res.ok.join(', ')});
+  if(res.failed.length){ status.textContent=_docUploadFailText(res); if(res.ok.length)loadHcDocs(clientId); return; }
+  status.textContent='';input.value='';loadHcDocs(clientId);
 }
 function handleDocScan(input){
   var clientId=getHcClientId();
@@ -3760,20 +3780,14 @@ function loadCgDocs(cgId){
     });
   }).catch(function(err){ _renderDocLoadError('cgDocList', "loadCgDocs('"+cgId+"')", err); });
 }
-function uploadCgDoc(cgId){
+async function uploadCgDoc(cgId){
   var input=document.getElementById('cgDocFileInput');
   if(!input||!input.files||!input.files.length){showAlert('Please select a file first.');return;}
   var status=document.getElementById('cgDocStatus');status.textContent='Uploading...';
-  var fd=new FormData();fd.append('clientType','caregiver');fd.append('clientId',cgId);
-  var cgFileNames=Array.from(input.files).map(function(f){return f.name;}).join(', ');
-  Array.from(input.files).forEach(function(f){fd.append('file',f);});
-  fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-  .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');return r;})
-  .then(function(){
-    aiTrack('DocumentUploaded',{clientType:'caregiver',clientId:cgId,files:cgFileNames});
-    status.textContent='';input.value='';loadCgDocs(cgId);
-  })
-  .catch(function(e){status.textContent='Upload failed: '+e;});
+  var res=await _uploadDocsOneByOne({clientType:'caregiver',clientId:cgId}, Array.from(input.files));
+  if(res.ok.length) aiTrack('DocumentUploaded',{clientType:'caregiver',clientId:cgId,files:res.ok.join(', ')});
+  if(res.failed.length){ status.textContent=_docUploadFailText(res); if(res.ok.length)loadCgDocs(cgId); return; }
+  status.textContent='';input.value='';loadCgDocs(cgId);
 }
 function deleteCgDoc(cgId,encodedName){
   showConfirm('Delete this document?',function(){
@@ -4899,20 +4913,16 @@ function loadCgDocsAzure(cgId){
 function renderCgDocListAzure(cgId,docs){
   renderDocGrid(document.getElementById('cgDocListAzure'),docs,{clientType:'caregiver',clientId:cgId,refresh:function(){loadCgDocsAzure(cgId);}});
 }
-function uploadCgDocAzure(){
+async function uploadCgDocAzure(){
   var input=document.getElementById('cgDocFileInput2');
   if(!input||!input.files||!input.files.length){showAlert('Please select a file first.');return;}
   var cat=document.getElementById('cgDocCategory').value||'Other';
   var status=document.getElementById('cgDocUploadStatus');status.textContent='Uploading...';
-  var fd=new FormData();fd.append('clientType','caregiver');fd.append('clientId',activeCgId);fd.append('category',cat);
-  Array.from(input.files).forEach(function(f){
-    var prefixedFile=new File([f],cat+'__'+f.name,{type:f.type});
-    fd.append('file',prefixedFile);
-  });
-  fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-  .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');return r;})
-  .then(function(){status.textContent='';input.value='';loadCgDocsAzure(activeCgId);})
-  .catch(function(e){status.textContent='Upload failed: '+e;});
+  var cgId=activeCgId;
+  var res=await _uploadDocsOneByOne({clientType:'caregiver',clientId:cgId,category:cat}, Array.from(input.files),
+    function(f){ return new File([f],cat+'__'+f.name,{type:f.type}); });
+  if(res.failed.length){ status.textContent=_docUploadFailText(res); if(res.ok.length)loadCgDocsAzure(cgId); return; }
+  status.textContent='';input.value='';loadCgDocsAzure(cgId);
 }
 function deleteCgDocAzure(cgId,encodedName){
   showConfirm('Delete this document?',function(){
@@ -5081,6 +5091,44 @@ function _revealCgSsnField(inp,id){
     })
     .catch(function(){})
     .then(function(){ inp.dataset.fetching=''; });
+}
+// Client SSN: same as the caregiver one. Fetched on focus, shown in the field only; not written to the
+// profile, so opening it never counts as an edit.
+function _revealClientSsnField(inp,name){
+  if(!inp)return;
+  _revealSecret(inp);
+  if(inp.value||!name)return;
+  var prof=getProfiles()[name]||{}, id=prof._dbId||getIdMap()[name];
+  if(!id||!prof.ssnLast4||inp.dataset.fetching==='1')return;
+  inp.dataset.fetching='1';
+  fetch(API_BASE+'/homecare-clients/'+encodeURIComponent(id)+'/ssn',{headers:apiHeaders()})
+    .then(function(r){return r.ok?r.json():null;})
+    // Only into the same field, still on the page: a different client re-renders a new input.
+    .then(function(d){ if(d&&typeof d.ssn==='string'&&!inp.value&&inp.isConnected) inp.value=d.ssn; })
+    .catch(function(){})
+    .then(function(){ inp.dataset.fetching=''; });
+}
+// Every client's full SSN, for a FULL backup or export only. An SSN edited this session wins.
+async function _fetchClientSsnsForBackup(){
+  var out={}, failed=[], p=getProfiles(), m=getIdMap();
+  var names=Object.keys(p);
+  for(var i=0;i<names.length;i++){
+    var nm=names[i], c=p[nm]; if(!c)continue;
+    if(c.ssn){ out[nm]=c.ssn; continue; }
+    if(!c.ssnLast4)continue;                       // none stored
+    var id=c._dbId||m[nm]; if(!id){ failed.push(nm); continue; }
+    try{
+      var r=await fetch(API_BASE+'/homecare-clients/'+encodeURIComponent(id)+'/ssn',{headers:apiHeaders()});
+      var d=r.ok?await r.json():null;
+      if(d&&typeof d.ssn==='string'&&d.ssn) out[nm]=d.ssn; else failed.push(nm);
+    }catch(e){ failed.push(nm); }
+  }
+  return { ssns:out, failed:failed };
+}
+function _maskClientSsn(prof){
+  if(!prof)return;
+  if(prof.ssn) prof.ssn=_maskSsnValue(prof.ssn);
+  else if(prof.ssnLast4) prof.ssn='***-**-'+prof.ssnLast4;
 }
 // ── "Is this still the record on screen?" ──────────────────────────────────────────────────────
 // Capture the id before any async gap, then write through whenStillOn:
@@ -6494,13 +6542,15 @@ async function doBackupToOneDrive(includeFullSSN,silent){
     // Build the backup payload (same logic as JSON export)
     var p=getProfiles();
     if(!Object.keys(p).length){throw new Error('No clients yet.');}
-    var _mi={creds:{},failed:[]}, _ss={ssns:{},failed:[]};
+    var _mi={creds:{},failed:[]}, _ss={ssns:{},failed:[]}, _cs={ssns:{},failed:[]};
     if(includeFullSSN){
       _mi=await _fetchMiloginForBackup();
       _ss=await _fetchSsnForBackup();
+      _cs=await _fetchClientSsnsForBackup();
       var _missing=[];
       if(_mi.failed.length)_missing.push(_mi.failed.length+' MI Login credential'+(_mi.failed.length===1?'':'s'));
       if(_ss.failed.length)_missing.push(_ss.failed.length+' caregiver SSN'+(_ss.failed.length===1?'':'s'));
+      if(_cs.failed.length)_missing.push(_cs.failed.length+' client SSN'+(_cs.failed.length===1?'':'s'));
       if(_missing.length&&!silent){
         showAlert('Could not read '+_missing.join(' and ')+'. The backup will be written WITHOUT '+
           'them — everything else is included. A FULL backup missing these cannot fully rebuild a '+
@@ -6508,7 +6558,7 @@ async function doBackupToOneDrive(includeFullSSN,silent){
           {title:'Backup is not complete',danger:true});
       }
     }
-    var payload=_buildBackupPayload(includeFullSSN,_mi.creds,_ss.ssns);
+    var payload=_buildBackupPayload(includeFullSSN,_mi.creds,_ss.ssns,_cs.ssns);
     if(_stale.length)payload._possiblyOutOfDate=_stale;
     var content=JSON.stringify(payload);
     var bytes=new Blob([content]).size;
@@ -6607,13 +6657,14 @@ function _maskSsnValue(v){
 }
 // The whole backup payload, built in one testable place. Everything that leaves this device for
 // OneDrive goes through here, so the SSN rules are enforced once and can be pinned by a test.
-function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId){
+function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId,ssnByClient){
   var copy=_stripInternalPHI(JSON.parse(JSON.stringify(getProfiles())));
-  if(!includeFullSSN){
-    Object.keys(copy).forEach(function(name){
-      var prof=copy[name]; if(prof && prof.ssn) prof.ssn=_maskSsnValue(prof.ssn);
-    });
-  }
+  Object.keys(copy).forEach(function(name){
+    var prof=copy[name]; if(!prof)return;
+    // FULL backup only: the SSN fetched for it, since client lists carry only the last 4.
+    if(includeFullSSN && ssnByClient && ssnByClient[name]) prof.ssn=ssnByClient[name];
+    if(!includeFullSSN) _maskClientSsn(prof);
+  });
   // Mask caregivers too: getCaregivers() re-attaches SSNs from memory. Never ship the MI Login password.
   var cgCopy=JSON.parse(JSON.stringify(getCaregivers()));
   Object.keys(cgCopy).forEach(function(id){
@@ -6644,21 +6695,32 @@ function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId){
   };
 }
 function doExportProfiles(includeFullSSN){
+  if(!includeFullSSN) return _doExportProfiles(false,{ssns:{},failed:[]});
+  // Recorded before the SSN reads start, so even an export that fails partway is in the log.
+  _logRosterExport(true);
+  return _fetchClientSsnsForBackup().then(function(cs){ return _doExportProfiles(true,cs,true); });
+}
+function _logRosterExport(includeFullSSN){
+  // HIPAA §164.528: a bulk extract of the roster is a disclosure. It used to leave no record at all.
+  try{
+    var names=Object.keys(getProfiles());
+    logActivity('export',(includeFullSSN?'FULL-SSN':'Masked')+' client export downloaded ('+names.length+' clients) by '+currentUserEmail());
+    if(includeFullSSN&&typeof addAuditEntry==='function')
+      names.forEach(function(nm){ addAuditEntry(nm,'Included in a FULL-SSN roster export'); });
+  }catch(e){ console.error('export audit failed',e); }
+}
+function _doExportProfiles(includeFullSSN,_cs,_logged){
   var p=getProfiles();
   // Deep clone so we don't mutate live data
   var copy=_stripInternalPHI(JSON.parse(JSON.stringify(p)));
-  if(!includeFullSSN){
-    Object.keys(copy).forEach(function(name){
-      var prof=copy[name];if(prof.ssn){ prof.ssn=_maskSsnValue(prof.ssn); }
-    });
-  }
-  // HIPAA §164.528: a bulk extract of the roster is a disclosure. It used to leave no record at all.
-  try{
-    var _n=Object.keys(copy).length;
-    logActivity('export',(includeFullSSN?'FULL-SSN':'Masked')+' client export downloaded ('+_n+' clients) by '+currentUserEmail());
-    if(includeFullSSN&&typeof addAuditEntry==='function')
-      Object.keys(copy).forEach(function(nm){ addAuditEntry(nm,'Included in a FULL-SSN roster export'); });
-  }catch(e){ console.error('export audit failed',e); }
+  Object.keys(copy).forEach(function(name){
+    var prof=copy[name]; if(!prof)return;
+    if(includeFullSSN){ if(_cs.ssns[name]) prof.ssn=_cs.ssns[name]; }
+    else _maskClientSsn(prof);
+  });
+  if(includeFullSSN&&_cs.failed.length)
+    showAlert('Could not read the SSN of '+_cs.failed.join(', ')+'. The file is written without them.',{title:'Export is not complete',danger:true});
+  if(!_logged)_logRosterExport(includeFullSSN);
   var fname='liberty_clients_'+_localYmd()+_BACKUP_ENV_TAG+(includeFullSSN?'_FULL':'_masked')+'.json';
   var b=new Blob([JSON.stringify(copy,null,2)],{type:'application/json'}),u=URL.createObjectURL(b);
   var a=document.createElement('a');a.href=u;a.download=fname;a.click();URL.revokeObjectURL(u);
@@ -6695,7 +6757,7 @@ function exportClientsXLSX(){
       'Status':clientStatusLabel(p.clientStatus||'active'),   // was p.status — never set, so every row exported as "active"
       'Hourly Pay Rate':p.hourlyRate||'',
       "Driver's License":p.driversLicense||'',
-      'SSN (masked)':maskSSN(p.ssn),
+      'SSN (masked)':(p.ssn?maskSSN(p.ssn):(p.ssnLast4?'***-**-'+p.ssnLast4:'')),
       'Service Start':p.startDate||'',
       'Live-In':p.liveIn?'Yes':'',
       'Street':p.street||'','City':p.city||'','State':p.state||'','Zip':p.zip||'','County':p.county||'',
@@ -9077,7 +9139,7 @@ function loadProfilesAPI() {
           zip: c.zip || '', county: c.county || '',
           phone: c.phone || '', homePhone: c.home_phone || '', clientEmail: c.client_email || '', caregiverId: c.caregiver_id || '',
           dob: c.dob || '', gender: c.gender || '', preferredLanguage: c.preferred_language || '',
-          driversLicense: c.drivers_license || '', ssn: c.ssn || '',
+          driversLicense: c.drivers_license || '', ssn: c.ssn || '', ssnLast4: c.ssn_last4 || '',
           startDate: c.start_date || '', liveIn: !!c.live_in,
           clientStatus: c.client_status || 'active', hasComplex: !!c.has_complex,
           clientNotes: c.client_notes || '', _dbId: c.id,
@@ -9202,7 +9264,7 @@ function saveProfileSP(name, data, quiet) {
           var reborn = Object.assign({}, body); delete reborn.id; delete reborn.expected_version;
           // LOOK FIRST: if the create landed and only its response was lost, adopt the existing row. Creating blind
           // would leave two identical billable clients.
-          var _reborn = fetch(API_BASE + '/homecare-clients?q=' + encodeURIComponent(name), { headers: apiHeaders() })
+          var _reborn = fetch(API_BASE + '/homecare-clients', { headers: apiHeaders() })   // whole list: a client's name never goes in a URL
             .then(function (rs) { return rs.ok ? rs.json() : []; })
             .catch(function () { return []; })    // lookup is best-effort: never block the re-create
             .then(function (list) {
@@ -11107,16 +11169,14 @@ function renderCwDocsPane(){
 function renderCwDocListAzure(cwId,docs){
   renderDocGrid(document.getElementById('cwDocListAzure'),docs,{clientType:'caseworker',clientId:cwId,refresh:function(){renderCwDocsPane();}});
 }
-function uploadCwDoc(){
+async function uploadCwDoc(){
   var input=document.getElementById('cwDocFileInput');
   if(!input||!input.files||!input.files.length){showAlert('Please select a file first.');return;}
   var status=document.getElementById('cwDocUploadStatus');status.textContent='Uploading...';
-  var fd=new FormData();fd.append('clientType','caseworker');fd.append('clientId',activeCwId);fd.append('category',(document.getElementById('cwDocCategory')||{}).value||'Other');
-  Array.from(input.files).forEach(function(f){fd.append('file',f);});
-  fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-    .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');return r;})
-    .then(function(){status.textContent='';input.value='';renderCwDocsPane();})
-    .catch(function(e){status.textContent='Upload failed: '+e;});
+  var res=await _uploadDocsOneByOne({clientType:'caseworker',clientId:activeCwId,category:(document.getElementById('cwDocCategory')||{}).value||'Other'},
+    Array.from(input.files));
+  if(res.failed.length){ status.textContent=_docUploadFailText(res); if(res.ok.length)renderCwDocsPane(); return; }
+  status.textContent='';input.value='';renderCwDocsPane();
 }
 function deleteCwDoc(cwId,encodedName){
   showConfirm('Delete this document?',function(){

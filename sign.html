@@ -159,6 +159,12 @@ var API_BASE = (window.location.host.indexOf('localhost') >= 0)
   : 'https://liberty-crm-api-cyb3dkhnd2e7a3cy.centralus-01.azurewebsites.net/api';
 
 var token = (new URLSearchParams(window.location.search)).get('t') || '';
+// Take the token out of the address bar (history, screenshots, shoulder-surfing). It is kept for this tab
+// only, so a refresh still works.
+try {
+  if (token) { sessionStorage.setItem('lhca_sign_t', token); history.replaceState(null, '', window.location.pathname); }
+  else { token = sessionStorage.getItem('lhca_sign_t') || ''; }
+} catch (e) {}
 var _verifiedDob = '';   // in-memory only; re-sent at completion so identity is proven AT SIGNING
 var requestData = null;
 var documentData = null; // populated after DOB verification
@@ -183,7 +189,13 @@ async function init(){
     if (pct > 30) $('loadingMsg').textContent = 'Almost ready — preparing your secure document…';
   }, 800);
   try {
-    var resp = await fetch(API_BASE + '/signing/request?token=' + encodeURIComponent(token));
+    // Token in the body, not the URL, so request logs never record it.
+    var resp = await fetch(API_BASE + '/signing/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token }) });
+    // A backend without the POST route answers 404 with no JSON error; fall back so links keep working.
+    if (resp.status === 404 || resp.status === 405) {
+      var probe = await resp.clone().json().catch(function(){ return null; });
+      if (!probe || !probe.error) resp = await fetch(API_BASE + '/signing/request?token=' + encodeURIComponent(token));
+    }
     clearInterval(progressTimer);
     $('loadingBar').style.width = '100%';
     if (!resp.ok){
