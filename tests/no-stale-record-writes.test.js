@@ -24,7 +24,6 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').split(
 const ALLOWED = {
   _clearAuth: 'captures forClient; the global read only decides whether to re-render',
   _clearCarrierAuth: 'same shape as _clearAuth — captures forClient before the dialog',
-  uploadCgDocAzure: 'clientId is captured BEFORE the fetch; the refresh is guarded by _docListStillCurrent',
   handleCgDocScan: 'same — the upload target is captured before the request',
   deleteCaseworker: 'the callback filters by the captured id, not by the global',
 };
