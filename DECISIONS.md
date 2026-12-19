@@ -175,3 +175,9 @@ succeed on retry. Restoring onto deleted rows always worked, which is why it hid
 Backups are also tagged by environment (`_staging`, `_local`). Every environment writes to the same
 OneDrive folder and the automatic backup is named by date alone, so a staging session took
 production's slot for the day — it happened on 2026-09-01.
+
+Since Release 2 (2026-12), restore fills gaps instead of overwriting. A client already here keeps
+its details and invoices; the backup only fills empty fields and adds billing months that are
+missing. An old backup used to turn a Submitted invoice back into its Draft. A client restored in
+full is still a deliberate overwrite. It is also the one case where a save that finds the client
+deleted on the server recreates it without asking; an ordinary save asks first.
