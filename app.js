@@ -403,10 +403,10 @@ function _cwOrgBadge(cw){
 function showPage(p){
   document.querySelectorAll('.page').forEach(function(el){el.classList.remove('active');});
   document.getElementById('page-'+p).classList.add('active');
-  ['sb-dashboard','sb-home','sb-caregivers','sb-settings','sb-tasks','sb-reports','sb-caseworkers','sb-forms'].forEach(function(id){
+  ['sb-dashboard','sb-home','sb-caregivers','sb-settings','sb-tasks','sb-reports','sb-caseworkers','sb-forms','sb-billing'].forEach(function(id){
     var el=document.getElementById(id);if(el)el.classList.remove('active');
   });
-  var map={'dashboard':'sb-dashboard','home':'sb-home','caregivers':'sb-caregivers','settings':'sb-settings','tasks':'sb-tasks','reports':'sb-reports','caseworkers':'sb-caseworkers','forms':'sb-forms','form-fill':'sb-forms'};
+  var map={'dashboard':'sb-dashboard','home':'sb-home','caregivers':'sb-caregivers','settings':'sb-settings','tasks':'sb-tasks','reports':'sb-reports','caseworkers':'sb-caseworkers','forms':'sb-forms','form-fill':'sb-forms','billing':'sb-billing'};
   if(map[p]){var el=document.getElementById(map[p]);if(el)el.classList.add('active');}
   var db=document.getElementById('draftBadge');if(db)db.style.display='none';
 }
@@ -462,6 +462,7 @@ function routeFromHash(){
     else if(route==='home'){if(typeof navDashboard==='function')navDashboard();}
     else if(route==='tasks'){if(typeof navTasks==='function')navTasks();}
     else if(route==='reports'){if(typeof navReports==='function')navReports();}
+    else if(route==='billing'){if(typeof navBilling==='function')navBilling();}
     else if(route==='settings'){if(typeof navSettings==='function')navSettings();}
     else if(typeof navHome==='function')navHome();
   }catch(e){console.warn('Route error:',e);}
@@ -5527,10 +5528,10 @@ function currentUserEmail(){
 // Only this account may generate invoices or send the monthly emails.
 var INVOICE_ADMIN_EMAIL='tommy@mybellcare.com';
 function isInvoiceAdmin(){return (currentUserEmail()||'').toLowerCase()===INVOICE_ADMIN_EMAIL;}
-// Hide the Generate Invoices + Monthly Emails controls for everyone else.
+// Hide the Generate Invoices, Billing and Email Worker controls for everyone else.
 function applyInvoiceAdminVisibility(){
   var admin=isInvoiceAdmin();
-  ['genInvoicesBtn','sb-monthly','sendEmailInvBtn'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display=admin?'':'none';});
+  ['genInvoicesBtn','sb-billing','sendEmailInvBtn'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display=admin?'':'none';});
 }
 function getAuditLog(){try{return JSON.parse(localStorage.getItem('lhca_audit')||'[]');}catch(e){return[];}}
 function addAuditEntry(clientName,action){
@@ -12070,6 +12071,7 @@ function validateInvoiceForSend(name,prof,inv,cwRec){
 }
 
 function previewMonthlyInvoices(){
+  if(_billingPageOpen()){renderBillingPage(true);return;}
   var period=(document.getElementById('monthlyInvPeriod').value||'').trim();
   if(!period||period.length<7){showAlert('Enter a billing period in MM/YYYY format.');return;}
   // Force a fresh fetch before rendering so "No email on file" never shows against stale LS. Past 200ms,
@@ -12082,7 +12084,8 @@ function previewMonthlyInvoices(){
   ]).catch(function(e){console.warn('Fresh fetch failed, using LS cache:',e);});
   freshFetch.then(function(){_previewMonthlyInvoicesRender(period);});
 }
-function _previewMonthlyInvoicesRender(period){
+function _previewMonthlyInvoicesRender(period,target,invoicedOnly){
+  target=target||document.getElementById('monthlyInvResults');
   var profiles=getProfiles();
   var cws=getCaseworkers();
   // Group ALL active clients by worker name
@@ -12101,14 +12104,15 @@ function _previewMonthlyInvoicesRender(period){
     // Group key: stable caseworker ID if known, else normalized name. Display name comes from the caseworker record so typo'd `prof.worker` strings still merge.
     var groupKey=cwRec.id?'cw:'+cwRec.id:(rawWorker?'nm:'+rawWorker.toLowerCase():'(No Worker Assigned)');
     var displayName=(cwRec.name||rawWorker||'(No Worker Assigned)').trim();
-    if(!groups[groupKey])groups[groupKey]={clients:[],cwName:displayName,cwRec:cwRec,email:cwRec.email||''};
     var inv=(prof.invoices||[]).find(function(i){return i.billingPeriod===period;})||null;
+    if(invoicedOnly&&!inv)return;   // the Billing page lists those on its Generate tab
+    if(!groups[groupKey])groups[groupKey]={clients:[],cwName:displayName,cwRec:cwRec,email:cwRec.email||''};
     var issues=validateInvoiceForSend(name,prof,inv,cwRec);
     groups[groupKey].clients.push({name:name,prof:prof,inv:inv,issues:issues});
   });
   var groupKeys=Object.keys(groups).sort(function(a,b){return (groups[a].cwName||'').localeCompare(groups[b].cwName||'');});
   if(!groupKeys.length){
-    document.getElementById('monthlyInvResults').innerHTML='<div style="color:#5B5B5B;font-size:13px;text-align:center;padding:20px;">No active clients found.</div>';
+    target.innerHTML='<div style="color:#5B5B5B;font-size:13px;text-align:center;padding:20px;">'+(invoicedOnly?'No invoices for '+esc(period)+' yet. Generate them on the Generate tab.':'No active clients found.')+'</div>';
     return;
   }
   // Pre-compute global "send all" eligibility
@@ -12192,7 +12196,144 @@ function _previewMonthlyInvoicesRender(period){
     html+='</div>';
     html+='</div>';
   });
-  document.getElementById('monthlyInvResults').innerHTML=html;
+  target.innerHTML=html;
+}
+// ── MDHHS Billing page (owner only) ─────────────────────────────────────────────────────────────
+// One month-end workspace: Generate → Review → Send → Payments. It drives the same generate, send and
+// status functions as the old Monthly Emails modal, so every send keeps its safety checks.
+// No initializers: the router can call navBilling on load before this line runs.
+var _billPeriod, _billTab, _billFetching, _billFetchedAt;
+function _billingPageOpen(){var pg=document.getElementById('page-billing');return !!(pg&&pg.classList.contains('active'));}
+function navBilling(){
+  showPage('billing');bc([{l:'Billing'}]);document.getElementById('topbarActions').innerHTML='';
+  if(!_billPeriod)_billPeriod=defaultGenInvPeriod();
+  renderBillingPage(true);
+}
+function setBillingTab(t){_billTab=t;renderBillingPage();}
+function setBillingPeriod(el){
+  onMonthlyPeriodBlur(el);
+  var v=(el.value||'').trim();
+  if(!/^\d{2}\/\d{4}$/.test(v)){showAlert('Enter a billing period as MM/YYYY.');el.value=_billPeriod;return;}
+  _billPeriod=v;renderBillingPage(true);
+}
+// Every active MDHHS client billed for the period, with its invoice and what (if anything) blocks it.
+function _billingRows(period){
+  var profiles=getProfiles(), cws=getCaseworkers(), gen={};
+  findClientsEligibleForAutoGen(period).forEach(function(e){gen[e.name]=e;});
+  return Object.keys(profiles).sort(function(a,b){return a.localeCompare(b);}).filter(function(n){
+    var p=profiles[n];
+    return isInvoiceableStatus(p)&&!isCarrierClient(p)&&clientWasActiveInPeriod(p,period);
+  }).map(function(n){
+    var p=profiles[n], inv=(p.invoices||[]).find(function(i){return i&&i.billingPeriod===period;})||null;
+    var cw=_billingCaseworker(p,cws)||null, blocker='';
+    if(!hasBillableAuthorization(p))blocker='No authorized hours';
+    else if(gen[n]&&gen[n].partialMonth)blocker='Starts mid-month';
+    else if(!cw||!cw.email)blocker='No caseworker email';
+    return {name:n,prof:p,inv:inv,cw:cw,blocker:blocker,canGen:!inv&&!!gen[n]};
+  });
+}
+function _billHours(inv){
+  var d=(inv&&inv.data)||{}, hh=d.grandHH||d.svcHH||'', mm=d.grandHH?(d.grandMM||''):(d.svcMM||'');
+  if(hh===''&&mm==='')return null;
+  return (parseInt(hh,10)||0)+(parseInt(mm,10)||0)/60;
+}
+function _billAmount(inv){
+  var h=_billHours(inv); if(h==null)return '—';
+  var d=(inv&&inv.data)||{}, r=parseFloat(String(d.hourlyRate!=null&&String(d.hourlyRate).trim()!==''?d.hourlyRate:stateRate()).replace(/[^0-9.]/g,''));
+  return isNaN(r)?'—':'$'+(h*r).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',');
+}
+function _billHM(h){if(h==null)return '—';var t=Math.round(h*60);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');}
+function _billBadge(st){st=st||'draft';return '<span class="inv-badge st-'+esc(st)+'">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+'</span>';}
+function _billNote(txt,tone){return '<span class="bill-note'+(tone?' bill-'+tone:'')+'">'+esc(txt)+'</span>';}
+function _billTable(head,rows,empty){
+  if(!rows.length)return '<div class="bill-empty">'+esc(empty)+'</div>';
+  return '<div class="client-table-wrap bill-table"><table class="client-table"><thead><tr>'+
+    head.map(function(h){return '<th>'+esc(h)+'</th>';}).join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
+}
+function _billClientLink(n){return '<a class="link-plain" href="'+buildClientUrl(n)+'">'+esc(n)+'</a>';}
+function billingOpenInvoice(n,period){
+  var p=getProfiles()[n], inv=p&&(p.invoices||[]).find(function(i){return i&&i.billingPeriod===period;});
+  activeProfileName=n; navInvoice(inv?inv.data:undefined);
+}
+function billingGenerateOne(n){
+  var e=findClientsEligibleForAutoGen(_billPeriod).filter(function(x){return x.name===n;});
+  if(!e.length){renderBillingPage();return;}
+  _doAutoGenerateInvoices(e,_billPeriod);
+}
+function billingMarkPaid(n,period){setInvoiceStatus(n,period,'paid',null,function(){renderBillingPage();});}
+function renderBillingPage(fresh){
+  var body=document.getElementById('billingBody'); if(!body)return;
+  if(!isInvoiceAdmin()){body.innerHTML='<div class="home-title">Billing</div><div class="bill-empty">Only the account owner can use billing.</div>';return;}
+  // One refresh at a time; the router re-runs this as each roster finishes loading.
+  if(fresh&&!_billFetching&&typeof spToken!=='undefined'&&spToken&&Date.now()-(_billFetchedAt||0)>20000){
+    _billFetching=true;
+    Promise.all([loadProfilesAPI(),loadCaseworkersAPI()]).catch(function(){}).then(function(){
+      _billFetching=false;_billFetchedAt=Date.now();if(_billingPageOpen())renderBillingPage();
+    });
+  }
+  if(!_billTab)_billTab='generate';
+  var period=_billPeriod||defaultGenInvPeriod(), rows=_billingRows(period);
+  var missing=rows.filter(function(r){return !r.inv;}), drafts=rows.filter(function(r){return r.inv&&(r.inv.status||'draft')==='draft';});
+  var sent=rows.filter(function(r){return r.inv&&(r.inv.status==='submitted'||r.inv.status==='paid');});
+  function card(tab,n,label,sub,tone){
+    return '<button type="button" class="dash-big'+(n>0&&tone?' dash-'+tone:'')+'" onclick="setBillingTab(\''+tab+'\')">'+
+      '<span class="dash-l">'+esc(label)+'</span><span class="dash-n">'+n+'</span><span class="dash-s">'+esc(sub)+'</span></button>';
+  }
+  var html='<div class="bill-head"><div><div class="home-title">MDHHS Billing</div>'+
+      '<div class="page-subtitle">Month-end invoicing · managed-care clients are billed by their carrier and never appear here.</div></div>'+
+      '<label class="bill-period">Billing period <input id="billPeriodInput" value="'+esc(period)+'" maxlength="7" placeholder="MM/YYYY" '+
+      'oninput="onMonthlyPeriodInput(this)" onchange="setBillingPeriod(this)" onkeydown="if(event.key===\'Enter\')this.blur()"></label></div>'+
+    '<div class="dash-cards">'+
+      card('generate',rows.length,'Clients to bill','Active MDHHS in '+period)+
+      card('generate',missing.length,'Missing invoices','Not generated yet','warn')+
+      card('review',drafts.length,'Drafts to review','Check, then send')+
+      card('payments',sent.length,'Sent','Submitted or paid')+
+    '</div>'+
+    '<div class="tk-tabs" role="tablist" aria-label="Billing steps">'+
+      [['generate','Generate'],['review','Review'],['send','Send'],['payments','Payments']].map(function(t){
+        return '<button type="button" role="tab" class="tk-tab'+(_billTab===t[0]?' active':'')+'" aria-selected="'+(_billTab===t[0])+'" onclick="setBillingTab(\''+t[0]+'\')">'+t[1]+'</button>';
+      }).join('')+'</div><div id="billTabBody"></div>';
+  body.innerHTML=html;
+  var tb=document.getElementById('billTabBody');
+  if(_billTab==='generate'){
+    var nGen=rows.filter(function(r){return r.canGen&&r.blocker!=='Starts mid-month';}).length;
+    tb.innerHTML='<div class="bill-bar"><span class="bill-hint">Drafts are built from each client’s authorization. Clients with no authorized hours can’t be generated; fix them on their Authorization tab.</span>'+
+        (nGen?'<button class="btn btn-primary btn-sm" onclick="autoGenerateMonthlyInvoices(\''+escJsAttr(period)+'\')">Generate '+nGen+' draft'+(nGen>1?'s':'')+'</button>':'')+'</div>'+
+      _billTable(['Client','Authorized / month','Caseworker','Prerequisites','Invoice'],rows.map(function(r){
+        var a=r.prof.authorization||{}, auth=(a.hours||a.minutes)?(a.hours||0)+':'+String(a.minutes||0).padStart(2,'0'):'—';
+        var act=r.inv?'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.name)+'\',\''+escJsAttr(period)+'\')">Open</button> '+_billBadge(r.inv.status)
+          :r.canGen?'<button class="btn btn-primary btn-sm" onclick="billingGenerateOne(\''+escJsAttr(r.name)+'\')">Generate</button>'
+          :'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.name)+'\',\''+escJsAttr(period)+'\')">Create manually</button>';
+        return '<tr><td>'+_billClientLink(r.name)+'</td><td>'+esc(auth)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+
+          (r.blocker?_billNote(r.blocker,'warn'):_billNote('Ready','ok'))+'</td><td>'+act+'</td></tr>';
+      }),'No active MDHHS clients were in service during '+period+'.');
+  } else if(_billTab==='review'){
+    tb.innerHTML=_billTable(['Client','Caseworker','Hours','Amount','Problems',''],drafts.map(function(r){
+      var iss=validateInvoiceForSend(r.name,r.prof,r.inv,r.cw||{});
+      return '<tr><td>'+_billClientLink(r.name)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+_billHM(_billHours(r.inv))+'</td><td>'+_billAmount(r.inv)+'</td><td>'+
+        (iss.length?iss.map(function(s){return '<div class="bill-issue">'+esc(s)+'</div>';}).join(''):_billNote('Ready to send','ok'))+'</td><td class="bill-actions">'+
+        '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(r.name)+'\',\''+escJsAttr(period)+'\')">Preview</button>'+
+        '<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.name)+'\',\''+escJsAttr(period)+'\')">Edit</button></td></tr>';
+    }),'No drafts for '+period+'. Generate them on the Generate tab.');
+  } else if(_billTab==='send'){
+    tb.innerHTML='<div class="bill-bar"><span class="bill-hint">One email per caseworker with all their clients’ invoices attached. Right before sending, each client is checked again against the latest data.</span></div><div id="billSendGroups"></div>';
+    _previewMonthlyInvoicesRender(period,document.getElementById('billSendGroups'),true);
+  } else {
+    var all=[];
+    Object.keys(getProfiles()).forEach(function(n){
+      var p=getProfiles()[n]; if(isCarrierClient(p))return;
+      (p.invoices||[]).forEach(function(i){
+        if(i&&(i.status==='submitted'||(i.status==='paid'&&i.billingPeriod===period)))all.push({name:n,inv:i});
+      });
+    });
+    all.sort(function(a,b){return (a.inv.status===b.inv.status?0:a.inv.status==='submitted'?-1:1)||String(b.inv.billingPeriod).localeCompare(String(a.inv.billingPeriod))||a.name.localeCompare(b.name);});
+    tb.innerHTML='<div class="bill-bar"><span class="bill-hint">Every invoice still waiting for payment (any month), plus those paid for '+esc(period)+'.</span></div>'+
+      _billTable(['Client','Period','Amount','Status',''],all.map(function(x){
+        return '<tr><td>'+_billClientLink(x.name)+'</td><td>'+esc(x.inv.billingPeriod)+'</td><td>'+_billAmount(x.inv)+'</td><td>'+_billBadge(x.inv.status)+'</td><td class="bill-actions">'+
+          '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(x.name)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\')">View</button>'+
+          (x.inv.status==='submitted'?'<button class="btn btn-primary btn-sm" onclick="billingMarkPaid(\''+escJsAttr(x.name)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\')">Mark paid</button>':'')+'</td></tr>';
+      }),'Nothing is waiting for payment.');
+  }
 }
 // Monthly Emails period input: accepts shorthand (0526, 052026, 5/26, etc.)
 function onMonthlyPeriodInput(el){
@@ -13045,7 +13186,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
   });
   if(_changed.length){
     showAlert('These clients changed since the preview, so they were NOT included in '+workerName+'’s email:\n\n• '+
-      _changed.join('\n• ')+'\n\nOpen Monthly Emails again to see where they belong now.',
+      _changed.join('\n• ')+'\n\nCheck the Billing page to see where they belong now.',
       {title:'Some clients were left out',danger:true});
   }
   if(!withInv.length)return {ok:false,err:'changed'};
