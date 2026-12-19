@@ -6,7 +6,7 @@ var unsavedChanges=false;
 
 //  AZURE FUNCTIONS API CONFIG
 // From localhost, use the DEV backend (fake data); every deployed host uses production. Run locally on
-// port 4280, the registered sign-in redirect: cd liberty-invoice-site && python3 -m http.server 4280
+// port 4281, a registered sign-in redirect (4280 is the Health CRM's): python3 -m http.server 4281
 var _IS_LOCAL   = (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
 // The fixed staging URL is a sandbox on the DEV backend, so destructive testing there never touches a
 // real client. Production's hostname never matches it.
@@ -2058,6 +2058,14 @@ function saveClientInfo(){
   var last=(document.getElementById('ei-last').value||'').trim();
   var nickname=(document.getElementById('ei-nickname').value||'').trim();
   var newName=((first+' '+last).trim())||activeProfileName;
+  // Clients are keyed by name here, so renaming onto a name in use would replace the other client.
+  var _taken=newName!==activeProfileName && Object.keys(p).find(function(k){
+    return k!==activeProfileName && k.trim().toLowerCase()===newName.trim().toLowerCase();});
+  if(_taken){
+    showAlert('Another client is already named “'+_taken+'”. Two clients can’t share a name yet, so nothing was saved.\n\n'+
+      'Add a middle initial or a suffix to the name, then save again.',{title:'Name already in use'});
+    return;
+  }
   rec.firstName=first;rec.middleName=middle;rec.lastName=last;rec.nickname=nickname;
   rec.clientName=newName;rec.medicaidId=document.getElementById('ei-medicaid').value;
   rec.medicare=(document.getElementById('ei-medicare')||{}).value||'';
@@ -2195,6 +2203,11 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
   if(!inv)return;
   var prev=inv.status||'draft';
   if(prev===next)return;
+  if(!isInvoiceAdmin()){
+    if(sel)sel.value=prev;
+    showAlert('Only the account owner can change an invoice’s status.');
+    return;
+  }
   // Risky transitions need confirmation
   var needsConfirm=null;
   if(next==='paid'){
@@ -2256,6 +2269,7 @@ function promptInvNote(idx){
   },{title:'Invoice Note',okText:'Save Note'});
 }
 function deleteInv(idx){
+  if(!isInvoiceAdmin()){showAlert('Only the account owner can delete an invoice.');return;}
   var p=getProfiles(),inv=p[activeProfileName].invoices[idx];
   if(!inv)return;
   showConfirm('Permanently delete the '+inv.billingPeriod+' invoice for '+activeProfileName+'? This cannot be undone.',function(){doDeleteInv(idx);},{title:'Delete Invoice',okText:'Delete'});
@@ -3798,8 +3812,12 @@ function createClient(){
   if(ncStatus==='active' && ncProgram!=='carrier'){showAlert('A new client can’t start as Active — a DHS-1210 authorization is required first.\n\nCreate them as “In Progress”, then import the DHS-1210 on their Authorization tab to activate them.');return;}
   var name=(first+' '+last).trim();
   var p=getProfiles();
-  if(p[name]){
-    showConfirm('"'+name+'" already exists. Overwrite their existing data?',function(){_doCreateClient(name,first,middle,last,nickname);},{title:'Client Exists',okText:'Overwrite'});
+  // Overwriting would put a different person's details on the existing client's record.
+  var _same=Object.keys(p).find(function(k){return k.trim().toLowerCase()===name.toLowerCase();});
+  if(_same){
+    showAlert('A client named “'+_same+'” already exists, so nothing was created.\n\n'+
+      'If this is the same person, open their record instead. If it is someone else, add a middle initial or a suffix to the name.',
+      {title:'Client already exists'});
     return;
   }
   _doCreateClient(name,first,middle,last,nickname);
@@ -3859,6 +3877,11 @@ function _icStepError(n){
   var root=document.querySelector('.ic-step[data-step="'+n+'"]');
   if(root&&!ffCheck('nc-',root))return 'fix';
   if(n===1&&(!v('nc-first')||!v('nc-last')))return 'First Name and Last Name are required.';
+  if(n===1){
+    var _nm=(v('nc-first')+' '+v('nc-last')).toLowerCase();
+    var _taken=Object.keys(getProfiles()).find(function(k){return k.trim().toLowerCase()===_nm;});
+    if(_taken)return 'A client named “'+_taken+'” already exists.\n\nIf this is the same person, open their record instead. If it is someone else, add a suffix (Jr., Sr., II) to the last name.';
+  }
   if(n===2&&!v('nc-program'))return 'Please choose a Program — MDHHS (CHAMPS) or Carrier (Managed Care) — for this client.';
   if(n===3&&v('nc-status')==='active'){
     if(v('nc-program')!=='carrier')return 'A new MDHHS client starts as “In Progress”. Import the DHS-1210 to make them Active.';
@@ -5446,7 +5469,7 @@ function isInvoiceAdmin(){return (currentUserEmail()||'').toLowerCase()===INVOIC
 // Hide the Generate Invoices + Monthly Emails controls for everyone else.
 function applyInvoiceAdminVisibility(){
   var admin=isInvoiceAdmin();
-  ['genInvoicesBtn','sb-monthly'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display=admin?'':'none';});
+  ['genInvoicesBtn','sb-monthly','sendEmailInvBtn'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display=admin?'':'none';});
 }
 function getAuditLog(){try{return JSON.parse(localStorage.getItem('lhca_audit')||'[]');}catch(e){return[];}}
 function addAuditEntry(clientName,action){
@@ -7718,7 +7741,7 @@ function drawInvoicePageVector(pdf,data,isPage2,cols){
       var maxW=sigBoxW*0.85;
       if(sigImgW>maxW){sigImgW=maxW;sigImgH=sigImgW/aspectRatio;}
       pdf.addImage(sigInfo.dataUrl,'PNG',x0+8,sigUnderlineY-sigImgH-1,sigImgW,sigImgH);
-    }catch(e){console.warn('Signature embed failed:',e);}
+    }catch(e){console.warn('Signature embed failed:',e);throw new Error('the signature could not be added to the PDF');}
   }
   // Underlines (the only lines inside the bottom block other than the outer rect)
   pdf.line(x0+5,sigUnderlineY,x0+sigBoxW-5,sigUnderlineY);
@@ -7933,12 +7956,13 @@ async function loadInvoiceForCapture(clientName,inv,period){
   // Reset first to avoid stale stamps from prior client; then stamp if any sig exists.
   resetSigArea(1);resetSigArea(2);
   var sigs=getSigs();
+  if(!sigs.length&&_d.sigId)throw new Error('the '+period+' invoice for '+clientName+' was signed with a signature that has since been deleted. Re-sign it on the invoice before sending or downloading it.');
   if(sigs.length){
     // Replay the signature this invoice was certified with. sigs[0] is only a fallback for records saved
     // before the id was stored.
     var _want=_d.sigId&&sigs.find(function(x){return x&&String(x.id)===String(_d.sigId);});
+    if(_d.sigId&&!_want)throw new Error('the '+period+' invoice for '+clientName+' was signed with a signature that has since been deleted. Re-sign it on the invoice before sending or downloading it.');
     var _use=_want||sigs[0];
-    if(_d.sigId&&!_want)console.warn('Invoice '+period+' was signed with a signature that no longer exists — falling back to the primary signature.');
     stampSignatureData(1,_use.data,_use.id);
     if(hc)stampSignatureData(2,_use.data,_use.id);
   }
@@ -7975,7 +7999,7 @@ function _renderEmailAuditTableFromArray(arr){
   if(!arr.length){wrap.innerHTML='<div style="padding:14px;color:#5B5B5B;text-align:center;">No log entries yet.</div>';return;}
   var rows=arr.slice().reverse().map(function(r){
     var dt=new Date(r.timestamp);var when=dt.toLocaleDateString()+' '+dt.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-    var clientList=(r.clientNames||[]).join(', ');
+    var clientList=Array.isArray(r.clientNames)?r.clientNames.join(', '):'';
     var statusIcon=r.success?'<span style="color:#166534;">✓</span>':'<span style="color:#B91C1C;">✗</span>';
     var detail=r.success?'Sent':('Failed: '+esc((r.errorMsg||'').toString().slice(0,80)));
     return '<tr>'+
@@ -7984,7 +8008,7 @@ function _renderEmailAuditTableFromArray(arr){
       '<td style="padding:6px 8px;">'+esc(r.recipient||'')+'</td>'+
       '<td style="padding:6px 8px;">'+esc(r.caseworkerName||'')+'</td>'+
       '<td style="padding:6px 8px;white-space:nowrap;">'+esc(r.billingPeriod||'')+'</td>'+
-      '<td style="padding:6px 8px;text-align:center;">'+(r.attachmentCount||0)+'</td>'+
+      '<td style="padding:6px 8px;text-align:center;">'+(parseInt(r.attachmentCount,10)||0)+'</td>'+
       '<td style="padding:6px 8px;">'+esc(clientList)+'</td>'+
       '<td style="padding:6px 8px;color:'+(r.success?'#166534':'#B91C1C')+';">'+detail+'</td>'+
     '</tr>';
@@ -8089,22 +8113,30 @@ function logEmailSend(entry){
   return record;
 }
 
+// Resolves true once the server holds Submitted. This runs right after the invoice was emailed, so a
+// failed write must be visible, or it stays Draft and goes out twice.
 function markInvoiceSubmitted(clientName,period){
   var p=getProfiles();
-  if(!p[clientName])return;
+  if(!p[clientName])return Promise.resolve(false);
   var inv=(p[clientName].invoices||[]).find(function(i){return i.billingPeriod===period;});
-  if(!inv||inv.status==='paid')return;
+  if(!inv)return Promise.resolve(false);
+  if(inv.status==='paid')return Promise.resolve(true);
   inv.status='submitted';
   saveProfilesLS(p);
-  // No separate PATCH: saveProfileSP persists status. This runs right after the invoice was emailed, so a
-  // failed write must be visible, or it stays Draft and goes out twice.
   var _persist=function(){
-    return surfaceSaveFailure(
-      Promise.resolve(saveProfileSP(clientName,p[clientName])),
+    var sp=Promise.resolve(saveProfileSP(clientName,p[clientName]));
+    surfaceSaveFailure(sp,
       'Invoice status for '+clientName+' ('+period+') — it was EMAILED but is still Draft on the server',
       _persist);
+    return sp;
   };
-  _persist();
+  return _persist().then(function(){return true;},function(){return false;});
+}
+function _alertEmailedNotRecorded(names,period,to){
+  showAlert('The invoice'+(names.length>1?'s were':' was')+' emailed to '+to+', but '+(names.length>1?'they are':'it is')+
+    ' NOT recorded as Submitted on the server:\n\n• '+names.join('\n• ')+
+    '\n\nDo not send '+(names.length>1?'them':'it')+' again. Use Retry on the red notice, or set the status to Submitted once the connection is back.',
+    {title:'Emailed, but not recorded',danger:true});
 }
 
 // ── Email tone helpers (personalized but SAFE — never asserts a fact that could be wrong) ──
@@ -8129,22 +8161,25 @@ async function sendEmail(){
   // cn is what prints on the PDF; forClient is whose record this invoice belongs to. They are not
   // the same thing — the name on the form is editable — so capture the record before any gap.
   var forClient=activeProfileName;
+  if(!isInvoiceAdmin()){showAlert('Only the account owner can email invoices.');return;}
+  // Every check, the save and the status use the open record; cn only prints.
+  var recName=forClient||cn;
   // Only Active clients are invoiced; In Progress (stored 'inactive'), Lost and Terminated never are,
   // matching every bulk surface.
-  if(cn&&isCarrierClient(getProfiles()[cn])){showAlert('This is a managed-care (carrier) client — invoices are handled in the carrier’s software, so there is nothing to email here.');return;}
-  if(cn&&!isInvoiceableStatus(getProfiles()[cn])){showAlert('“'+cn+'” is not an Active client, so this invoice should not be sent to MDHHS. Set the client Active first if service has started.',{title:'Not an invoiceable client'});return;}
+  if(recName&&isCarrierClient(getProfiles()[recName])){showAlert('This is a managed-care (carrier) client — invoices are handled in the carrier’s software, so there is nothing to email here.');return;}
+  if(recName&&!isInvoiceableStatus(getProfiles()[recName])){showAlert('“'+recName+'” is not an Active client, so this invoice should not be sent to MDHHS. Set the client Active first if service has started.',{title:'Not an invoiceable client'});return;}
   var bp=document.getElementById('billingPeriod').value.trim();
   var ae=document.getElementById('activeAgentEmail').value.trim();
   var w=document.getElementById('worker').value.trim();
   // Validate before sending so we don't email blank/incomplete invoices
-  if(cn&&bp){
-    var profSE=getProfiles()[cn]||{};
+  if(recName&&bp){
+    var profSE=getProfiles()[recName]||{};
     var invSE=(profSE.invoices||[]).find(function(i){return i.billingPeriod===bp;});
     var cwRecSE=getCaseworkers().find(function(c){return c.id===profSE.caseworkerId||c.name===profSE.worker;})||{};
     // Validate what will be SENT: the live form the PDF is built from, not the stored invoice. Status is
     // forced to 'draft' because validateInvoiceForSend skips submitted/paid, and a re-send must be checked.
     var _liveSE={ billingPeriod:bp, status:'draft', data:captureFullInvoice() };
-    var issuesSE=validateInvoiceForSend(cn,profSE,_liveSE,cwRecSE);
+    var issuesSE=validateInvoiceForSend(recName,profSE,_liveSE,cwRecSE);
     if(issuesSE.length){
       var proceed=false;
       await new Promise(function(res){
@@ -8194,7 +8229,23 @@ async function sendEmail(){
         } else {
           pSE[forClient].invoices.unshift({billingPeriod:bp,savedAt:new Date().toLocaleString(),status:'draft',invoiceNote:'',data:snapshot});
         }
-        saveProfilesLS(pSE);saveProfileSP(forClient,pSE[forClient]);
+        saveProfilesLS(pSE);
+        // Nothing leaves the building until the server holds this exact invoice.
+        var saveErr=null;
+        try{ await saveProfileSP(forClient,pSE[forClient]); }catch(e){ saveErr=e; }
+        if(!saveErr){
+          var _sv=((getProfiles()[forClient]||{}).invoices||[]).find(function(i){return i.billingPeriod===bp;});
+          if(!_sv||!_sv.dbId)saveErr=new Error('the server did not confirm the invoice');
+        }
+        if(saveErr){
+          if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
+          showAlert('Nothing was sent. The invoice has to be saved before it is emailed, and the save failed:\n\n'+
+            (saveErr.message||'unknown error')+'\n\n'+(_isConflict(saveErr)
+              ? 'Someone else changed this client or invoice. Reload, check the invoice, then send again.'
+              : 'Check your connection, then send again.'),
+            {title:'Invoice not sent',danger:true});
+          return;
+        }
       }
     }
     var base64=await captureInvoicePDF();
@@ -8217,16 +8268,18 @@ async function sendEmail(){
       recipient:ae,
       caseworkerName:w||'(none)',
       billingPeriod:bp,
-      clientNames:[cn],
+      clientNames:[recName],
       attachmentCount:1,
       success:!!result.ok,
       errorMsg:result.ok?null:(result.err||result.status||'unknown')
     });
     if(result.ok){
       aiTrack('InvoiceEmailed',{clientName:cn,billingPeriod:bp,recipient:ae});
-      markInvoiceSubmitted(cn,bp);
+      var _marked=await markInvoiceSubmitted(recName,bp);
       renderOverviewPane();updateStats();
-      showToast('✓ Email sent to '+ae+' — invoice marked Submitted');
+      if(_marked)showToast('✓ Email sent to '+ae+' — invoice marked Submitted');
+      else if(getProfiles()[recName])_alertEmailedNotRecorded([recName],bp,ae);
+      else showToast('✓ Email sent to '+ae);
     }else{
       var msg='Email failed to send.';
       if(result.status===401)msg='Authentication error (401) — please sign out and sign back in.';
@@ -8957,6 +9010,7 @@ function loadProfilesAPI() {
       // synced clients; unsynced local changes are kept; deletes still propagate.
       saveProfilesLS(_mergeProfilesLoad(profiles, getProfiles()));
       localStorage.setItem('lhca_id_map', JSON.stringify(idMap));
+      _profilesLoadOk++;
       hideDbError(); // fresh data arrived — clear any stale connection-error banner
       var now = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now);
       renderSidebarClients(); renderClientTable(); updateStats();
@@ -8979,7 +9033,18 @@ var _rebornInFlight = {};
 // ── SAVE client profile to Azure SQL ────────────────────────
 // Returns a Promise with a save-status toast. On failure the caller's LS write is kept, and Retry
 // re-invokes this exact save.
+// Creates still waiting for their new id, by client name. A second save in that window would have
+// no id either, and would create a second row.
+var _createInFlight = {};
 function saveProfileSP(name, data, quiet) {
+  if (_createInFlight[name] && !(data._dbId || getIdMap()[name])) {
+    var _after = function () {
+      var cur = getProfiles()[name];
+      if (cur && cur._dbId) { data._dbId = cur._dbId; if (cur._rowVersion) data._rowVersion = cur._rowVersion; }
+      return saveProfileSP(name, data, quiet);
+    };
+    return _createInFlight[name].then(_after, _after);
+  }
   var idMap = getIdMap();
   var dbId = data._dbId || idMap[name];
   var body = {
@@ -9112,6 +9177,12 @@ function saveProfileSP(name, data, quiet) {
   // try/finally so a synchronous throw still decrements, or the counter sticks and blocks every reload.
   try { _p = quiet ? _doSave() : trackSave(name, _doSave); }
   finally { Promise.resolve(_p).then(function(){ _savesInFlight--; }, function(){ _savesInFlight--; }); }
+  if (!dbId) {
+    var _mine = Promise.resolve(_p);
+    _createInFlight[name] = _mine;
+    var _clear = function () { if (_createInFlight[name] === _mine) delete _createInFlight[name]; };
+    _mine.then(_clear, _clear);
+  }
   // Durable dirty flag: set on a real failure so the edit survives a reload, cleared on success. Not on a
   // 409: the server holds the newer row.
   Promise.resolve(_p).then(function(){
@@ -9703,6 +9774,7 @@ function loadCaseworkersAPI(){
       // D11: merge so a transient empty/partial response can't wipe the cache and an unsynced local addition
       // survives. A synced row missing from the server is dropped.
       saveCaseworkersLS(_mergeRosterArr(arr, getCaseworkers()));
+      _cwLoadOk++;
       if (typeof renderCaseworkerList === 'function' && document.getElementById('cwList')) renderCaseworkerList();
       _restoreRouteAfterLoad();
       syncEnd();
@@ -12476,6 +12548,7 @@ function _doAutoGenerateInvoices(eligible,period){
 
 // Send to ALL caseworkers (one email per caseworker, sequentially) — for monthly batch day
 async function sendAllCaseworkerEmails(period){
+  if(!isInvoiceAdmin()){showAlert('Only the account owner can send monthly emails.');return;}
   if(!spToken){
     showConfirm('You need to sign in with your Microsoft account to send emails. Click Sign In to be redirected.',function(){signIn();},{title:'Sign In Required',okText:'Sign In',danger:false});
     return;
@@ -12635,9 +12708,53 @@ async function _doMonthlyEmailSend(email,workerName,period,readyToSend,alreadySe
     _monthlyEmailSendInProgress=false;
   }
 }
+// Bumped each time a load from the server lands, so a send can tell a fresh read from a failed one.
+var _profilesLoadOk=0, _cwLoadOk=0;
+async function _refreshBillingData(){
+  var p0=_profilesLoadOk, c0=_cwLoadOk;
+  try{ await Promise.all([loadProfilesAPI(), loadCaseworkersAPI()]); }catch(e){ return false; }
+  return _profilesLoadOk>p0 && _cwLoadOk>c0;
+}
+function _billingCaseworker(prof,cws){
+  var raw=((prof&&prof.worker)||'').trim();
+  return cws.find(function(c){return c.id&&prof.caseworkerId&&String(c.id)===String(prof.caseworkerId);})||
+         cws.find(function(c){return raw&&(c.name||'').trim().toLowerCase()===raw.toLowerCase();})||null;
+}
+// Why this client can no longer go in this email, or '' when it still can.
+function _billingRecheck(prof,name,period,email,cws){
+  if(!prof)return 'no longer in the client list';
+  if(isCarrierClient(prof))return 'now a managed-care (carrier) client';
+  if(!isInvoiceableStatus(prof))return 'no longer Active';
+  if(!clientWasActiveInPeriod(prof,period))return 'not active in '+period;
+  var inv=(prof.invoices||[]).find(function(i){return i.billingPeriod===period;});
+  if(inv&&(inv.status==='submitted'||inv.status==='paid'))return 'already sent';
+  var cw=_billingCaseworker(prof,cws);
+  if(!cw||(cw.email||'').trim().toLowerCase()!==(email||'').trim().toLowerCase())return 'caseworker or caseworker email changed';
+  var issues=inv?validateInvoiceForSend(name,prof,inv,cw):[];
+  if(issues.length)return 'needs fixing: '+issues[0];
+  return '';
+}
 async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alreadySentCount,hasIssues,missingInvoice){
+  // The preview can be minutes old. Re-read the server and re-check each client before anything goes out.
+  if(!(await _refreshBillingData())){
+    showAlert('Couldn’t load the latest clients and caseworkers from the server, so nothing was sent to '+workerName+
+      '.\n\nCheck your connection and try again.',{title:'Nothing sent',danger:true});
+    return {ok:false,err:'stale'};
+  }
   var profiles=getProfiles();
-  var withInv=readyToSend; // only the ready ones
+  var _cwsNow=getCaseworkers();
+  var _changed=[];
+  var withInv=readyToSend.filter(function(c){
+    var why=_billingRecheck(profiles[c.name],c.name,period,email,_cwsNow);
+    if(why){_changed.push(c.name+' ('+why+')');return false;}
+    return true;
+  });
+  if(_changed.length){
+    showAlert('These clients changed since the preview, so they were NOT included in '+workerName+'’s email:\n\n• '+
+      _changed.join('\n• ')+'\n\nOpen Monthly Emails again to see where they belong now.',
+      {title:'Some clients were left out',danger:true});
+  }
+  if(!withInv.length)return {ok:false,err:'changed'};
 
   var po=document.getElementById('monthlyProgressOverlay');
   var pb=document.getElementById('monthlyProgressBar');
@@ -12656,6 +12773,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
 
   var attachments=[];
   var _skippedNoInvoice=[];
+  var _pdfFailed=[];
   for(var i=0;i<withInv.length;i++){
     var c=withInv[i];
     if(pb)pb.style.width=Math.round(((i)/withInv.length)*100)+'%';
@@ -12669,12 +12787,12 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
       _skippedNoInvoice.push(c.name);
       continue;
     }
-    await loadInvoiceForCapture(c.name,inv,period);
     try{
+      await loadInvoiceForCapture(c.name,inv,period);
       var base64=await captureInvoicePDF();
       var fname=c.name.replace(/[^a-z0-9]/gi,'_')+'_'+period.replace('/','_')+'.pdf';
       attachments.push({name:fname,base64:base64,clientName:c.name});
-    }catch(e){console.error('PDF capture failed',e);}
+    }catch(e){console.error('PDF capture failed',e);_pdfFailed.push(c.name+' ('+(e&&e.message||'PDF failed')+')');}
   }
 
   invPage.classList.remove('active');
@@ -12686,8 +12804,13 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
   if(pb)pb.style.width='100%';
   if(pl)pl.textContent='Sending email to '+workerName+'…';
 
+  if(_pdfFailed.length){
+    showAlert('These invoices could not be turned into a PDF, so they were NOT included in '+workerName+
+      '’s email and are still Draft:\n\n• '+_pdfFailed.join('\n• '),{title:'Some invoices were left out',danger:true});
+  }
   if(!attachments.length){
     if(po)po.classList.remove('open');
+    if(_pdfFailed.length)return {ok:false,err:'no_pdfs'};
     showAlert(_skippedNoInvoice.length
       ? ('No invoice exists for '+period+' for:\n\n• '+_skippedNoInvoice.join('\n• ')+
          '\n\nNothing was sent to '+workerName+'. Create the invoices, then run Send All again.')
@@ -12746,7 +12869,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
   }
 
   // Resolve supervisor CC — caseworker → supervisor_id → supervisor.email
-  var cwRec=getCaseworkers().find(function(c){return (c.email||'').toLowerCase()===(email||'').toLowerCase();})||{};
+  var cwRec=_billingCaseworker(profiles[attachments[0].clientName]||{},getCaseworkers())||{};
   var sups=getSupervisors();
   var sup=cwRec.supervisor_id?(sups[cwRec.supervisor_id]||null):null;
   var ccEmails=(sup && sup.email)?[sup.email]:[];
@@ -12772,7 +12895,9 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
 
   if(result.ok){
     // Mark all sent invoices as submitted
-    attachments.forEach(function(a){markInvoiceSubmitted(a.clientName,period);});
+    var _marks=await Promise.all(attachments.map(function(a){return markInvoiceSubmitted(a.clientName,period);}));
+    var _notRecorded=attachments.filter(function(a,i){return !_marks[i];}).map(function(a){return a.clientName;});
+    if(_notRecorded.length)_alertEmailedNotRecorded(_notRecorded,period,email);
     closeMonthlyInvModal();
     updateStats();
     var toastMsg='✓ '+attachments.length+(isFollowUp?' additional':'')+' invoice'+(attachments.length>1?'s':'')+' emailed to '+workerDisplay+' — status set to Submitted';

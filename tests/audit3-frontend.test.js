@@ -189,11 +189,14 @@ function seedInner(w) {
   if (!w.document.getElementById('page-invoice')) {
     w.document.body.insertAdjacentHTML('beforeend', '<div id="page-invoice" class="page"></div>');
   }
-  w.saveProfilesLS({ 'Client A': { clientName: 'Client A',
-    invoices: [{ billingPeriod: '08/2026', status: 'draft', data: {} }] } });
+  w.saveProfilesLS({ 'Client A': { clientName: 'Client A', clientStatus: 'active', startDate: '2026-01-01',
+    caseworkerId: 'cw1', invoices: [{ billingPeriod: '08/2026', status: 'draft', data: {} }] } });
+  w.saveCaseworkersLS([{ id: 'cw1', name: 'Worker One', email: 'one@mi.gov' }]);
+  if (!w._realValidate) w._realValidate = w.validateInvoiceForSend;
+  w.validateInvoiceForSend = () => [];
   w.loadInvoiceForCapture = async () => {};
   w.captureInvoicePDF = async () => 'BASE64PDF';
-  w.markInvoiceSubmitted = () => {}; w.closeMonthlyInvModal = () => {};
+  w.markInvoiceSubmitted = async () => true; w.closeMonthlyInvModal = () => {};
   w.updateStats = () => {}; w.showToast = () => {}; w.showAlert = () => {};
 }
 
@@ -204,6 +207,7 @@ test('a successful send REPORTS success to the batch caller', async () => {
     [{ name: 'Client A' }], 0, [], []);
   assert.ok(res && res.ok === true, 'returning undefined made the batch treat every send as failed');
   assert.strictEqual(res.sent, 1);
+  w.validateInvoiceForSend = w._realValidate;
 });
 
 test('a failed send REPORTS the failure and its status', async () => {
@@ -213,6 +217,7 @@ test('a failed send REPORTS the failure and its status', async () => {
     [{ name: 'Client A' }], 0, [], []);
   assert.ok(res && res.ok === false, 'the batch must be able to tell a failure from a success');
   assert.strictEqual(res.status, 403);
+  w.validateInvoiceForSend = w._realValidate;
 });
 
 test('an authorization with no billable time is never prorated', () => {
