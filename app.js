@@ -20,6 +20,16 @@ var _BACKUP_ENV_TAG = (_IS_LOCAL ? '_local' : (_IS_STAGING ? '_staging' : ''));
 var API_APP_ID  = '0c1627c1-c186-4e46-b919-e4a12f2f3952'; // Easy Auth app registration
 var _apiToken   = null; // cached Bearer token, refreshed automatically
 var _savesInFlight = 0; // count of in-flight entity saves (client + roster); blocks a background reload from clobbering them
+// A load takes a ticket when it starts and drops its answer if, by the time it arrives, the user signed
+// out (or in again) or any save started or finished. Checking only _savesInFlight missed a save that
+// began and ended inside the load, and nothing stopped a late answer refilling storage after sign-out.
+var _authGen = 0, _saveGen = 0;
+var _taskSaveChain = Object.create(null);   // per-task save queue (saveTaskAPI)
+var _restoringClients = {};   // names a backup restore is writing; only these may be recreated after a 404
+function _loadTicket(){ return { a: _authGen, s: _saveGen }; }
+function _loadStale(t){ return !t || t.a !== _authGen || t.s !== _saveGen || _savesInFlight > 0; }
+// Successful loads per dataset, so a caller can tell a fresh load from a failed or dropped one.
+var _loadOk = { caregivers: 0, supervisors: 0, tasks: 0, signatures: 0 };
 var _apiTokenTimer = null; // handle for the self-rescheduling refresh; cleared on sign-out/idle
 
 // Microsoft identity — kept for Sign In and Outlook email
@@ -4956,13 +4966,16 @@ function _mergeByIdKeepUnsynced(serverArr, localArr, syncedProp){
 }
 function loadSignaturesAPI(){
   if(!spToken)return;
-  fetch(API_BASE+'/signatures',{headers:apiHeaders()})
+  var _t=_loadTicket();
+  return fetch(API_BASE+'/signatures',{headers:apiHeaders()})
     .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
     .then(function(rows){
       // rows: [{id,label,data_url,created_at}]
       var sigs=(Array.isArray(rows)?rows:[]).map(function(r){return {id:r.id,label:r.label,data:r.data_url};});
       // Merge so a signature saved on this device while the load was in flight isn't wiped.
+      if(_loadStale(_t))return;
       saveSigsLS(_mergeByIdKeepUnsynced(sigs, getSigs()));
+      _loadOk.signatures++;
       renderSigSettings();
     })
     .catch(function(e){console.error('Signatures load error:',e);});
@@ -6230,11 +6243,13 @@ function saveProfilesLS(p){
   }
   try{
     localStorage.setItem('lhca_profiles',JSON.stringify(out));
+    return true;
   }catch(e){
     // Quota exceeded (invoice data blobs + signatures accumulate here). This used to throw straight
     // out of the save, so the caller's API write never ran and the user saw nothing at all.
     console.error('saveProfilesLS failed:',e);
     if(typeof _showSaveStatus==='function')_showSaveStatus('failed','Local storage is full — your change was NOT saved locally. Export a backup and use Settings → Clear Drafts, then try again.');
+    return false;
   }
 }
 // Perf: debounce the list filter inputs so typing doesn't re-parse the whole dataset and
@@ -6459,8 +6474,21 @@ async function doBackupToOneDrive(includeFullSSN,silent){
   try{
     // Pull canonical state from the DB and wait for it before serializing: a backup reflects the source of
     // truth, not this device's cache.
+    var _stale=[];
     if(spToken && typeof loadProfilesAPI==='function'){
-      try{ await loadProfilesAPI(); }catch(e){ console.warn('DB refresh failed before backup, using current LS:',e); }
+      _stale=await _refreshForBackup();
+      if(_stale.length){
+        // An automatic backup never stores an out-of-date copy; it tries again next time.
+        if(silent)throw new Error('could not load the latest '+_stale.join(', ')+' from the database');
+        var _go=await new Promise(function(res){
+          showConfirm('Couldn\u2019t load the latest '+_stale.join(', ')+' from the database.\n\n'+
+            'You can still back up the copy on this computer, but it may be out of date. The file will be marked as possibly out of date.',
+            function(){res(true);},{title:'Backup may be out of date',okText:'Back up anyway',onCancel:function(){res(false);}});
+        });
+        if(!_go)return null;
+      }
+    } else {
+      _stale=['everything (not signed in)'];
     }
     if(btn&&!silent){btn.textContent='Uploading…';}
     // Build the backup payload (same logic as JSON export)
@@ -6481,9 +6509,9 @@ async function doBackupToOneDrive(includeFullSSN,silent){
       }
     }
     var payload=_buildBackupPayload(includeFullSSN,_mi.creds,_ss.ssns);
-    var content=JSON.stringify(payload,null,2);
+    if(_stale.length)payload._possiblyOutOfDate=_stale;
+    var content=JSON.stringify(payload);
     var bytes=new Blob([content]).size;
-    if(bytes>4*1024*1024){throw new Error('Backup too large for direct upload ('+(bytes/1024/1024).toFixed(1)+' MB). Contact support to add chunked upload.');}
 
     // Filename: auto-backups use date-only (eligible for retention prune),
     // manual backups include timestamp + 'manual' marker (kept forever).
@@ -6497,12 +6525,7 @@ async function doBackupToOneDrive(includeFullSSN,silent){
     }
     var fname='liberty_clients_'+dateOnly+_BACKUP_ENV_TAG+manualMarker+(includeFullSSN?'_FULL':'_masked')+'.json';
     var path='Liberty Home Care Backups/'+fname;
-    var url='https://graph.microsoft.com/v1.0/me/drive/root:/'+encodeURIComponent(path).replace(/%2F/g,'/')+':/content';
-    var resp=await fetch(url,{
-      method:'PUT',
-      headers:{'Authorization':'Bearer '+spToken,'Content-Type':'application/json'},
-      body:content
-    });
+    var resp=await _oneDrivePut(path,content,bytes);
     if(!resp.ok){
       var errTxt=await resp.text();
       // 403 likely means we don't have Files.ReadWrite scope yet — prompt re-sign-in
@@ -6519,6 +6542,8 @@ async function doBackupToOneDrive(includeFullSSN,silent){
         'File: '+fname+'\n'+
         'Folder: Liberty Home Care Backups\n'+
         'Size: '+(bytes/1024).toFixed(1)+' KB\n'+
+        'Contains: '+_backupCounts(payload)+'\n'+
+        (_stale.length?'\n⚠️ Possibly out of date: '+_stale.join(', ')+' could not be loaded from the database.\n':'')+
         (includeFullSSN?'\n⚠️ This backup contains full SSNs AND MI Login passwords. Anyone who opens the file can sign in to the State portal as your agency, which reaches EVERY client\u2019s records — not just the ones in this file. Keep your OneDrive access controlled and do not share or email it.':'')+
         '\n\nClick Open to view in OneDrive, or OK to dismiss.',
         function(){if(info.webUrl)window.open(info.webUrl,'_blank');},
@@ -6535,6 +6560,41 @@ async function doBackupToOneDrive(includeFullSSN,silent){
   }
 }
 
+// Reloads every dataset a backup contains; returns the names of those that did not load fresh.
+async function _refreshForBackup(){
+  var p0=_profilesLoadOk, c0=_cwLoadOk, o0=Object.assign({},_loadOk);
+  await Promise.all([loadProfilesAPI(),loadCaregiversAPI(),loadCaseworkersAPI(),loadSupervisorsAPI(),loadTasksAPI(),loadSignaturesAPI()]
+    .map(function(pr){return Promise.resolve(pr).catch(function(){});}));
+  var out=[];
+  if(_profilesLoadOk<=p0)out.push('clients and invoices');
+  if(_cwLoadOk<=c0)out.push('caseworkers');
+  [['caregivers','caregivers'],['supervisors','supervisors'],['tasks','tasks'],['signatures','signatures']].forEach(function(x){
+    if(_loadOk[x[0]]<=o0[x[0]])out.push(x[1]);
+  });
+  return out;
+}
+function _backupCounts(pl){
+  var inv=0; Object.keys(pl.clients||{}).forEach(function(n){inv+=((pl.clients[n]||{}).invoices||[]).length;});
+  return Object.keys(pl.clients||{}).length+' clients, '+inv+' invoices, '+Object.keys(pl.caregivers||{}).length+' caregivers, '+
+    (pl.caseworkers||[]).length+' caseworkers, '+(pl.tasks||[]).length+' tasks';
+}
+// Graph's simple upload stops at 4 MB; larger files go through an upload session in 3.2 MB pieces.
+async function _oneDrivePut(path,content,bytes){
+  var base='https://graph.microsoft.com/v1.0/me/drive/root:/'+encodeURIComponent(path).replace(/%2F/g,'/');
+  if(bytes<=4*1024*1024){
+    return fetch(base+':/content',{method:'PUT',headers:{'Authorization':'Bearer '+spToken,'Content-Type':'application/json'},body:content});
+  }
+  var sess=await fetch(base+':/createUploadSession',{method:'POST',headers:{'Authorization':'Bearer '+spToken,'Content-Type':'application/json'},
+    body:JSON.stringify({item:{'@microsoft.graph.conflictBehavior':'replace'}})});
+  if(!sess.ok)return sess;
+  var up=(await sess.json()).uploadUrl, data=new TextEncoder().encode(content), CH=10*320*1024, last=null;
+  for(var off=0;off<data.length;off+=CH){
+    var end=Math.min(off+CH,data.length);
+    last=await fetch(up,{method:'PUT',headers:{'Content-Range':'bytes '+off+'-'+(end-1)+'/'+data.length},body:data.slice(off,end)});
+    if(!last.ok&&last.status!==202)return last;
+  }
+  return last;
+}
 // Strip the dirty-tracking baseline from anything leaving the app: _clientSig embeds the raw SSN, so
 // masking prof.ssn alone isn't enough.
 function _stripInternalPHI(copy){
@@ -6577,6 +6637,9 @@ function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId){
     // record permanently, while the dialog still reported a successful restore.
     supervisors:getSupervisors(),
     signatures:getSigs(),
+    // Tasks were in no backup. Restore does not push them back (they are recreated by hand or by the
+    // automatic-task rules); they are kept so nothing is lost for good.
+    tasks:getTodos(),
     clients:copy
   };
 }
@@ -6757,12 +6820,17 @@ async function _doExportClientsAsPDFFolders(clientsWithInvoices,profiles){
 }
 // Union two invoice arrays by stable identity (dbId, else billing period + savedAt). Imported invoices win
 // on conflict, but existing ones the import lacks are KEPT, so an older backup can't drop newer invoices.
-function mergeInvoiceLists(existingInvs, importedInvs){
+// The invoices already here win; the backup only adds months that are missing. An old backup must never
+// turn a Submitted or Paid invoice back into its Draft. Added invoices are returned in `added`.
+function mergeInvoiceLists(existingInvs, importedInvs, added){
   existingInvs = existingInvs || []; importedInvs = importedInvs || [];
-  var keyOf=function(inv){ return inv&&inv.dbId ? ('db:'+inv.dbId) : ('bp:'+((inv&&inv.billingPeriod)||'')+'|'+((inv&&inv.savedAt)||'')); };
+  var keyOf=function(inv){ return inv&&inv.dbId ? ('db:'+inv.dbId) : ('bp:'+((inv&&inv.billingPeriod)||'')); };
   var seen={}, out=[];
-  importedInvs.forEach(function(inv){ seen[keyOf(inv)]=true; out.push(inv); });
-  existingInvs.forEach(function(inv){ if(!seen[keyOf(inv)]) out.push(inv); });
+  existingInvs.forEach(function(inv){ if(!inv)return; seen[keyOf(inv)]=true; if(inv.billingPeriod)seen['bp:'+inv.billingPeriod]=true; out.push(inv); });
+  importedInvs.forEach(function(inv){
+    if(!inv||seen[keyOf(inv)]||(inv.billingPeriod&&seen['bp:'+inv.billingPeriod]))return;
+    seen[keyOf(inv)]=true; out.push(inv); if(added)added.push(inv);
+  });
   return out;
 }
 // A restored record's sync baselines claim it matches the server — exactly what a restore makes
@@ -6815,19 +6883,28 @@ function importProfiles(ev){
       });
       var conf=keys.filter(function(k){return ex[k];});
       function doImport(){
-        // Merge per client: imported scalar fields overwrite, but invoices are unioned (mergeInvoiceLists).
-        var merged=Object.assign({},ex);
+        // Like the rosters below: a client already here keeps its current details and invoices; the backup only
+        // fills fields that are empty and months that are missing. New clients come in whole.
+        var merged=Object.assign({},ex), _newNames=[];
         keys.forEach(function(name){
           var incoming=imp[name],existing=ex[name];
           if(existing){
-            var rec=Object.assign({},existing,incoming);
-            rec.invoices=mergeInvoiceLists(existing.invoices, incoming&&incoming.invoices);
+            var rec=Object.assign({},existing), filled=false, added=[];
+            Object.keys(incoming||{}).forEach(function(k){
+              if(k==='invoices'||k.charAt(0)==='_')return;
+              var cur=rec[k], v=incoming[k];
+              if((cur==null||cur==='')&&v!=null&&v!==''){ rec[k]=v; filled=true; }
+            });
+            rec.invoices=mergeInvoiceLists(existing.invoices, incoming&&incoming.invoices, added);
+            // Only what came from the backup loses its sync baseline, so only that is pushed.
+            added.forEach(function(iv){ delete iv._synced; delete iv.rowVersion; delete iv.dbId; });
+            if(filled) delete rec._clientSynced;
             merged[name]=rec;
           } else {
-            merged[name]=incoming;
+            merged[name]=incoming; _newNames.push(name);
           }
         });
-        _clearSyncBaselines(merged, keys);   // ONLY the imported clients
+        _clearSyncBaselines(merged, _newNames);   // whole new clients only
         saveProfilesLS(merged);
         // Restore rosters MISSING locally (a wiped device has none) and push them to the server; existing records
         // are left alone so a restore never overwrites newer work.
@@ -6890,7 +6967,12 @@ function importProfiles(ev){
         }catch(e){ console.error('roster restore failed',e); }
         // Persist each imported client to the backend so the data isn't just local
         keys.forEach(function(name){
-          try{ _track('client '+name, saveProfileSP(name,merged[name])); }
+          try{
+            _restoringClients[name]=true;
+            var _rp=saveProfileSP(name,merged[name]);
+            Promise.resolve(_rp).then(function(){delete _restoringClients[name];},function(){delete _restoringClients[name];});
+            _track('client '+name, _rp);
+          }
           catch(e){ _track('client '+name, Promise.reject(e)); }
         });
         renderSidebarClients();renderClientGrid();updateStats();
@@ -6938,7 +7020,10 @@ function importProfiles(ev){
         });
       }
       if(conf.length){
-        showConfirm('Overwrite existing client'+(conf.length>1?'s':'')+'?\n\n'+conf.join(', '),doImport,{title:'Overwrite Confirm',okText:'Overwrite'});
+        showConfirm(conf.length+' client'+(conf.length>1?'s are':' is')+' already here: '+conf.join(', ')+'.\n\n'+
+          'Their current details and invoices are kept. The backup only fills in empty fields and missing months, '+
+          'so an old backup can never undo newer work. Clients not here yet are restored in full.',
+          doImport,{title:'Restore from backup',okText:'Restore'});
       } else {
         doImport();
       }
@@ -7361,7 +7446,8 @@ function trackSave(label,doSave){
   return doSave()
     .then(function(r){_showSaveStatus('saved',label);return r;})
     .catch(function(e){
-      _showSaveStatus('failed',label+' ('+(e&&e.message?e.message:'unknown')+')',function(){trackSave(label,doSave);});
+      // A conflict is not a hiccup: retrying would send the same stale edit, so no Retry button.
+      _showSaveStatus('failed',label+' ('+(e&&e.message?e.message:'unknown')+')',(e&&e.isConflict)?null:function(){trackSave(label,doSave);});
       throw e;
     });
 }
@@ -8339,13 +8425,14 @@ function _pushSettings(obj){
       .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r; }));
 }
 function loadSettingsAPI(){
+  var _t=_loadTicket();
   return fetch(API_BASE+'/settings',{headers:apiHeaders()})
     .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); })
     .then(function(s){
       if(!s||typeof s!=='object') return;
       // Every other loader gates on this; settings did not, so a GET in flight could revert a rate
       // the owner had just saved. The state rate is stamped on every invoice.
-      if(_savesInFlight>0) return;
+      if(_loadStale(_t)) return;
       // Capture the baseline BEFORE overwriting local storage, or the dirty test compares the DOM
       // against the value it is about to be judged against.
       var _agBase={}; try{ _agBase=JSON.parse(localStorage.getItem('lhca_agency')||'{}'); }catch(e){}
@@ -8795,6 +8882,7 @@ function clearPHIFromStorage() {
   _ssnMem = Object.create(null);
   _clientSyncedMem = Object.create(null);
   _profilesCache = null;   // the profiles store was just wiped — drop the read cache too
+  _authGen++;   // loads still in flight must not write their answers back
   if (typeof _cgSsnMem !== 'undefined') _cgSsnMem = Object.create(null);
   // PHI also sits in the OPEN FORM. Wiping storage while an SSN / MiLogin password / client detail
   // stayed readable in an input behind the login wall left PHI on screen after "sign out".
@@ -8931,6 +9019,7 @@ function loadProfilesAPI() {
   if (typeof loadSettingsAPI === 'function') loadSettingsAPI();   // state rate + agency, synced across devices
   if (typeof loadTasksAPI === 'function') loadTasksAPI();
   if (typeof loadSignaturesAPI === 'function') loadSignaturesAPI();
+  var _t = _loadTicket();
   // Return the promise so callers (e.g. OneDrive backup) can await freshness
   return fetch(API_BASE + '/homecare-clients-with-invoices', { headers: apiHeaders() })
     .then(function (r) {
@@ -9005,11 +9094,17 @@ function loadProfilesAPI() {
       });
       // A save may have started during this fetch: skip the full-store replace rather than revert its local
       // writes. A later revalidate refreshes.
-      if (_savesInFlight > 0) { syncEnd(); return; }
+      if (_loadStale(_t)) { syncEnd(); return; }
       // Merge, not replace, so a failed client save left only in LS isn't reverted. Server wins for clean
       // synced clients; unsynced local changes are kept; deletes still propagate.
-      saveProfilesLS(_mergeProfilesLoad(profiles, getProfiles()));
+      var _stored = saveProfilesLS(_mergeProfilesLoad(profiles, getProfiles()));
       localStorage.setItem('lhca_id_map', JSON.stringify(idMap));
+      if (!_stored) {
+        // The data arrived but this browser could not keep it (saveProfilesLS already said so), so don't
+        // claim a sync.
+        syncEnd();
+        return;
+      }
       _profilesLoadOk++;
       hideDbError(); // fresh data arrived — clear any stale connection-error banner
       var now = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now);
@@ -9103,6 +9198,7 @@ function saveProfileSP(name, data, quiet) {
           // Another save for this client is already re-creating the row (a deliberate save racing a
           // debounced note flush). Wait for it instead of racing it into a second client.
           if (_rebornInFlight[name]) return _rebornInFlight[name];
+          var _recreate = function () {
           var reborn = Object.assign({}, body); delete reborn.id; delete reborn.expected_version;
           // LOOK FIRST: if the create landed and only its response was lost, adopt the existing row. Creating blind
           // would leave two identical billable clients.
@@ -9134,6 +9230,19 @@ function saveProfileSP(name, data, quiet) {
           _rebornInFlight[name] = _reborn;
           return _reborn.then(function (v) { delete _rebornInFlight[name]; return v; },
                               function (e) { delete _rebornInFlight[name]; throw e; });
+          };
+          // Only a restore from backup recreates on its own. An ordinary save means someone deleted this
+          // client while it was open here; recreating it silently undid their delete.
+          if (_restoringClients[name]) return _recreate();
+          var _ask = _askAboutDeletedClient(name).then(function (restore) {
+            delete _rebornInFlight[name];
+            if (restore) return _recreate();
+            _dropDeletedClient(name);
+            var de = new Error('“' + name + '” was deleted by someone else, so your change was not saved.');
+            de.isConflict = true; de.isDeleted = true; throw de;
+          });
+          _rebornInFlight[name] = _ask;
+          return _ask;
         }
         if (!r.ok) {
           // Surface the server's explanation (a note over 1000 characters, a Key Vault outage), not just the status.
@@ -9172,11 +9281,11 @@ function saveProfileSP(name, data, quiet) {
   };
   // quiet = auto-save (notes): no corner toast, since the inline indicator covers it. Track in-flight saves
   // so a background reload can't clobber this one.
-  _savesInFlight++;
+  _savesInFlight++; _saveGen++;
   var _p;
   // try/finally so a synchronous throw still decrements, or the counter sticks and blocks every reload.
   try { _p = quiet ? _doSave() : trackSave(name, _doSave); }
-  finally { Promise.resolve(_p).then(function(){ _savesInFlight--; }, function(){ _savesInFlight--; }); }
+  finally { Promise.resolve(_p).then(function(){ _savesInFlight--; _saveGen++; }, function(){ _savesInFlight--; _saveGen++; }); }
   if (!dbId) {
     var _mine = Promise.resolve(_p);
     _createInFlight[name] = _mine;
@@ -9198,13 +9307,53 @@ function saveProfileSP(name, data, quiet) {
                            });
   return _p;
 }
+// Asked when a save finds its client deleted on the server. Resolves true to recreate it with this edit.
+function _askAboutDeletedClient(name){
+  return new Promise(function(resolve){
+    // The save waits on this answer, so it must settle however the dialog closes (Escape included),
+    // or the save never ends and every later reload is blocked.
+    var done=false, modal=document.getElementById('confirmModal'), mo=null;
+    var res=function(v){ if(done)return; done=true; if(mo)mo.disconnect(); resolve(v); };
+    showConfirm('“'+name+'” was deleted by someone else while you had it open, so your change was not saved.\n\n'+
+      'Restore the client with your changes, or leave it deleted?',
+      function(){res(true);},{title:'Client was deleted',okText:'Restore client',extraText:'Leave deleted',
+        onExtra:function(){res(false);},onCancel:function(){res(false);}});
+    if(modal&&typeof MutationObserver==='function'){
+      mo=new MutationObserver(function(){ if(!modal.classList.contains('open'))setTimeout(function(){res(false);},0); });
+      mo.observe(modal,{attributes:true,attributeFilter:['class']});
+    }
+  });
+}
+function _dropDeletedClient(name){
+  var p=getProfiles(); if(p[name]){ delete p[name]; saveProfilesLS(p); }
+  var m=getIdMap(); if(m[name]!=null){ delete m[name]; localStorage.setItem('lhca_id_map',JSON.stringify(m)); }
+  if(typeof activeProfileName!=='undefined'&&activeProfileName===name&&typeof navHome==='function'){ activeProfileName=null; navHome(); }
+}
 // Signature of an invoice's PERSISTED fields (what syncNewInvoices sends): period, status, note and data,
 // so an edit to any of them counts as dirty.
 function _invoiceSig(inv) {
+  return 'h' + _sigHash(_invoiceSigRaw(inv));
+}
+function _invoiceSigRaw(inv) {
   return JSON.stringify([
     inv.billingPeriod || '', inv.status || 'draft', inv.invoiceNote || '',
     inv.data ? JSON.stringify(inv.data) : '',
   ]);
+}
+// Two 32-bit FNV-1a passes → 16 hex chars. Storing the full text doubled every invoice in localStorage.
+function _sigHash(str) {
+  var a = 0x811c9dc5, b = 0x01000193 ^ 0x5bd1e995;
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995) ^ (b >>> 15);
+  }
+  return ('0000000' + (a >>> 0).toString(16)).slice(-8) + ('0000000' + (b >>> 0).toString(16)).slice(-8);
+}
+// Baselines stored before the hash (full JSON text, starting with '[') still count as matching.
+function _invoiceSynced(inv) {
+  var s = inv && inv._synced;
+  if (!s) return false;
+  return s.charAt(0) === '[' ? s === _invoiceSigRaw(inv) : s === _invoiceSig(inv);
 }
 // Signature of a client's own persisted fields (excluding invoices), so an invoice-only save can skip the
 // client POST and avoid a false 409. ssn is included so an ssn-only edit is never skipped.
@@ -9241,7 +9390,7 @@ function _profileHasUnsyncedChanges(loc){
     for(var i=0;i<invs.length;i++){
       var inv = invs[i]; if(!inv) continue;
       if(!inv.dbId) return true;                                                    // never-synced new invoice
-      if(typeof _invoiceSig==='function' && inv._synced !== _invoiceSig(inv)) return true; // edited since baseline
+      if(typeof _invoiceSig==='function' && !_invoiceSynced(inv)) return true; // edited since baseline
     }
   }catch(e){ return true; }
   return false;
@@ -9308,6 +9457,36 @@ function _adoptInvoiceConflict(name, period, savedAt, inv, dbId, rowVersion, syn
   } catch (e) { console.error('invoice conflict writeback failed', e); }
 }
 
+// Asks once per invoice per session which copy wins. Until someone picks, the local copy is never sent.
+var _invConflictAsked = {};
+function _offerInvoiceConflict(name, periods, clientDbId) {
+  var period = (periods || []).filter(function (p) { return !_invConflictAsked[name + '|' + p]; })[0];
+  if (period == null || typeof showConfirm !== 'function') return;
+  _invConflictAsked[name + '|' + period] = true;
+  var prof = getProfiles()[name] || {};
+  var mine = (prof.invoices || []).filter(function (x) { return x && x._conflict && (x.billingPeriod || '') === period; })[0];
+  if (!mine) return;
+  var when = function (v) { var d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleString() : 'unknown time'; };
+  var cap = function (st) { st = String(st || 'draft'); return st.charAt(0).toUpperCase() + st.slice(1); };
+  fetch(API_BASE + '/invoices?clientId=' + encodeURIComponent(clientDbId), { headers: apiHeaders() })
+    .then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; })
+    .then(function (rows) {
+      var srv = (Array.isArray(rows) ? rows : []).filter(function (x) { return x && x.billing_period === period; })[0];
+      var srvLine = srv ? cap(srv.status) + (srv.updated_at ? ', saved ' + when(srv.updated_at) : '') : 'could not be loaded';
+      var resolve = function (keep) {
+        resolveInvoiceConflict(name, period, keep);
+        if (keep === 'server' && typeof loadProfilesAPI === 'function') loadProfilesAPI();
+      };
+      showConfirm('Someone else changed ' + name + '\u2019s ' + period + ' invoice after you opened it, so your changes were not saved.\n\n' +
+        'Their version: ' + srvLine + '\n' +
+        'Your version: ' + cap(mine.status) + ', edited ' + when(mine.savedAt) + '\n\n' +
+        'Keep theirs to discard your changes, or use yours to replace theirs.' +
+        (srv && srv.status && srv.status !== 'draft' ? '\n\n⚠️ Theirs is marked ' + cap(srv.status) + '. Replacing it may undo that.' : ''),
+        function () { resolve('server'); },
+        { title: 'Invoice changed by someone else', okText: 'Keep theirs', danger: false,
+          extraText: 'Use mine', onExtra: function () { resolve('mine'); }, cancelText: 'Decide later' });
+    });
+}
 // Resolve a flagged invoice conflict: the ONLY way a local copy may overwrite a server row it wasn't
 // derived from, and a person chooses it.
 //   keep === 'mine'   -> adopt the server's version as the token, so the next save wins.
@@ -9331,8 +9510,13 @@ function resolveInvoiceConflict(clientName, billingPeriod, keep) {
   return true;
 }
 function syncNewInvoices(name, data) {
-  var idMap = getIdMap(); var clientDbId = idMap[name];
-  if (!clientDbId || !data.invoices) return Promise.resolve();
+  var idMap = getIdMap(); var clientDbId = idMap[name] || data._dbId;
+  if (!data.invoices) return Promise.resolve();
+  if (!clientDbId) {
+    // Saying "Saved" here while invoice edits went nowhere is what this used to do.
+    var pending = data.invoices.some(function (iv) { return iv && !(iv.dbId && _invoiceSynced(iv)) && !iv._conflict; });
+    return pending ? Promise.reject(new Error('The invoice could not be saved because this client has no database record yet. Try again in a moment.')) : Promise.resolve();
+  }
   var writeBacks = [];   // {isNew, dbId, period, savedAt, newId, newVersion, sig}
   var conflicts = [];    // billing periods the server rejected as stale (409)
   var hardError = null;  // first non-conflict failure (network / 5xx)
@@ -9340,7 +9524,7 @@ function syncNewInvoices(name, data) {
     // Dirty-tracking: skip an existing invoice whose persisted fields are unchanged since its last confirmed
     // save, avoiding write amplification and false conflicts. A new invoice always sends.
     var sig = _invoiceSig(inv);
-    if (inv.dbId && inv._synced === sig) return Promise.resolve();
+    if (inv.dbId && _invoiceSynced(inv)) return Promise.resolve();
     // A conflicted invoice is never auto-sent: any write would destroy the server's different content. It
     // stays local until resolveInvoiceConflict() picks a winner.
     if (inv._conflict) { conflicts.push(inv.billingPeriod || '(no period)'); return Promise.resolve(); }
@@ -9440,6 +9624,7 @@ function syncNewInvoices(name, data) {
         're-apply your edit or keep the server version.');
       ce.isConflict = true;
       ce.conflictPeriods = conflicts.slice();
+      setTimeout(function () { _offerInvoiceConflict(name, conflicts.slice(), clientDbId); }, 0);
       throw ce;
     }
     if (hardError) throw hardError;
@@ -9535,7 +9720,8 @@ function _rosterMarkUnsaved(kind, id, failed){
 }
 function loadCaregiversAPI() {
   syncStart();
-  fetch(API_BASE + '/caregivers', { headers: apiHeaders() })
+  var _t = _loadTicket();
+  return fetch(API_BASE + '/caregivers', { headers: apiHeaders() })
     .then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
@@ -9567,10 +9753,11 @@ function loadCaregiversAPI() {
       });
       // A save may have started DURING this fetch — its writes aren't in this response, so merging
       // now would show pre-save data (mirrors the guard in loadProfilesAPI).
-      if (_savesInFlight > 0) { syncEnd(); return; }
+      if (_loadStale(_t)) { syncEnd(); return; }
       // Merge so an unsynced local addition survives. A synced row missing from the response counts as deleted,
       // so a transient empty response empties the roster until the next load.
       saveCaregiversLS(_mergeRosterMap(obj, getCaregivers()));
+      _loadOk.caregivers++;
       // Repaint now that data is in, or a cold cache renders an empty grid that never refreshes.
       if (typeof renderCaregiverGrid === 'function' && document.getElementById('cgTableBody')) renderCaregiverGrid();
       // Also refresh the dashboard count + client table caregiver column, so a cold load
@@ -9584,8 +9771,8 @@ function loadCaregiversAPI() {
 // Roster saves join the same in-flight counter as client saves, so a background reload can't briefly show
 // pre-save data.
 function _trackRosterSave(p){
-  _savesInFlight++;
-  Promise.resolve(p).then(function(){_savesInFlight--;},function(){_savesInFlight--;});
+  _savesInFlight++; _saveGen++;
+  Promise.resolve(p).then(function(){_savesInFlight--;_saveGen++;},function(){_savesInFlight--;_saveGen++;});
   return p;
 }
 function saveCaregiverAPI(id, cg, quiet) {
@@ -9622,6 +9809,11 @@ function saveCaregiverAPI(id, cg, quiet) {
         var ce = new Error("This caregiver's info was changed by someone else. Reload to get the latest, then re-apply your edit.");
         ce.isConflict = true; throw ce;
       }
+      if (r.status === 404) {
+        // The server refuses to quietly re-add a record someone deleted. Reload to see the current list.
+        var de = new Error("This caregiver was deleted by someone else, so your edit was not saved. Reload to see the current list.");
+        de.isConflict = true; throw de;
+      }
       if(!r.ok)throw new Error('HTTP '+r.status);
       return r.json();
     }).then(function(result){
@@ -9649,7 +9841,8 @@ function deleteCaregiverAPI(id) {
 
 // ── TASKS API ────────────────────────────────────────────────
 function loadTasksAPI() {
-  fetch(API_BASE + '/tasks?source=homecare', { headers: apiHeaders() })
+  var _t = _loadTicket();
+  return fetch(API_BASE + '/tasks?source=homecare', { headers: apiHeaders() })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (tasks) {
       var todos = (Array.isArray(tasks) ? tasks : []).map(function (t) {
@@ -9663,17 +9856,19 @@ function loadTasksAPI() {
           status: t.status || 'open', waitingOn: t.waiting_on || '', assignee: t.assigned_to || '',
           category: t.category || '', recordType: t.record_type || '', recordId: t.record_id || '',
           sourceKey: t.source_key || '', autoReason: t.auto_reason || '',
+          rowVersion: t.row_version || null,
         };
       });
       // Merge so a task created during the load survives; a task with a dbId that's gone from the server was
       // deleted elsewhere. Skip merging while a save is in flight, or the just-ticked task reverts.
-      if(_savesInFlight>0)return;
+      if(_loadStale(_t))return;
       // A server without the task-workflow update returns no key; keep ours, or every load would
       // re-create the same automatic task.
       var _keys={}; getTodos().forEach(function(t){if(t&&t.dbId&&t.sourceKey)_keys[t.dbId]=t.sourceKey;});
       var _keyless=0;
       todos.forEach(function(t){if(!t.sourceKey&&_keys[t.dbId]){t.sourceKey=_keys[t.dbId];_keyless++;}});
       saveTodos(_mergeByIdKeepUnsynced(todos, getTodos(), 'dbId'));
+      _loadOk.tasks++;
       _tasksLoadedOnce=!_keyless; setTimeout(function(){runAutoTasks();},1500);
       // Re-render if user is currently on the tasks page so DB-loaded tasks become clickable
       if(document.getElementById('page-tasks')&&document.getElementById('page-tasks').classList.contains('active')){
@@ -9688,7 +9883,16 @@ function saveTaskAPI(todo) {
     return _taskCreateInFlight[todo.id].then(function () { return saveTaskAPI(todo); });
   }
   var _isCreate = !!(todo && !todo.dbId);
-  var _p = _saveTaskAPIInner(todo);
+  // Edits of one task go out one at a time, each carrying the version the previous one returned.
+  // Sent together, a quick tick-then-untick would carry the same version and the second would 409.
+  var _key = todo && todo.id;
+  var _prev = _key != null && _taskSaveChain[_key];
+  var _p = _prev ? _prev.then(function () { return _saveTaskAPIInner(todo); }) : _saveTaskAPIInner(todo);
+  if (_key != null) {
+    var _tail = Promise.resolve(_p).catch(function () {});
+    _taskSaveChain[_key] = _tail;
+    _tail.then(function () { if (_taskSaveChain[_key] === _tail) delete _taskSaveChain[_key]; });
+  }
   if (_isCreate && todo && todo.id != null) {
     _taskCreateInFlight[todo.id] = Promise.resolve(_p).catch(function () {})
       .then(function () { delete _taskCreateInFlight[todo.id]; });
@@ -9708,11 +9912,27 @@ function _saveTaskAPIInner(todo) {
         status: todo.status || 'open', waiting_on: todo.waitingOn || null, assigned_to: todo.assignee || null,
         category: todo.category || null, record_type: todo.recordType || null, record_id: todo.recordId || null,
         source_key: todo.sourceKey || null, auto_reason: todo.autoReason || null,
+        // An edit only applies if the task is still the one this browser last read.
+        expected_version: (todo.dbId && _taskVersion(todo)) || undefined,
       }),
     }).then(function (r) {
+      if (r.status === 409 || (r.status === 404 && todo.dbId)) {
+        // Not retried: the next load shows the server's copy (or drops a deleted task).
+        var ce = new Error(r.status === 409
+          ? 'This task was changed by someone else, so your edit was not saved. Showing their version.'
+          : 'This task was deleted by someone else, so your edit was not saved.');
+        ce.isConflict = true;
+        setTimeout(function () { if (typeof loadTasksAPI === 'function') loadTasksAPI(); }, 0);
+        throw ce;
+      }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (result) {
+      if (result && result.row_version) {
+        todo.rowVersion = result.row_version;
+        try{ var _v=getTodos(); var _vi=_v.findIndex(function(x){return x && x.id===todo.id;});
+             if(_vi>=0){ _v[_vi].rowVersion=result.row_version; saveTodos(_v); } }catch(e){}
+      }
       // Another browser already made this automatic task: keep theirs, drop our copy.
       if (result && result.existing && !todo.dbId) {
         try{ var _a=getTodos(); if(_a.some(function(x){return x && String(x.dbId)===String(result.id);})){
@@ -9728,6 +9948,11 @@ function _saveTaskAPIInner(todo) {
       return result;
     });
   })));
+}
+// The newest version this browser holds for a task: the stored copy, which a finished save updated.
+function _taskVersion(todo){
+  try{ var cur=getTodos().find(function(x){return x && x.id===todo.id;}); if(cur&&cur.rowVersion)return cur.rowVersion; }catch(e){}
+  return todo.rowVersion || null;
 }
 // A follow-up stores its parent's LOCAL id (td_...), meaningless to the server, so send the parent's DB id.
 // If the parent isn't created yet, send null; the link is restored on the child's next save.
@@ -9759,6 +9984,7 @@ function getCaseworkers(){try{return JSON.parse(localStorage.getItem('lhca_casew
 function saveCaseworkersLS(arr){localStorage.setItem('lhca_caseworkers',JSON.stringify(arr));}
 function loadCaseworkersAPI(){
   syncStart();
+  var _t = _loadTicket();
   return fetch(API_BASE + '/caseworkers', { headers: apiHeaders() })
     .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); })
     .then(function(rows){
@@ -9770,7 +9996,7 @@ function loadCaseworkersAPI(){
                  notes:c.notes||'', supervisor_id:c.supervisor_id||'',
                  _rowVersion:c.row_version_hex||null };   // optimistic-concurrency token
       });
-      if (_savesInFlight > 0) { syncEnd(); return; }   // a save raced this fetch — don't merge stale data
+      if (_loadStale(_t)) { syncEnd(); return; }   // signed out, or a save raced this fetch
       // D11: merge so a transient empty/partial response can't wipe the cache and an unsynced local addition
       // survives. A synced row missing from the server is dropped.
       saveCaseworkersLS(_mergeRosterArr(arr, getCaseworkers()));
@@ -9796,6 +10022,11 @@ function saveCaseworkerAPI(cw, quiet){
       if (r.status === 409) {
         var ce = new Error("This caseworker's info was changed by someone else. Reload to get the latest, then re-apply your edit.");
         ce.isConflict = true; throw ce;
+      }
+      if (r.status === 404) {
+        // The server refuses to quietly re-add a record someone deleted. Reload to see the current list.
+        var de = new Error("This caseworker was deleted by someone else, so your edit was not saved. Reload to see the current list.");
+        de.isConflict = true; throw de;
       }
       if(!r.ok)throw new Error('HTTP '+r.status);
       return r.json();
@@ -9831,6 +10062,7 @@ function saveSupervisorsLS(map){localStorage.setItem('lhca_supervisors',JSON.str
 function supId(){return 'sup_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);}
 function loadSupervisorsAPI(){
   syncStart();
+  var _t = _loadTicket();
   return fetch(API_BASE+'/supervisors',{headers:apiHeaders()})
     .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
     .then(function(rows){
@@ -9839,10 +10071,11 @@ function loadSupervisorsAPI(){
         map[s.id]={id:s.id,name:s.name||'',title:s.title||'',phone:s.phone||'',email:s.email||'',
           _rowVersion:s.row_version_hex||null};   // optimistic-concurrency token
       });
-      if (_savesInFlight > 0) { syncEnd(); return; }   // a save raced this fetch — don't merge stale data
+      if (_loadStale(_t)) { syncEnd(); return; }   // signed out, or a save raced this fetch
       // Merge so an unsynced addition survives and a transient empty response doesn't wipe the cache. Synced
       // supervisors carry _rowVersion, so deletes propagate.
       saveSupervisorsLS(_mergeRosterMap(map, getSupervisors()));
+      _loadOk.supervisors++;
       // If a caseworker form is open, refresh its dropdown
       refreshSupervisorDropdowns();
       syncEnd();
@@ -9861,6 +10094,7 @@ function saveSupervisorAPI(sup){
       method:'POST',headers:apiHeaders(),body:JSON.stringify(body)
     }).then(function(r){
       if(r.status===409){ var ce=new Error("This supervisor was changed by someone else. Reload to get the latest, then re-apply your edit."); ce.isConflict=true; throw ce; }
+      if(r.status===404){ var de=new Error("This supervisor was deleted by someone else, so your edit was not saved. Reload to see the current list."); de.isConflict=true; throw de; }
       if(!r.ok)throw new Error('HTTP '+r.status);
       return r.json();
     }).then(function(result){
