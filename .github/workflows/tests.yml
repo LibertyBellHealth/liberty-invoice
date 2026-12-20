@@ -7,6 +7,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      TZ: America/Detroit   # the agency's time zone; some date tests depend on the local day
     defaults:
       run:
         working-directory: tests
