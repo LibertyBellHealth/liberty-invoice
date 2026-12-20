@@ -857,6 +857,29 @@ function _dashRecent(){
   return out.slice(0,6);
 }
 function _dashMdy(ymd){var p=String(ymd||'').slice(0,10).split('-');return p.length===3?p[1]+'/'+p[2]+'/'+p[0]:'';}
+// Birthdays in the next `days` days, matching the backend email job: active people, YYYY-MM-DD dob,
+// Feb 29 greeted on Feb 28 in non-leap years. `note` says why no email would go out.
+function upcomingBirthdays(today,days){
+  today=today||_dashYmd(0); days=days==null?14:days;
+  var ty=+today.slice(0,4), leap=function(y){return (y%4===0&&y%100!==0)||y%400===0;}, out=[];
+  var okEmail=function(e){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e||'').trim());};
+  function add(kind,id,name,dob,email,optOut){
+    var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dob||'').trim()); if(!m)return;
+    var by=+m[1],bm=+m[2],bd=+m[3]; if(by<1900||by>ty||bm<1||bm>12||bd<1||bd>31)return;
+    for(var y=ty;y<=ty+1;y++){
+      var d=(bm===2&&bd===29&&!leap(y))?28:bd;
+      var ymd=y+'-'+('0'+bm).slice(-2)+'-'+('0'+d).slice(-2), n=_daysUntil(ymd,today);
+      if(n>=0){ if(n<=days)out.push({kind:kind,id:id,name:name,date:ymd,days:n,age:y-by,
+        note:optOut?'Opted out':(okEmail(email)?'':'No email on file')}); return; }
+    }
+  }
+  var p=getProfiles(); Object.keys(p).forEach(function(k){var c=p[k];
+    if((c.clientStatus||'active')==='active')add('Client',k,k,c.dob,c.clientEmail,c.noBirthdayEmail);});
+  var cgs=getCaregivers(); Object.keys(cgs).forEach(function(id){var g=cgs[id];
+    if((g.status||'active')==='active')add('Caregiver',id,g.name||'Caregiver',g.dob,g.email,g.noBirthdayEmail);});
+  return out.sort(function(a,b){return a.days-b.days||String(a.name).localeCompare(String(b.name));});
+}
+function dashOpenCaregiver(id){navCaregivers();setTimeout(function(){openCgDetail(id);},50);}
 function dashCompleteTask(id){toggleTodo(id);renderDashboard();}
 function _initials(s){return String(s||'').split(/\s+/).map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();}
 function _daysUntil(ymd,today){
@@ -905,12 +928,20 @@ function renderDashboard(){
       '<span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span><span class="dash-row-sub">'+esc(r.kind==='Reassessment'?'MDHHS · Reassessment':'Managed care · Authorization ends')+'</span></span>'+
       '<span class="dash-due"><b>'+_dashMdy(r.date)+'</b>'+(n<0?'<span class="late">'+(-n)+' days ago</span>':n+' day'+(n===1?'':'s'))+'</span></a>';
   }).join(''):'<div class="dash-empty">No upcoming reassessments or authorization end dates.</div>';
+  var bd=upcomingBirthdays(today,14);
+  var bdHtml=bd.length?bd.slice(0,8).map(function(b){
+    var open=b.kind==='Client'?' href="'+esc(buildClientUrl(b.id))+'"':' href="#" onclick="dashOpenCaregiver(\''+escJsAttr(b.id)+'\');return false;"';
+    return '<a class="dash-row dash-link"'+open+'><span class="dash-av">'+esc(_initials(b.name))+'</span>'+
+      '<span class="dash-row-main"><span class="dash-row-t">'+esc(b.name)+'</span><span class="dash-row-sub">'+esc(b.kind+' · turns '+b.age+(b.note?' · '+b.note:''))+'</span></span>'+
+      '<span class="dash-due"><b class="'+(b.days===0?'today':'')+'">'+(b.days===0?'Today':_dashMdy(b.date))+'</b>'+(b.days===0?'':b.days+' day'+(b.days===1?'':'s'))+'</span></a>';
+  }).join('')+(bd.length>8?'<div class="dash-empty">+'+(bd.length-8)+' more</div>':''):'<div class="dash-empty">No birthdays in the next 2 weeks.</div>';
   el.innerHTML=
     '<div class="dash-cards">'+cards+'</div>'+
     '<div class="dash-panels">'+
       '<section class="dash-panel"><h2>Today’s priorities <a class="btn btn-secondary btn-sm" href="#/tasks" onclick="return navClick(event,\'#/tasks\',navTasks)">View all tasks</a></h2>'+priHtml+'</section>'+
       '<section class="dash-panel"><h2>Upcoming renewals</h2>'+renHtml+'</section>'+
       '<section class="dash-panel dash-panel-wide"><h2>Needs attention</h2><div class="dash-att-grid">'+attHtml+'</div></section>'+
+      '<section class="dash-panel" id="dashBirthdays"><h2>Upcoming birthdays</h2>'+bdHtml+'</section>'+
     '</div>';
 }
 function dashQuick(kind){
@@ -1614,7 +1645,8 @@ function renderInfoPane(){
   g.appendChild(dCg);
   // Live-In on its own row (was cramped beside the caregiver box, making it narrower)
   var dLiveIn=document.createElement('div');dLiveIn.className='info-field full';
-  dLiveIn.innerHTML='<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;margin:0;"><input type="checkbox" id="ei-live-in" '+(prof.liveIn?'checked':'')+' onchange="unsavedChanges=true;" style="width:14px;height:14px;cursor:pointer;"> Live-In Caregiver</label>';
+  dLiveIn.innerHTML='<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;margin:0;"><input type="checkbox" id="ei-live-in" '+(prof.liveIn?'checked':'')+' onchange="unsavedChanges=true;" style="width:14px;height:14px;cursor:pointer;"> Live-In Caregiver</label>'+
+    '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;margin:6px 0 0;"><input type="checkbox" id="ei-no-bday" '+(prof.noBirthdayEmail?'checked':'')+' onchange="unsavedChanges=true;" style="width:14px;height:14px;cursor:pointer;"> Don\'t send birthday email</label>';
   g.appendChild(dLiveIn);
 
   // Caseworker — full width. Open resolves by id OR by matching name, so a caseworker stored as a
@@ -2104,6 +2136,7 @@ function saveClientInfo(){
   rec.county=document.getElementById('ei-county').value;
   var cgValEl=document.getElementById('ei-caregiver-val');rec.caregiverId=cgValEl?cgValEl.value:'';
   var liveInEl=document.getElementById('ei-live-in');if(liveInEl)rec.liveIn=liveInEl.checked;
+  var noBdayEl=document.getElementById('ei-no-bday');if(noBdayEl)rec.noBirthdayEmail=noBdayEl.checked;
   var startDateEl=document.getElementById('ei-start-date');if(startDateEl)rec.startDate=startDateEl.value||'';
   var cwValEl=document.getElementById('ei-worker-val');var cwSearchEl=document.getElementById('ei-worker-search');
   rec.caseworkerId=cwValEl?cwValEl.value:'';rec.worker=cwSearchEl?cwSearchEl.value:'';
@@ -4794,6 +4827,7 @@ function renderCgInfoPane(){
 
   mkF('cgi-phone','Phone',cg.phone,false);
   mkF('cgi-email','Email',cg.email,false);
+  mkRow('<div class="info-field full"><label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;margin:0;"><input type="checkbox" id="cgi-no-bday" '+(cg.noBirthdayEmail?'checked':'')+' style="width:14px;height:14px;cursor:pointer;"> Don\'t send birthday email</label></div>');
   mkF('cgi-dl',"Driver's License #",cg.driversLicense,false);
   // SSN masked; reveals on focus, re-masks a few seconds after blur (#9). Double-click copies
   // the 9 digits with no dashes (#6).
@@ -4856,6 +4890,7 @@ function saveCgInfoPane(){
   cg.street=document.getElementById('cgi-street').value;cg.city=document.getElementById('cgi-city').value;
   cg.state=document.getElementById('cgi-state').value;cg.zip=document.getElementById('cgi-zip').value;cg.county=document.getElementById('cgi-county').value;
   var cgiDob=document.getElementById('cgi-dob');if(cgiDob)cg.dob=cgiDob.value;
+  var cgiNoBday=document.getElementById('cgi-no-bday');if(cgiNoBday)cg.noBirthdayEmail=cgiNoBday.checked;
   var cgiGender=document.getElementById('cgi-gender');if(cgiGender)cg.gender=cgiGender.value;
   cg.hireDate=document.getElementById('cgi-hire').value;cg.emptype=document.getElementById('cgi-emptype').value;
   cg.payRate=document.getElementById('cgi-pay').value;
@@ -9142,7 +9177,7 @@ function loadProfilesAPI() {
           phone: c.phone || '', homePhone: c.home_phone || '', clientEmail: c.client_email || '', caregiverId: c.caregiver_id || '',
           dob: c.dob || '', gender: c.gender || '', preferredLanguage: c.preferred_language || '',
           driversLicense: c.drivers_license || '', ssn: c.ssn || '', ssnLast4: c.ssn_last4 || '',
-          startDate: c.start_date || '', liveIn: !!c.live_in,
+          startDate: c.start_date || '', liveIn: !!c.live_in, noBirthdayEmail: !!c.no_birthday_email,
           clientStatus: c.client_status || 'active', hasComplex: !!c.has_complex,
           clientNotes: c.client_notes || '', _dbId: c.id,
           authorization: _parseAuth(c.dhs_authorization),
@@ -9220,6 +9255,7 @@ function saveProfileSP(name, data, quiet) {
     dob: data.dob || '', gender: data.gender || '', preferred_language: data.preferredLanguage || '',
     drivers_license: data.driversLicense || '', ssn: data.ssn || '',
     start_date: data.startDate || '', live_in: data.liveIn ? 1 : 0,
+    no_birthday_email: data.noBirthdayEmail ? 1 : 0,
     client_notes: data.clientNotes || '',
     // DHS-1210 authorization (hours/dates/tasks). Sent as an object; the backend
     // JSON.stringify's it. null when the client has no imported authorization yet.
@@ -9427,7 +9463,7 @@ function _clientSig(d) {
     d.hourlyRate||'', d.worker||'', d.caseworkerId||'', d.street||'', d.city||'', d.state||'',
     d.zip||'', d.county||'', d.phone||'', d.homePhone||'', d.clientEmail||'', d.caregiverId||'',
     d.clientStatus||'active', d.hasComplex?1:0, d.dob||'', d.gender||'', d.driversLicense||'',
-    d.ssn||'', d.startDate||'', d.liveIn?1:0, d.clientNotes||'',
+    d.ssn||'', d.startDate||'', d.liveIn?1:0, d.clientNotes||'', d.noBirthdayEmail?1:0,
     d.program||'', d.carrier||'', d.memberId||'', d.preferredLanguage||'',
     d.authorization?JSON.stringify(d.authorization):'',
     d.carrierAuth?JSON.stringify(d.carrierAuth):'',
@@ -9808,6 +9844,7 @@ function loadCaregiversAPI() {
           street: cg.street || '', city: cg.city || '',
           state: cg.state || '', zip: cg.zip || '', county: cg.county || '',
           dob: cg.dob || '', driversLicense: cg.drivers_license || '',
+          noBirthdayEmail: !!cg.no_birthday_email,
           // The list endpoint no longer returns the full SSN (minimum necessary) — only the last 4,
           // which is what the masked export needs. The full value is fetched when the field is focused.
           ssn: cg.ssn || '', ssnLast4: cg.ssn_last4 || '',
@@ -9857,7 +9894,8 @@ function saveCaregiverAPI(id, cg, quiet) {
         champs_id: cg.champsId || '', gender: cg.gender || '',
         milogin_username: cg.miloginUsername || '', milogin_password: cg.miloginPassword || '',
         // Identity (sensitive — these fields are masked in exports too)
-        dob: cg.dob || '', drivers_license: cg.driversLicense || '', ssn: cg.ssn || ''
+        dob: cg.dob || '', drivers_license: cg.driversLicense || '', ssn: cg.ssn || '',
+        no_birthday_email: cg.noBirthdayEmail ? 1 : 0
     };
     // S8: only send ssn when present; omitting it makes the backend keep the stored value.
     if (!cg.ssn || /^\*+-\*+-/.test(cg.ssn)) delete body.ssn;
