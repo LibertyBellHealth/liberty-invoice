@@ -8,10 +8,10 @@ const { loadApp, resetStorage } = require('./harness');
 // The 404 re-create was guarded only by "the server said 404". If the create landed but its
 // response was lost -- the very flakiness that caused the retry -- clicking Retry made a SECOND
 // client row, and syncNewInvoices then wrote a full set of invoices under it.
-// Silent re-create now happens only for a restore from backup; an ordinary save asks first (release2-deleted-client).
+// A re-create now always asks first (release2-deleted-client); these tests answer yes.
 function seed404(w) {
   resetStorage(w);
-  w.eval('_restoringClients = {"Jane Doe": true};');
+  w._askAboutDeletedClient = () => Promise.resolve(true);
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 11, invoices: [] } });
   w.localStorage.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
 }

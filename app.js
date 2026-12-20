@@ -26,7 +26,6 @@ var _savesInFlight = 0; // count of in-flight entity saves (client + roster); bl
 var _authGen = 0, _saveGen = 0;
 var _taskSaveChain = Object.create(null);   // per-task save queue (saveTaskAPI)
 var _docUploadedOnce = Object.create(null);   // document uploads that went through (_uploadDocsOneByOne)
-var _restoringClients = {};   // names a backup restore is writing; only these may be recreated after a 404
 function _loadTicket(){ return { a: _authGen, s: _saveGen }; }
 function _loadStale(t){ return !t || t.a !== _authGen || t.s !== _saveGen || _savesInFlight > 0; }
 // Successful loads per dataset, so a caller can tell a fresh load from a failed or dropped one.
@@ -7149,34 +7148,6 @@ async function _doExportClientsAsPDFFolders(clientsWithInvoices,profiles){
     if(btn){btn.disabled=false;btn.textContent=oldText||'Export Clients + Invoices (PDFs)';}
   }
 }
-// Union two invoice arrays by stable identity (dbId, else billing period + savedAt). Imported invoices win
-// on conflict, but existing ones the import lacks are KEPT, so an older backup can't drop newer invoices.
-// The invoices already here win; the backup only adds months that are missing. An old backup must never
-// turn a Submitted or Paid invoice back into its Draft. Added invoices are returned in `added`.
-function mergeInvoiceLists(existingInvs, importedInvs, added){
-  existingInvs = existingInvs || []; importedInvs = importedInvs || [];
-  var keyOf=function(inv){ return inv&&inv.dbId ? ('db:'+inv.dbId) : ('bp:'+((inv&&inv.billingPeriod)||'')); };
-  var seen={}, out=[];
-  existingInvs.forEach(function(inv){ if(!inv)return; seen[keyOf(inv)]=true; if(inv.billingPeriod)seen['bp:'+inv.billingPeriod]=true; out.push(inv); });
-  importedInvs.forEach(function(inv){
-    if(!inv||seen[keyOf(inv)]||(inv.billingPeriod&&seen['bp:'+inv.billingPeriod]))return;
-    seen[keyOf(inv)]=true; out.push(inv); if(added)added.push(inv);
-  });
-  return out;
-}
-// A restored record's sync baselines claim it matches the server — exactly what a restore makes
-// untrue, and nothing would ever be pushed. Cleared for the imported clients ONLY.
-function _clearSyncBaselines(store, names){
-  (names || Object.keys(store||{})).forEach(function(nm){
-    var p=store[nm]; if(!p||typeof p!=='object')return;
-    (p.invoices||[]).forEach(function(iv){ if(iv){ delete iv._synced; delete iv.rowVersion; } });
-    delete p._clientSynced;
-    // Drop the backup's concurrency token: a restore has read nothing, it is a deliberate
-    // overwrite. see DECISIONS.md#backup-and-restore
-    delete p._rowVersion;
-  });
-  return store;
-}
 // Two shapes are importable: the JSON export ({name:{...}}) and the OneDrive backup
 // ({clients:{...}, caregivers:{...}, ...}). Treating every top-level key as a client restored none.
 function _parseBackupFile(raw){
@@ -7231,29 +7202,6 @@ function _importProfilesRaw(raw,ev){
       });
       var conf=keys.filter(function(k){return ex[k];});
       function doImport(){
-        // Like the rosters below: a client already here keeps its current details and invoices; the backup only
-        // fills fields that are empty and months that are missing. New clients come in whole.
-        var merged=Object.assign({},ex), _newNames=[];
-        keys.forEach(function(name){
-          var incoming=imp[name],existing=ex[name];
-          if(existing){
-            var rec=Object.assign({},existing), filled=false, added=[];
-            Object.keys(incoming||{}).forEach(function(k){
-              if(k==='invoices'||k.charAt(0)==='_')return;
-              var cur=rec[k], v=incoming[k];
-              if((cur==null||cur==='')&&v!=null&&v!==''){ rec[k]=v; filled=true; }
-            });
-            rec.invoices=mergeInvoiceLists(existing.invoices, incoming&&incoming.invoices, added);
-            // Only what came from the backup loses its sync baseline, so only that is pushed.
-            added.forEach(function(iv){ delete iv._synced; delete iv.rowVersion; delete iv.dbId; });
-            if(filled) delete rec._clientSynced;
-            merged[name]=rec;
-          } else {
-            merged[name]=incoming; _newNames.push(name);
-          }
-        });
-        _clearSyncBaselines(merged, _newNames);   // whole new clients only
-        saveProfilesLS(merged);
         // Restore rosters MISSING locally (a wiped device has none) and push them to the server; existing records
         // are left alone so a restore never overwrites newer work.
         var restored={caregivers:0,caseworkers:0,supervisors:0,signatures:0};
@@ -7313,15 +7261,14 @@ function _importProfilesRaw(raw,ev){
             }
           }
         }catch(e){ console.error('roster restore failed',e); }
-        // Persist each imported client to the backend so the data isn't just local
+        // Each client goes to the server, which compares it with the real record: missing clients are created,
+        // existing ones only get empty fields and missing months. One at a time, in file order.
+        var invSkipped=[], chain=Promise.resolve();
         keys.forEach(function(name){
-          try{
-            _restoringClients[name]=true;
-            var _rp=saveProfileSP(name,merged[name]);
-            Promise.resolve(_rp).then(function(){delete _restoringClients[name];},function(){delete _restoringClients[name];});
-            _track('client '+name, _rp);
-          }
-          catch(e){ _track('client '+name, Promise.reject(e)); }
+          var p=chain.then(function(){ return restoreClientOnServer(name, imp[name]); })
+            .then(function(r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(name+' '+x.period); }); });
+          chain=p.catch(function(){});
+          _track('client '+name, p);
         });
         renderSidebarClients();renderClientGrid();updateStats();
         var _extra=[];
@@ -7349,6 +7296,8 @@ function _importProfilesRaw(raw,ev){
             }
           });
           var okCount=results.length-failed.length;
+          if(typeof loadProfilesAPI==='function') loadProfilesAPI();   // show what the server now has
+          if(invSkipped.length) _summary+='\n\nOnly the owner can restore sent or paid invoices, so these were left out: '+invSkipped.join(', ')+'.';
           if(!failed.length){
             logActivity('import','Restore complete — '+okCount+' record(s) written to the database');
             showConfirm(_summary+'\n\nAll '+okCount+' record'+(okCount===1?'':'s')+' confirmed saved to the database.',
@@ -9513,18 +9462,8 @@ var _rebornInFlight = {};
 // Creates still waiting for their new id, by client name. A second save in that window would have
 // no id either, and would create a second row.
 var _createInFlight = {};
-function saveProfileSP(name, data, quiet) {
-  if (_createInFlight[name] && !(data._dbId || getIdMap()[name])) {
-    var _after = function () {
-      var cur = getProfiles()[name];
-      if (cur && cur._dbId) { data._dbId = cur._dbId; if (cur._rowVersion) data._rowVersion = cur._rowVersion; }
-      return saveProfileSP(name, data, quiet);
-    };
-    return _createInFlight[name].then(_after, _after);
-  }
-  var idMap = getIdMap();
-  var dbId = data._dbId || idMap[name];
-  var body = {
+function _clientBody(name, data, dbId) {
+  return {
     id: dbId || undefined, client_name: name,
     first_name: data.firstName || '', last_name: data.lastName || '',
     middle_name: data.middleName || '', nickname: data.nickname || '',
@@ -9546,6 +9485,19 @@ function saveProfileSP(name, data, quiet) {
     // Carrier clients' weekly unit schedule (see _carrierAuthMonths).
     carrier_authorization: data.carrierAuth || null,
   };
+}
+function saveProfileSP(name, data, quiet) {
+  if (_createInFlight[name] && !(data._dbId || getIdMap()[name])) {
+    var _after = function () {
+      var cur = getProfiles()[name];
+      if (cur && cur._dbId) { data._dbId = cur._dbId; if (cur._rowVersion) data._rowVersion = cur._rowVersion; }
+      return saveProfileSP(name, data, quiet);
+    };
+    return _createInFlight[name].then(_after, _after);
+  }
+  var idMap = getIdMap();
+  var dbId = data._dbId || idMap[name];
+  var body = _clientBody(name, data, dbId);
   // S8: only send ssn when it's in memory, so a save before it loads keeps the stored encrypted value.
   if (!data.ssn) delete body.ssn;
   // Optimistic concurrency: send the last-read row_version for an existing client (409 on stale). Omitted
@@ -9614,9 +9566,6 @@ function saveProfileSP(name, data, quiet) {
           return _reborn.then(function (v) { delete _rebornInFlight[name]; return v; },
                               function (e) { delete _rebornInFlight[name]; throw e; });
           };
-          // Only a restore from backup recreates on its own. An ordinary save means someone deleted this
-          // client while it was open here; recreating it silently undid their delete.
-          if (_restoringClients[name]) return _recreate();
           var _ask = _askAboutDeletedClient(name).then(function (restore) {
             delete _rebornInFlight[name];
             if (restore) return _recreate();
@@ -10017,6 +9966,20 @@ function syncNewInvoices(name, data) {
 // ── DELETE client from Azure SQL ─────────────────────────────
 // Deletes a client on the server and resolves the server's answer (apiRequest's shape). The caller removes
 // the local copy only on ok, so a refused delete never makes a client vanish until the next reload.
+// Resolves with the server's answer; rejects (with its message) when the client was not restored.
+function restoreClientOnServer(name, rec){
+  rec=rec||{};
+  var client=_clientBody(name, rec);
+  if(!/^\d{3}-?\d{2}-?\d{4}$/.test(String(rec.ssn||'').trim())) delete client.ssn;
+  var invoices=(Array.isArray(rec.invoices)?rec.invoices:[]).map(function(iv){
+    return { billing_period: iv.billingPeriod||'', status: iv.status||'draft', invoice_note: iv.invoiceNote||'',
+      invoice_data: iv.data?JSON.stringify(iv.data):null };
+  });
+  return apiRequest('POST','/homecare-clients/restore',{client:client,invoices:invoices}).then(function(r){
+    if(!r.ok) throw new Error(r.error||('HTTP '+r.status));
+    return r.data||{};
+  });
+}
 function deleteClientOnServer(name) {
   var dbId = getIdMap()[name];
   if (!dbId) return Promise.resolve({ ok: true, status: 200, data: null });   // never reached the server

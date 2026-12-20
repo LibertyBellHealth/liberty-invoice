@@ -179,8 +179,14 @@ production's slot for the day — it happened on 2026-09-01.
 Since Release 2 (2026-12), restore fills gaps instead of overwriting. A client already here keeps
 its details and invoices; the backup only fills empty fields and adds billing months that are
 missing. An old backup used to turn a Submitted invoice back into its Draft. A client restored in
-full is still a deliberate overwrite. It is also the one case where a save that finds the client
-deleted on the server recreates it without asking; an ordinary save asks first.
+full is still a deliberate overwrite.
+
+Since Release 5.2 the server makes that comparison (`POST /homecare-clients/restore`), against the
+real record instead of this browser's copy, which could be stale. It creates missing clients, fills
+only empty text fields (never status or yes/no flags), adds missing months, and rolls a client back
+whole if anything fails. Sent or paid invoices come back only for the owner. The browser no longer
+merges a backup itself; it reloads from the server afterwards. A save that finds its client deleted
+on the server always asks before recreating it.
 
 ## archive-not-delete
 

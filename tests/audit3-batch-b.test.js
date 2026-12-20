@@ -71,21 +71,6 @@ test('the raster/print renderer zero-pads the minute fields', () => {
 });
 
 // ── The restore that stopped every other client syncing ──────────────────────────────────────
-test('clearing sync baselines touches ONLY the imported clients', () => {
-  const w = loadApp(); resetStorage(w);
-  const store = {
-    Imported: { clientName: 'Imported', _clientSynced: 'sigA', invoices: [{ _synced: 'i1' }] },
-    Untouched: { clientName: 'Untouched', _clientSynced: 'sigB', invoices: [{ _synced: 'i2' }] },
-  };
-  w._clearSyncBaselines(store, ['Imported']);
-  assert.strictEqual(store.Imported._clientSynced, undefined, 'the restored client re-syncs');
-  assert.strictEqual(store.Imported.invoices[0]._synced, undefined);
-  assert.strictEqual(store.Untouched._clientSynced, 'sigB',
-    'wiping this pinned every other client to its LOCAL copy forever — another device stopped arriving');
-  assert.strictEqual(store.Untouched.invoices[0]._synced, 'i2');
-});
-
-// ── A real failure must outrank a concurrent-edit conflict ───────────────────────────────────
 test('when one invoice 409s and another genuinely fails, the hard failure wins', async () => {
   const w = loadApp(); resetStorage(w);
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 7, invoices: [
