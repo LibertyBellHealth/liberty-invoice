@@ -20,7 +20,9 @@ function seed(w) {
 function quiet(w) {
   w.showConfirm = (m, cb) => { if (typeof cb === 'function') cb(); };
   w.showAlert = () => {};
-  w.saveProfileSP = () => Promise.resolve();
+  w.sent = {};
+  w.restoreClientOnServer = (name, rec) => { w.sent[name] = rec; return Promise.resolve({}); };
+  w.loadProfilesAPI = () => {};
   w.saveCaregiverAPI = () => Promise.resolve();
   w.saveCaseworkerAPI = () => Promise.resolve();
 }
@@ -37,14 +39,12 @@ test('a OneDrive backup restores onto a wiped device', async () => {
 
   await restore(w, backup);
 
-  const p = w.getProfiles();
+  const p = w.sent;   // what went to the server's restore, which decides what is missing
   assert.deepStrictEqual(Object.keys(p).sort(), ['Jane Doe', 'John Roe'],
     'both clients come back and NO metadata key becomes a client');
   assert.strictEqual(p['Jane Doe'].medicaidId, '1234567890', 'client fields survive');
   assert.strictEqual(p['Jane Doe'].invoices.length, 1, 'invoices survive');
   assert.strictEqual(p['Jane Doe'].invoices[0].billingPeriod, '07/2026');
-  assert.strictEqual(p['Jane Doe'].invoices[0]._synced, undefined,
-    'the sync baseline is cleared, so a restored invoice is actually re-sent to the DB');
   assert.strictEqual(Object.keys(w.getCaregivers()).length, 1, 'caregivers are restored');
   assert.strictEqual(w.getCaseworkers().length, 1, 'caseworkers are restored');
 });
@@ -56,7 +56,7 @@ test('the flat JSON export still restores, and metadata keys never become client
                                 'Jane Doe': { clientName: 'Jane Doe', medicaidId: '1234567890' } });
   resetStorage(w);
   await restore(w, flat);
-  assert.deepStrictEqual(Object.keys(w.getProfiles()), ['Jane Doe'],
+  assert.deepStrictEqual(Object.keys(w.sent), ['Jane Doe'],
     'the flat export still works and "_exportedAt" is not treated as a client');
 });
 

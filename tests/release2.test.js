@@ -12,7 +12,7 @@ const fail = (status) => Promise.resolve({ ok: false, status, json: () => Promis
 function app() {
   const w = loadApp();
   resetStorage(w);
-  w.eval('_savesInFlight = 0; _restoringClients = {}; _invConflictAsked = {};');
+  w.eval('_savesInFlight = 0; _invConflictAsked = {};');
   w._showSaveStatus = () => {};
   w.showConfirm = () => {};
   return w;
@@ -97,33 +97,33 @@ test('the invoice baseline is a short hash, and old full-text baselines still ma
   inv._synced = w._invoiceSig(inv); inv.data.big = 'y'; assert.strictEqual(w._invoiceSynced(inv), false);
 });
 
-test('restore never rolls back an invoice already here, but adds missing months', () => {
-  const w = app();
-  const here = [{ billingPeriod: '2026-10', status: 'submitted', dbId: 9, rowVersion: 'AA', _synced: 'h1' }];
-  const backup = [{ billingPeriod: '2026-10', status: 'draft', dbId: 9 }, { billingPeriod: '2026-09', status: 'paid', dbId: 8 }];
-  const added = [];
-  const out = w.mergeInvoiceLists(here, backup, added);
-  assert.strictEqual(out.length, 2);
-  assert.strictEqual(out.find((x) => x.billingPeriod === '2026-10').status, 'submitted', 'the old Draft replaced the Submitted invoice');
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(added.map((x) => x.billingPeriod))), ['2026-09']);
-});
-
-test('restore keeps the current details of a client already here and only fills blanks', async () => {
+test('restore sends each backup client to the server, which decides what is missing', async () => {
   const w = app();
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', phone: '555-NEW', county: '', invoices: [] } });
-  const realSave = w.saveProfileSP; w.saveProfileSP = () => Promise.resolve({});
-  let confirmText = '';
-  w.showConfirm = (msg, onOk) => { confirmText += msg + '\n'; if (onOk) onOk(); };
-  const file = JSON.stringify({ clients: { 'Jane Doe': { clientName: 'Jane Doe', phone: '555-OLD', county: 'Wayne', invoices: [] } } });
-  const ev = { target: { files: [new w.Blob([file])], value: 'x' } };
-  w.importProfiles(ev);
-  for (let i = 0; i < 40 && !confirmText; i++) await tick();
-  await settle();
-  const p = w.getProfiles()['Jane Doe'];
-  assert.strictEqual(p.phone, '555-NEW', 'an old backup overwrote the current phone number');
-  assert.strictEqual(p.county, 'Wayne', 'an empty field should be filled from the backup');
-  w.saveProfileSP = realSave;
-  assert.match(confirmText, /kept/);
+  const realFetch = w.fetch, realLoad = w.loadProfilesAPI, realConfirm = w.showConfirm;
+  const sent = []; let reloaded = 0, confirmText = '';
+  try {
+    w.loadProfilesAPI = () => { reloaded++; };
+    w.fetch = (url, opt) => {
+      if (/homecare-clients\/restore$/.test(url)) {
+        sent.push(JSON.parse(opt.body));
+        const body = { id: 5, created: false, filled: ['county'], invoicesAdded: [], invoicesSkipped: [] };
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) });
+      }
+      return ok([]);
+    };
+    w.showConfirm = (msg, onOk) => { confirmText += msg + '\n'; if (onOk) onOk(); };
+    const file = JSON.stringify({ clients: { 'Jane Doe': { clientName: 'Jane Doe', phone: '555-OLD', county: 'Wayne', invoices: [] } } });
+    w.importProfiles({ target: { files: [new w.Blob([file])], value: 'x' } });
+    for (let i = 0; i < 60 && !/confirmed saved/.test(confirmText); i++) await tick();
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].client.client_name, 'Jane Doe');
+    assert.strictEqual(sent[0].client.county, 'Wayne');
+    assert.strictEqual(w.getProfiles()['Jane Doe'].phone, '555-NEW', 'the browser must not merge the backup into its own copy');
+    assert.strictEqual(reloaded, 1, 'after a restore the app reloads what the server now has');
+    assert.match(confirmText, /kept/);
+    assert.match(confirmText, /confirmed saved/);
+  } finally { w.fetch = realFetch; w.loadProfilesAPI = realLoad; w.showConfirm = realConfirm; }
 });
 
 // A client whose row was deleted on the server: the update 404s.

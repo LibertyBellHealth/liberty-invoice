@@ -39,20 +39,6 @@ test('_asstUpdateClient: cannot set Active without an authorization or a start d
   assert.match(String(r2.error || ''), /Status must be one of/, 'free-text status is rejected');
 });
 
-test('import: _clearSyncBaselines forces a restored backup to actually re-sync', () => {
-  const w = loadApp(); resetStorage(w);
-  const restored = { 'Jane Doe': { clientName: 'Jane Doe', _clientSynced: 'stale-client-sig',
-                                   invoices: [{ dbId: 5, billingPeriod: '07/2026', _synced: 'stale-sig' },
-                                              { dbId: 6, billingPeriod: '08/2026', _synced: 'stale-sig-2' }] } };
-  w._clearSyncBaselines(restored);
-  const p = restored['Jane Doe'];
-  assert.strictEqual(p._clientSynced, undefined, 'client baseline cleared');
-  assert.strictEqual(p.invoices[0]._synced, undefined, 'invoice baseline cleared — otherwise syncNewInvoices skips it');
-  assert.strictEqual(p.invoices[1]._synced, undefined, 'every invoice, not just the first');
-  assert.strictEqual(p.invoices[0].dbId, 5, 'the db id is KEPT so the row updates rather than duplicating');
-  assert.doesNotThrow(() => w._clearSyncBaselines({ Bad: null }), 'malformed entries do not throw');
-});
-
 test('applyStates: marks never survive onto a day the month does not have', () => {
   const w = loadApp(); resetStorage(w);
   // The harness DOM already holds the grid scaffolding (svcBody/cplxBody + the All rows); wiping it

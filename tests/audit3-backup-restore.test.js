@@ -63,7 +63,7 @@ function runImport(w, payload, saveImpl) {
   w.showAlert = () => {};
   ['renderSidebarClients','renderClientGrid','updateStats','logActivity','renderNotesPane']
     .forEach((f) => { w[f] = () => {}; });
-  w.saveProfileSP = saveImpl;
+  w.restoreClientOnServer = saveImpl; w.loadProfilesAPI = () => {};
   const file = new w.File([JSON.stringify(payload)], 'backup.json', { type: 'application/json' });
   w.importProfiles({ target: { files: [file] } });
   return shown;

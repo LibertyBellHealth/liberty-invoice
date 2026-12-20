@@ -13,7 +13,7 @@ const fail = (status) => Promise.resolve({ ok: false, status, json: () => Promis
 function app() {
   const w = loadApp();
   resetStorage(w);
-  w.eval('_savesInFlight = 0; _restoringClients = {}; _docUploadedOnce = Object.create(null);');
+  w.eval('_savesInFlight = 0; _docUploadedOnce = Object.create(null);');
   w._showSaveStatus = () => {};
   w.showConfirm = () => {};
   return w;
@@ -122,7 +122,7 @@ test('the deleted-client lookup never puts the client\'s name in a URL', async (
   const w = app();
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 11, invoices: [] } });
   w.localStorage.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
-  w.eval('_restoringClients = {"Jane Doe": true};');
+  w._askAboutDeletedClient = () => Promise.resolve(true);
   const urls = [];
   w.fetch = (url, opt) => {
     urls.push(String(url));
