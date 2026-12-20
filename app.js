@@ -2607,9 +2607,8 @@ function parseDHS1210(pages){
 
 function readDHS1210File(file){
   return file.arrayBuffer().then(function(buf){
-    if(!pdfjsLib.GlobalWorkerOptions.workerSrc) pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdf.worker.min.js';
-    // isEvalSupported:false mitigates CVE-2024-4367 (JS execution from a crafted PDF; this bundle is
-    // 3.11.174, fixed in 4.2.67). These files come from outside, and this origin holds tokens and the roster.
+    if(!pdfjsLib.GlobalWorkerOptions.workerSrc) pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdf.worker.min.mjs';
+    // pdf.js 4.10.38 (CVE-2024-4367 fixed in 4.2.67); isEvalSupported:false stays as defense in depth.
     return pdfjsLib.getDocument({data:buf, isEvalSupported:false}).promise;
   }).then(function(pdf){
     var jobs=[]; for(var p=1;p<=pdf.numPages;p++)jobs.push(pdf.getPage(p).then(_dhsPageLines));
@@ -6355,6 +6354,67 @@ function _scheduleNoteSave(key, saveFn){
   _pendingNoteSaves[key]=entry;
 }
 function _flushPendingNoteSaves(){ Object.keys(_pendingNoteSaves).forEach(function(k){ var e=_pendingNoteSaves[k]; if(e) e.flush(); }); }
+// ── Password-protected FULL backups ──
+// A FULL backup carries real SSNs and MI Login passwords, so it is written only encrypted:
+// PBKDF2-SHA256 (600k rounds) → AES-256-GCM, all in the browser. The password never leaves this device and
+// is not stored anywhere; without it the file cannot be restored.
+var _BACKUP_KDF_ITER=600000;
+function _b64(buf){var b=new Uint8Array(buf),s='';for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s);}
+function _unb64(str){var s=atob(str),b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i);return b;}
+function _backupKey(password,salt,iter){
+  var c=window.crypto.subtle;
+  return c.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveKey']).then(function(base){
+    return c.deriveKey({name:'PBKDF2',salt:salt,iterations:iter,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  });
+}
+function _encryptBackup(text,password){
+  var salt=window.crypto.getRandomValues(new Uint8Array(16)), iv=window.crypto.getRandomValues(new Uint8Array(12));
+  return _backupKey(password,salt,_BACKUP_KDF_ITER).then(function(key){
+    return window.crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,new TextEncoder().encode(text));
+  }).then(function(ct){
+    return JSON.stringify({_lhcEncryptedBackup:1,kdf:'PBKDF2-SHA256',iter:_BACKUP_KDF_ITER,salt:_b64(salt),iv:_b64(iv),ct:_b64(ct)});
+  });
+}
+function _isEncryptedBackup(obj){return !!(obj&&obj._lhcEncryptedBackup===1&&obj.ct&&obj.iv&&obj.salt);}
+// Rejects with {wrongPassword:true} on a bad password (GCM tag mismatch).
+function _decryptBackup(env,password){
+  return _backupKey(password,_unb64(env.salt),env.iter||_BACKUP_KDF_ITER).then(function(key){
+    return window.crypto.subtle.decrypt({name:'AES-GCM',iv:_unb64(env.iv)},key,_unb64(env.ct));
+  }).then(function(pt){return new TextDecoder().decode(pt);},function(){var e=new Error('wrong password');e.wrongPassword=true;throw e;});
+}
+// Password dialog. confirm:true asks twice (creating a backup); otherwise once (restoring).
+function _askBackupPassword(opts,cb){
+  opts=opts||{};
+  var old=document.getElementById('backupPwModal'); if(old)old.remove();
+  var m=document.createElement('div'); m.className='modal-overlay open'; m.id='backupPwModal';
+  m.innerHTML='<div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="backupPwTitle">'+
+    '<h3 id="backupPwTitle">'+esc(opts.title||'Backup password')+'</h3>'+
+    '<p style="font-size:13px;color:#222;margin:8px 0;">'+esc(opts.message||'')+'</p>'+
+    '<label for="backupPw1" style="font-size:12px;font-weight:600;">Password</label>'+
+    '<input id="backupPw1" type="password" autocomplete="new-password" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;margin:4px 0 8px;box-sizing:border-box;">'+
+    (opts.confirm?'<label for="backupPw2" style="font-size:12px;font-weight:600;">Type it again</label>'+
+      '<input id="backupPw2" type="password" autocomplete="new-password" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;margin:4px 0 8px;box-sizing:border-box;">':'')+
+    '<div id="backupPwErr" role="alert" style="color:#B42318;font-size:12px;min-height:16px;"></div>'+
+    '<div class="modal-row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">'+
+      '<button class="btn btn-secondary" id="backupPwCancel">Cancel</button>'+
+      '<button class="btn btn-primary" id="backupPwOk">'+esc(opts.okText||'OK')+'</button></div></div>';
+  document.body.appendChild(m);
+  var p1=m.querySelector('#backupPw1'), p2=m.querySelector('#backupPw2'), err=m.querySelector('#backupPwErr');
+  function close(){m.remove();}
+  function ok(){
+    var a=p1.value, b=p2?p2.value:a;
+    if(opts.confirm&&a.length<10){err.textContent='Use at least 10 characters.';return;}
+    if(!a){err.textContent='Enter the password.';return;}
+    if(a!==b){err.textContent='The two passwords don\u2019t match.';return;}
+    close(); cb(a);
+  }
+  m.querySelector('#backupPwOk').addEventListener('click',ok);
+  m.querySelector('#backupPwCancel').addEventListener('click',function(){close(); if(opts.onCancel)opts.onCancel();});
+  [p1,p2].forEach(function(el){if(el)el.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();ok();}if(e.key==='Escape'){close();if(opts.onCancel)opts.onCancel();}});});
+  setTimeout(function(){p1.focus();},30);
+}
+var _BACKUP_PW_MSG='This backup includes full SSNs and MI Login passwords, so it will be locked with a password. '+
+  'You will need this password to restore it. It is not saved anywhere \u2014 if you lose it, this file cannot be restored.';
 function exportProfiles(){
   var p=getProfiles();if(!Object.keys(p).length){showConfirm('No clients yet.',function(){},{title:'Nothing to Export',okText:'OK',danger:false});return;}
   // Ask whether to include plaintext SSN (default: masked)
@@ -6368,7 +6428,7 @@ function exportProfiles(){
       danger:false,
       extraText:'Include Full SSN',
       extraDanger:true,
-      onExtra:function(){doExportProfiles(true);}
+      onExtra:function(){_askBackupPassword({title:'Lock this backup',message:_BACKUP_PW_MSG,confirm:true,okText:'Export'},function(pw){doExportProfiles(true,pw);});}
     }
   );
 }
@@ -6502,7 +6562,7 @@ async function backupToOneDrive(){
       danger:false,
       extraText:'Include Full SSN',
       extraDanger:true,
-      onExtra:function(){doBackupToOneDrive(true);}
+      onExtra:function(){_askBackupPassword({title:'Lock this backup',message:_BACKUP_PW_MSG,confirm:true,okText:'Back up'},function(pw){doBackupToOneDrive(true,false,pw);});}
     }
   );
 }
@@ -6552,7 +6612,9 @@ async function _fetchSsnForBackup(){
   // one you know doesn't. Report what could not be read.
   return { ssns:out, failed:failed };
 }
-async function doBackupToOneDrive(includeFullSSN,silent){
+async function doBackupToOneDrive(includeFullSSN,silent,password){
+  // Never write real SSNs/credentials to a file without a password.
+  if(includeFullSSN&&!password){ if(!silent)showAlert('A full backup must be locked with a password.'); return null; }
   var btn=document.getElementById('oneDriveBackupBtn');
   var oldText=btn?btn.textContent:'';
   if(btn&&!silent){btn.disabled=true;btn.textContent='Refreshing from DB…';}
@@ -6598,6 +6660,7 @@ async function doBackupToOneDrive(includeFullSSN,silent){
     var payload=_buildBackupPayload(includeFullSSN,_mi.creds,_ss.ssns,_cs.ssns);
     if(_stale.length)payload._possiblyOutOfDate=_stale;
     var content=JSON.stringify(payload);
+    if(includeFullSSN)content=await _encryptBackup(content,password);
     var bytes=new Blob([content]).size;
 
     // Filename: auto-backups use date-only (eligible for retention prune),
@@ -6631,7 +6694,7 @@ async function doBackupToOneDrive(includeFullSSN,silent){
         'Size: '+(bytes/1024).toFixed(1)+' KB\n'+
         'Contains: '+_backupCounts(payload)+'\n'+
         (_stale.length?'\n⚠️ Possibly out of date: '+_stale.join(', ')+' could not be loaded from the database.\n':'')+
-        (includeFullSSN?'\n⚠️ This backup contains full SSNs AND MI Login passwords. Anyone who opens the file can sign in to the State portal as your agency, which reaches EVERY client\u2019s records — not just the ones in this file. Keep your OneDrive access controlled and do not share or email it.':'')+
+        (includeFullSSN?'\n🔒 Locked with your password. It holds full SSNs and MI Login passwords; you need the password to restore it.':'')+
         '\n\nClick Open to view in OneDrive, or OK to dismiss.',
         function(){if(info.webUrl)window.open(info.webUrl,'_blank');},
         {title:'Manual Backup Complete',okText:'Open in OneDrive',danger:false,extraText:'OK',onExtra:function(){}}
@@ -6731,11 +6794,12 @@ function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId,ssnByClient)
     clients:copy
   };
 }
-function doExportProfiles(includeFullSSN){
+function doExportProfiles(includeFullSSN,password){
   if(!includeFullSSN) return _doExportProfiles(false,{ssns:{},failed:[]});
+  if(!password){showAlert('A full backup must be locked with a password.');return Promise.resolve();}
   // Recorded before the SSN reads start, so even an export that fails partway is in the log.
   _logRosterExport(true);
-  return _fetchClientSsnsForBackup().then(function(cs){ return _doExportProfiles(true,cs,true); });
+  return _fetchClientSsnsForBackup().then(function(cs){ return _doExportProfiles(true,cs,true,password); });
 }
 function _logRosterExport(includeFullSSN){
   // HIPAA §164.528: a bulk extract of the roster is a disclosure. It used to leave no record at all.
@@ -6746,7 +6810,7 @@ function _logRosterExport(includeFullSSN){
       names.forEach(function(nm){ addAuditEntry(nm,'Included in a FULL-SSN roster export'); });
   }catch(e){ console.error('export audit failed',e); }
 }
-function _doExportProfiles(includeFullSSN,_cs,_logged){
+function _doExportProfiles(includeFullSSN,_cs,_logged,password){
   var p=getProfiles();
   // Deep clone so we don't mutate live data
   var copy=_stripInternalPHI(JSON.parse(JSON.stringify(p)));
@@ -6759,11 +6823,16 @@ function _doExportProfiles(includeFullSSN,_cs,_logged){
     showAlert('Could not read the SSN of '+_cs.failed.join(', ')+'. The file is written without them.',{title:'Export is not complete',danger:true});
   if(!_logged)_logRosterExport(includeFullSSN);
   var fname='liberty_clients_'+_localYmd()+_BACKUP_ENV_TAG+(includeFullSSN?'_FULL':'_masked')+'.json';
-  var b=new Blob([JSON.stringify(copy,null,2)],{type:'application/json'}),u=URL.createObjectURL(b);
-  var a=document.createElement('a');a.href=u;a.download=fname;a.click();URL.revokeObjectURL(u);
-  if(includeFullSSN){
-    showConfirm('Backup downloaded with FULL SSN.\n\nFile: '+fname+'\n\nStore this in a secure encrypted location. Do not email or share it.',function(){},{title:'Sensitive Backup',okText:'OK',danger:false});
+  function save(text){
+    var b=new Blob([text],{type:'application/json'}),u=URL.createObjectURL(b);
+    var a=document.createElement('a');a.href=u;a.download=fname;a.click();URL.revokeObjectURL(u);
   }
+  if(!includeFullSSN){ save(JSON.stringify(copy,null,2)); return Promise.resolve(); }
+  if(!password){ showAlert('A full backup must be locked with a password.'); return Promise.resolve(); }
+  return _encryptBackup(JSON.stringify(copy),password).then(function(text){
+    save(text);
+    showConfirm('Password-locked backup downloaded.\n\nFile: '+fname+'\n\nYou need the password to restore it. Still store it somewhere safe and do not email or share it.',function(){},{title:'Backup Locked',okText:'OK',danger:false});
+  });
 }
 
 // Export all client+invoice data as multi-sheet Excel workbook
@@ -6964,8 +7033,25 @@ function _parseBackupFile(raw){
 function importProfiles(ev){
   var file=ev.target.files[0];if(!file)return;
   var r=new FileReader();r.onload=function(e){
+    var raw0=e.target.result, env=null;
+    try{ env=JSON.parse(raw0); }catch(x){}
+    if(_isEncryptedBackup(env)){
+      var tryPw=function(msg){
+        _askBackupPassword({title:'Unlock backup',message:msg,okText:'Unlock',onCancel:function(){ev.target.value='';}},function(pw){
+          _decryptBackup(env,pw).then(function(txt){_importProfilesRaw(txt,ev);},
+            function(){tryPw('That password didn\u2019t unlock this file. Try again.');});
+        });
+      };
+      tryPw('This backup is locked. Enter the password it was saved with.');
+      return;
+    }
+    _importProfilesRaw(raw0,ev);
+  };r.readAsText(file);
+}
+function _importProfilesRaw(raw,ev){
+  (function(){
     try{
-      var parsed=_parseBackupFile(e.target.result);
+      var parsed=_parseBackupFile(raw);
       var imp=parsed.clients,ex=getProfiles(),keys=Object.keys(imp);
       if(!keys.length){showConfirm('No clients found in that file.',function(){},{title:'Nothing to Import',okText:'OK',danger:false});return;}
       // For each imported record: if SSN looks masked (***-**-****), preserve any existing real SSN
@@ -7128,7 +7214,7 @@ function importProfiles(ev){
       }
     }catch(err){showConfirm('Could not read that file. It may be corrupted or not a valid JSON export.',function(){},{title:'Import Failed',okText:'OK',danger:false});}
     ev.target.value='';
-  };r.readAsText(file);
+  })();
 }
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 // Escape a value inside a JS single-quoted string inside an HTML attribute (onclick="fn('<HERE>')").

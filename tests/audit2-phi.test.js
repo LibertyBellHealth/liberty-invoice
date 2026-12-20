@@ -64,7 +64,7 @@ test('a bulk export is recorded in the activity log (HIPAA disclosure accounting
   // The full-SSN path ends by opening the confirm modal, whose DOM doesn't exist in bare jsdom.
   // The audit write happens before that, so swallow the render error and assert on the record.
   // The full export is async now (it fetches each client's SSN); the record is written before that starts.
-  try { const pr = w.doExportProfiles(true); if (pr && pr.catch) pr.catch(() => {}); } catch (e) { /* modal DOM only */ }
+  try { const pr = w.doExportProfiles(true, 'correct horse battery'); if (pr && pr.catch) pr.catch(() => {}); } catch (e) { /* modal DOM only */ }
   const log = w.getActivity();
   assert.ok(log.some(e => /export/i.test(e.type) && /FULL-SSN/.test(e.text)),
     'a full-SSN roster export must leave a record — it previously left none at all');
