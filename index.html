@@ -872,32 +872,6 @@ function aiTrack(name, props){
           </div>
         </div>
       </div>
-      <div id="supDetailView" style="display:none;">
-        <button class="btn btn-secondary btn-sm" onclick="backToSupList()" style="margin-bottom:12px;">← Back to Supervisors</button>
-        <div class="form-card" style="max-width:620px;">
-          <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
-            <div class="dh-avatar detail-avatar" id="supDetailAvatar"></div>
-            <h1 class="detail-name" id="supDetailName" style="margin:0;font-size:20px;"></h1>
-          </div>
-          <input type="hidden" id="supd-id">
-          <div class="ff-row" style="grid-template-columns:130px 1fr;">
-            <div class="ff"><label for="supd-title">Title</label>
-              <select id="supd-title"><option value=""></option><option>Mr.</option><option>Mrs.</option><option>Ms.</option><option>Miss</option><option>Dr.</option><option>Mx.</option></select>
-            </div>
-            <div class="ff"><label for="supd-name">Name *</label><input id="supd-name" maxlength="80" placeholder="Full name"></div>
-          </div>
-          <div class="ff-row">
-            <div class="ff"><label for="supd-phone">Phone</label><input id="supd-phone" maxlength="20" placeholder="(555) 555-5555"></div>
-            <div class="ff"><label for="supd-email">Email</label><input id="supd-email" maxlength="80" placeholder="name@michigan.gov"></div>
-          </div>
-          <div style="margin-top:14px;display:flex;gap:8px;">
-            <button class="btn btn-primary" onclick="saveSupDetail()">Save Changes</button>
-            <button class="btn btn-danger btn-sm" onclick="deleteSupervisorFromDetail()" style="padding:6px 14px;">Delete Supervisor</button>
-          </div>
-          <div style="border-top:1px solid #E8E8E8;margin:18px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;">Assigned Caseworkers</div>
-          <div id="supd-caseworkers"></div>
-        </div>
-      </div>
     </div>
     <div id="cwFormWrap" style="display:none;margin-top:16px;">
       <div class="form-card" style="max-width:620px;">
@@ -955,6 +929,51 @@ function aiTrack(name, props){
           <button class="btn btn-danger btn-sm" id="cwDeleteBtn" onclick="deleteCaseworker()" style="display:none;padding:6px 14px;">Delete</button>
         </div>
       </div>
+    </div>
+    <!-- Supervisor Detail View -->
+    <div id="supDetailView" style="display:none;">
+      <div class="detail-header">
+        <div class="dh-avatar detail-avatar" id="supDetailAvatar"></div>
+        <div class="dh-body">
+          <h1 class="detail-name" id="supDetailName"></h1>
+          <div class="dh-sub detail-meta" id="supDetailMeta"></div>
+        </div>
+        <div class="dh-actions detail-actions"></div>
+      </div>
+      <div class="detail-tabs">
+        <button class="dtab active" id="suptab-overview" onclick="switchSupTab('overview')">Overview</button>
+        <button class="dtab" id="suptab-info" onclick="switchSupTab('info')">Profile</button>
+        <button class="dtab" id="suptab-caseworkers" onclick="switchSupTab('caseworkers')">Caseworkers</button>
+        <button class="dtab" id="suptab-clients" onclick="switchSupTab('clients')">Clients</button>
+        <button class="dtab" id="suptab-notes" onclick="switchSupTab('notes')">Notes</button>
+        <button class="dtab" id="suptab-docs" onclick="switchSupTab('docs')">Documents</button>
+        <button class="dtab" id="suptab-audit" onclick="switchSupTab('audit')">Audit</button>
+      </div>
+      <div class="detail-pane active" id="suppane-overview"></div>
+      <div class="detail-pane" id="suppane-info">
+        <div class="form-card" id="supProfileForm" style="max-width:620px;">
+          <input type="hidden" id="supd-id">
+          <div class="ff-row" style="grid-template-columns:130px 1fr;">
+            <div class="ff"><label for="supd-title">Title</label>
+              <select id="supd-title"><option value=""></option><option>Mr.</option><option>Mrs.</option><option>Ms.</option><option>Miss</option><option>Dr.</option><option>Mx.</option></select>
+            </div>
+            <div class="ff"><label for="supd-name">Name *</label><input id="supd-name" maxlength="80" placeholder="Full name"></div>
+          </div>
+          <div class="ff-row">
+            <div class="ff"><label for="supd-phone">Phone</label><input id="supd-phone" maxlength="20" placeholder="(555) 555-5555"></div>
+            <div class="ff"><label for="supd-email">Email</label><input id="supd-email" maxlength="80" placeholder="name@michigan.gov"></div>
+          </div>
+          <div style="margin-top:14px;display:flex;gap:8px;">
+            <button class="btn btn-primary" onclick="saveSupDetail()">Save Changes</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteSupervisorFromDetail()" style="padding:6px 14px;">Delete Supervisor</button>
+          </div>
+        </div>
+      </div>
+      <div class="detail-pane" id="suppane-caseworkers"><div id="supd-caseworkers" style="max-width:620px;"></div></div>
+      <div class="detail-pane" id="suppane-clients"><div id="supClientsContent"></div></div>
+      <div class="detail-pane" id="suppane-notes"><div id="supNotesContent"></div></div>
+      <div class="detail-pane" id="suppane-docs"><div id="supDocsContent"></div></div>
+      <div class="detail-pane" id="suppane-audit"></div>
     </div>
     <!-- Caseworker Detail View -->
     <div id="cwDetailView" style="display:none;">
