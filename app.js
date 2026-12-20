@@ -6918,7 +6918,7 @@ async function _oneDrivePut(path,content,bytes){
 // Strip the dirty-tracking baseline from anything leaving the app: _clientSig embeds the raw SSN, so
 // masking prof.ssn alone isn't enough.
 function _stripInternalPHI(copy){
-  Object.keys(copy).forEach(function(name){ if(copy[name]) delete copy[name]._clientSynced; });
+  Object.keys(copy).forEach(function(name){ if(copy[name]){ delete copy[name]._clientSynced; delete copy[name]._base; } });
   return copy;
 }
 function _maskSsnValue(v){
@@ -9432,6 +9432,7 @@ function loadProfilesAPI() {
         // Client-record dirty-tracking baseline (server-confirmed state) — mirror of the
         // per-invoice _synced above. saveProfileSP skips the client POST while this matches.
         profiles[name]._clientSynced = _clientSig(profiles[name]);
+        profiles[name]._base = _clientBase(name, profiles[name]);
       });
       // A save may have started during this fetch: skip the full-store replace rather than revert its local
       // writes. A later revalidate refreshes.
@@ -9492,6 +9493,20 @@ function _clientBody(name, data, dbId) {
     day_pattern: data.tasks || null,
   };
 }
+// The client as the server last confirmed it (no id, no SSN), kept on the profile as `_base`. A save
+// sends only the fields that differ from it. see DECISIONS.md#changed-fields
+var _FLAG_FIELDS = { has_complex: 1, live_in: 1, no_birthday_email: 1 };
+function _clientBase(name, data) {
+  var b = _clientBody(name, data); delete b.id; delete b.ssn; return b;
+}
+function _fieldVal(k, v) {
+  if (_FLAG_FIELDS[k]) return v ? '1' : '0';
+  if (v == null) return '';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+function _changedFields(base, now) {
+  return Object.keys(now).filter(function (k) { return _fieldVal(k, base[k]) !== _fieldVal(k, now[k]); });
+}
 function saveProfileSP(name, data, quiet) {
   if (_createInFlight[name] && !(data._dbId || getIdMap()[name])) {
     var _after = function () {
@@ -9509,6 +9524,16 @@ function saveProfileSP(name, data, quiet) {
   // Optimistic concurrency: send the last-read row_version for an existing client (409 on stale). Omitted
   // for a new client.
   if (dbId && data._rowVersion) body.expected_version = data._rowVersion;
+  var _changed = null;   // null = send everything (a new client, or no confirmed copy to compare with)
+  if (dbId && data._base) {
+    _changed = _changedFields(data._base, _clientBase(name, data));
+    var _part = { id: body.id, client_name: name };
+    if (body.expected_version) _part.expected_version = body.expected_version;
+    _changed.forEach(function (k) { _part[k] = body[k]; });
+    if (body.ssn) _part.ssn = body.ssn;
+    body = _part;
+  }
+  var _baseNow = _clientBase(name, data);
   // Skip the client POST when an existing client's own fields are unchanged since the last confirmed save:
   // it would bump row_version and falsely 409 a concurrent invoice edit. Invoices still sync.
   var _clientSigNow = _clientSig(data);
@@ -9527,11 +9552,15 @@ function saveProfileSP(name, data, quiet) {
     return _post(body)
       .then(function (r) {
         if (r.status === 409) {
-          // Someone else changed this client since we loaded it. The stale write was rejected, so the user must
-          // reload and re-apply.
+          // Someone else changed this client since we loaded it. If they changed none of the fields this save
+          // changes, re-send these fields once on top of their version; otherwise the user must reload.
           var ce = new Error("This client's info was changed by someone else. Reload to get the latest, then re-apply your edit.");
           ce.isConflict = true;
-          throw ce;
+          return _rebaseClientSave(body, _changed, data._base).then(function (r2) {
+            if (!r2 || r2.status === 409) throw ce;
+            if (!r2.ok) { var er2 = new Error('HTTP ' + r2.status); er2.status = r2.status; throw er2; }
+            return r2.json();
+          });
         }
         // 404 on an id means the row is gone, which is what a RESTORE looks like (old _dbId, deleted row). Retry
         // once as a CREATE; only on the server's own 404, so it can't duplicate a live client.
@@ -9607,8 +9636,9 @@ function saveProfileSP(name, data, quiet) {
         }
         // Client write confirmed — advance the dirty-tracking baseline to the state we just
         // sent, so the NEXT save skips the client POST if nothing changes.
-        data._clientSynced = _clientSigNow;
-        var pcs = getProfiles(); if (pcs[name]) { pcs[name]._clientSynced = _clientSigNow; saveProfilesLS(pcs); }
+        data._clientSynced = _clientSigNow; data._base = _baseNow;
+        var pcs = getProfiles(); if (pcs[name]) { pcs[name]._clientSynced = _clientSigNow; pcs[name]._base = _baseNow; saveProfilesLS(pcs); }
+        if (result._rebased && typeof loadProfilesAPI === 'function') loadProfilesAPI();   // pick up the other edit
         aiTrack('ClientInfoUpdated',{clientName:name,clientStatus:body.client_status});
         var now = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now);
         var lsl = document.getElementById('lastSyncedLabel'); if (lsl) lsl.textContent = 'Last synced: ' + now;
@@ -9644,6 +9674,30 @@ function saveProfileSP(name, data, quiet) {
                              if (!_isConflict(e)) _markClientUnsaved(name, true);
                            });
   return _p;
+}
+// After a 409: fetch the current row; if none of `changed` differs between it and our base, re-send
+// the same fields with its version. Resolves the new response, or null when the edits overlap.
+function _rebaseClientSave(body, changed, base) {
+  if (!changed || !base || body.ssn || !body.id) return Promise.resolve(null);
+  return fetch(API_BASE + '/homecare-clients', { headers: apiHeaders() })   // whole list: no name in a URL
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .catch(function () { return null; })
+    .then(function (list) {
+      var row = (list || []).find(function (c) { return c && String(c.id) === String(body.id); });
+      var ver = row && (row.row_version_hex || row.row_version);
+      if (!ver) return null;
+      var overlap = changed.some(function (k) { return _fieldVal(k, row[k]) !== _fieldVal(k, base[k]); });
+      if (overlap) return null;
+      var again = Object.assign({}, body, { expected_version: ver });
+      return fetch(API_BASE + '/homecare-clients', { method: 'POST', headers: apiHeaders(), body: JSON.stringify(again) })
+        .then(function (r2) {
+          if (!r2.ok) return r2;
+          return r2.json().then(function (j) {
+            j._rebased = true;
+            return { ok: true, status: r2.status, json: function () { return Promise.resolve(j); } };
+          });
+        });
+    });
 }
 // Asked when a save finds its client deleted on the server. Resolves true to recreate it with this edit.
 function _askAboutDeletedClient(name){

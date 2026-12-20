@@ -221,3 +221,12 @@ real copy. Before this they sat in localStorage, wiped on tab close, idle timeou
 crash or force-quit left them on the computer, and a full store made saves fail. Preferences (column
 widths, page sizes, state rate, agency, PDF mode) and non-personal flags stay in localStorage. On load,
 any business data an older version left in localStorage is deleted. `BIZ_KEY` lists the keys.
+
+## changed-fields
+
+Release 5.4, 2026-12. Each client keeps `_base`: the record as the server last confirmed it (no id,
+no SSN). A save sends only the fields that differ from it, plus the version it started from. The
+server requires that version on every update and refuses a stale one (409). On a 409 the app fetches
+the current record: if the other person changed none of the same fields, it re-sends its fields once
+on their version and reloads to show their change; otherwise it asks the user to reload. A save that
+includes an SSN is never re-sent automatically, since the stored SSN can't be compared.
