@@ -1385,7 +1385,7 @@ function renderOverviewPane(){
       '<h4>Authorization (DHS-1210)</h4>'+
       '<div class="ov-row"><span class="ov-label">Approved / mo</span><span class="ov-value">'+(auth.hours!=null?auth.hours+'h '+(auth.minutes||0)+'m':'—')+'</span></div>'+
       '<div class="ov-row"><span class="ov-label">Reassess due</span><span class="ov-value" style="color:'+dueColor+';">'+esc(auth.reassessDate||'—')+dueTxt+'</span></div>'+
-      '<div style="margin-top:6px;font-size:10px;color:#767676;">Click to open the Authorization tab</div>'+
+      '<div style="margin-top:6px;font-size:10px;color:#5B5B5B;">Click to open the Authorization tab</div>'+
     '</div>';
   }
   var ca=isCarrierClient(prof)&&prof.carrierAuth;
@@ -1399,7 +1399,7 @@ function renderOverviewPane(){
       '<div class="ov-row"><span class="ov-label">Per week</span><span class="ov-value">'+caWk+' units · '+_caHoursLabel(caWk,caUm)+'</span></div>'+
       (caMonth?'<div class="ov-row"><span class="ov-label">This month</span><span class="ov-value">'+caMonth.units+' units · '+_caHoursLabel(caMonth.units,caUm)+'</span></div>':'')+
       '<div class="ov-row"><span class="ov-label">Ends</span><span class="ov-value" style="color:'+caEndColor+';">'+esc(_caYmdToMdy(ca.endDate)||'—')+caEndTxt+'</span></div>'+
-      '<div style="margin-top:6px;font-size:10px;color:#767676;">Click to open the Authorization tab</div>'+
+      '<div style="margin-top:6px;font-size:10px;color:#5B5B5B;">Click to open the Authorization tab</div>'+
     '</div>';
   }
   pane.innerHTML='<div class="overview-grid">'+
@@ -1741,7 +1741,7 @@ function renderAuthPane(edit){
     host.innerHTML='<div class="form-card" style="max-width:640px;text-align:center;padding:28px;">'+
       '<div style="font-size:13px;color:#5B5B5B;margin-bottom:12px;">No DHS-1210 authorization on file for this client yet.</div>'+
       '<button class="btn btn-primary" onclick="importDHS1210()">Import DHS-1210 / MDHHS-6064</button>'+
-      '<div style="font-size:11px;color:#767676;margin-top:10px;">or <a href="#" onclick="renderAuthPane(true);return false;">enter it manually</a></div>'+
+      '<div style="font-size:11px;color:#5B5B5B;margin-top:10px;">or <a href="#" onclick="renderAuthPane(true);return false;">enter it manually</a></div>'+
     '</div>';
     return;
   }
@@ -1776,8 +1776,8 @@ function renderAuthPane(edit){
       kv('Caseworker (ASW)', esc(a.aswName||prof.worker||'—'))+
     '</div>'+
     (rows?'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin:18px 0 4px;">Tasks</div>'+
-      '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#767676;text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.3px;"><th style="padding:4px 8px;">Task</th><th style="padding:4px 8px;">Time/Day</th><th style="padding:4px 8px;">Number of Days</th><th style="padding:4px 8px;text-align:right;">Time/Month</th><th style="padding:4px 8px;text-align:right;">Amount</th></tr></thead><tbody>'+rows+'</tbody></table>':'')+
-    (a.importedAt?'<div style="font-size:10px;color:#767676;margin-top:14px;">Imported '+esc(a.importedAt)+(a.sourceFile?' · '+esc(a.sourceFile):'')+'</div>':'')+
+      '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#5B5B5B;text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.3px;"><th style="padding:4px 8px;">Task</th><th style="padding:4px 8px;">Time/Day</th><th style="padding:4px 8px;">Number of Days</th><th style="padding:4px 8px;text-align:right;">Time/Month</th><th style="padding:4px 8px;text-align:right;">Amount</th></tr></thead><tbody>'+rows+'</tbody></table>':'')+
+    (a.importedAt?'<div style="font-size:10px;color:#5B5B5B;margin-top:14px;">Imported '+esc(a.importedAt)+(a.sourceFile?' · '+esc(a.sourceFile):'')+'</div>':'')+
   '</div>';
 }
 function _authEditHtml(a){
@@ -1798,7 +1798,7 @@ function _authEditHtml(a){
     '<div class="info-field" style="margin-bottom:16px;"><label for="ei-auth-total">Monthly Total ($)</label><input id="ei-auth-total" value="'+esc(a.total!=null?String(a.total):'')+'" inputmode="decimal"></div>'+
     '<div style="margin-top:14px;">'+
       '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin-bottom:6px;">Tasks</div>'+
-      '<div style="display:grid;grid-template-columns:1.7fr 0.9fr 1.4fr 0.9fr 0.9fr 24px;gap:6px;margin-bottom:5px;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:#767676;">'+
+      '<div style="display:grid;grid-template-columns:1.7fr 0.9fr 1.4fr 0.9fr 0.9fr 24px;gap:6px;margin-bottom:5px;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:#5B5B5B;">'+
         '<span style="min-width:0;overflow:hidden;">Task</span><span style="min-width:0;overflow:hidden;">Time/Day</span><span style="min-width:0;overflow:hidden;">Number of Days</span><span style="min-width:0;overflow:hidden;">Time/Month</span><span style="min-width:0;overflow:hidden;">Amount</span><span></span>'+
       '</div>'+
       '<div id="ei-auth-tasks"></div>'+
@@ -1925,7 +1925,7 @@ function _caQueueSave(clientName){
   return q.done;
 }
 function _caDiffHtml(units,posted){
-  if(posted==null||posted==='')return '<span style="color:#767676;">—</span>';
+  if(posted==null||posted==='')return '<span style="color:#5B5B5B;">—</span>';
   var d=units-posted;
   if(d===0)return '<span style="color:#166534;font-weight:600;">✓ all posted</span>';
   return d>0?'<span style="color:#92400E;font-weight:600;">'+d+' left</span>':'<span style="color:#B91C1C;font-weight:600;">'+(-d)+' over</span>';
@@ -1971,14 +1971,14 @@ function _carrierAuthViewHtml(prof){
       kv('Per week', wk+' units · '+_caHoursLabel(wk,um)+(rate!=null?' · '+_caMoney(_caAmount(wk,rate)):''))+
     '</div>'+
     '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin:18px 0 6px;">Weekly schedule (units, 1 unit = '+um+' min)</div>'+
-    '<div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:13px;"><thead><tr style="color:#767676;font-size:10px;text-transform:uppercase;">'+
+    '<div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:13px;"><thead><tr style="color:#5B5B5B;font-size:10px;text-transform:uppercase;">'+
       _CA_DAYS.map(function(d){return '<th style="padding:4px 8px;min-width:44px;">'+d+'</th>';}).join('')+'<th style="padding:4px 8px;">Week</th></tr></thead>'+
       '<tbody><tr>'+weekRow+'<td style="padding:6px 8px;text-align:center;border:1px solid #F3F3F3;font-weight:700;">'+wk+'</td></tr></tbody></table></div>'+
     '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin:18px 0 6px;">By month</div>'+
-    '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#767676;text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.3px;">'+
+    '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#5B5B5B;text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.3px;">'+
       '<th style="'+th+'">Month</th><th style="'+th+'">Dates</th><th style="'+thR+'">Authorized units</th><th style="'+thR+'">Hours</th><th style="'+thR+'">Amount</th><th style="'+thR+'">Posted units</th><th style="'+thR+'"></th>'+
     '</tr></thead><tbody>'+monthRows+'</tbody></table></div>'+
-    '<div style="font-size:11px;color:#767676;margin-top:10px;">Authorized units are counted from the weekly schedule. If the carrier’s portal shows a different number, the portal is right — check the schedule here. Type what you posted in the carrier’s system to track what’s left.</div>'+
+    '<div style="font-size:11px;color:#5B5B5B;margin-top:10px;">Authorized units are counted from the weekly schedule. If the carrier’s portal shows a different number, the portal is right — check the schedule here. Type what you posted in the carrier’s system to track what’s left.</div>'+
   '</div>';
 }
 function _carrierAuthEditHtml(prof){
@@ -2764,7 +2764,7 @@ function showDhsReview(file,res){
         if(u.verify)notes.push('read from anywhere on the form (could be a county main line/fax)');
         if(u.shared)notes.push('shared caseworker record — changes it for every client assigned to them');
         return '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:6px;"><input type="checkbox" id="dhs-upd-'+i+'"'+(u.overwrite?'':' checked')+' style="margin-top:3px;"><span>'+esc(u.label)+': '+
-          (u.from?'<span style="color:#B91C1C;text-decoration:line-through;">'+esc(u.from)+'</span> &rarr; ':'<span style="color:#767676;">(empty) &rarr; </span>')+
+          (u.from?'<span style="color:#B91C1C;text-decoration:line-through;">'+esc(u.from)+'</span> &rarr; ':'<span style="color:#5B5B5B;">(empty) &rarr; </span>')+
           '<b>'+esc(u.to)+'</b>'+
           (notes.length?'<span style="display:block;color:#b8860b;font-size:11px;font-weight:600;">⚠ '+esc(notes.join(' · '))+'</span>':'')+
           '</span></label>';
@@ -2810,7 +2810,7 @@ function showDhsReview(file,res){
       '<div style="display:flex;align-items:center;gap:8px;margin-top:8px;padding-left:24px;flex-wrap:wrap;">'+
         '<label for="dhs-start-date" style="font-size:12px;color:#5B5B5B;">Service start date</label>'+
         '<input type="date" id="dhs-start-date" value="'+esc(_firstOfEffectiveMonth(res.effectiveDate))+'" style="padding:5px 8px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;">'+
-        '<span style="font-size:11px;color:#767676;">defaults to the 1st of the effective month — edit if needed</span>'+
+        '<span style="font-size:11px;color:#5B5B5B;">defaults to the 1st of the effective month — edit if needed</span>'+
       '</div>'+
     '</div>'+
     '<div class="modal-row" style="justify-content:flex-end;gap:8px;margin-top:14px;">'+
@@ -6177,7 +6177,7 @@ function renderReports(){
     ['draft','submitted','paid'].map(function(st){
       var n=statusCounts[st],total=allInvoices.length||1;
       var pct=Math.round(n/total*100);
-      var color=st==='paid'?'#166534':st==='submitted'?'#55232C':'#aaa';
+      var color=st==='paid'?'#166534':st==='submitted'?'#55232C':'#767676';
       return '<tr><td style="text-transform:capitalize;">'+st+'</td><td style="font-weight:600;">'+n+'</td>'+
         '<td style="width:200px;"><div class="report-bar"><div class="report-bar-fill" style="width:'+pct+'%;background:'+color+';"></div></div><span style="font-size:10px;color:#5B5B5B;">'+pct+'%</span></td></tr>';
     }).join('')+
@@ -6194,7 +6194,7 @@ function renderReports(){
     (clientRows.length?'<table class="report-table"><thead><tr><th>Client</th><th>Total</th><th>Paid</th><th>Open</th></tr></thead><tbody>'+
     clientRows.map(function(r){
       return '<tr><td style="cursor:pointer;color:#55232C;" onclick="navDetail(\''+escJsAttr(r.name)+'\')">'+esc(r.name)+'</td><td>'+r.total+'</td>'+
-        '<td style="color:#166534;font-weight:600;">'+r.paid+'</td><td style="color:'+(r.open?'#92400E':'#aaa')+';font-weight:600;">'+r.open+'</td></tr>';
+        '<td style="color:#166534;font-weight:600;">'+r.paid+'</td><td style="color:'+(r.open?'#92400E':'#767676')+';font-weight:600;">'+r.open+'</td></tr>';
     }).join('')+'</tbody></table>':'<div style="color:#5B5B5B;font-size:13px;">No client data yet.</div>');
   c.appendChild(s2);
   var byMonth={};
@@ -11537,6 +11537,57 @@ function renderCwAuditPane(){
     pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">Sign in to view audit log.</div>';
   }
 }
+
+//  DIALOG FOCUS
+// Every pop-up is a .modal-overlay with class "open". On open, focus moves into it; Tab and Shift+Tab stay
+// inside the topmost one; on close, focus goes back to whatever opened it. One observer covers the static
+// modals and the ones built on the fly.
+var _dlgStack=[];
+function _dlgOpenList(){
+  return [].slice.call(document.querySelectorAll('.modal-overlay.open')).filter(function(m){return getComputedStyle(m).display!=='none';});
+}
+function _dlgFocusables(m){
+  return [].slice.call(m.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'))
+    .filter(function(el){return el.getClientRects().length>0;});
+}
+function _dlgFocusInto(m){
+  if(m.contains(document.activeElement))return;
+  var f=_dlgFocusables(m);
+  var pick=m.querySelector('[autofocus]')||f.filter(function(el){return /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName);})[0]||f[0];
+  if(pick){try{pick.focus();}catch(e){}}
+  else{var box=m.querySelector('[role=dialog]')||m; if(!box.hasAttribute('tabindex'))box.setAttribute('tabindex','-1'); try{box.focus();}catch(e){}}
+}
+function _dlgSync(){
+  var open=_dlgOpenList();
+  // Closed since last time: drop them, and hand focus back if it was left stranded.
+  for(var i=_dlgStack.length-1;i>=0;i--){
+    var e=_dlgStack[i];
+    if(open.indexOf(e.m)>=0)continue;
+    _dlgStack.splice(i,1);
+    var ae=document.activeElement;
+    var stranded=!ae||ae===document.body||!ae.isConnected||e.m.contains(ae);
+    if(stranded&&e.ret&&e.ret.isConnected){try{e.ret.focus();}catch(x){}}
+  }
+  open.forEach(function(m){
+    if(_dlgStack.some(function(e){return e.m===m;}))return;
+    _dlgStack.push({m:m,ret:document.activeElement});
+    _dlgFocusInto(m);
+  });
+}
+var _dlgPending=false;
+function _dlgSchedule(){ if(_dlgPending)return; _dlgPending=true; setTimeout(function(){_dlgPending=false;_dlgSync();},0); }
+if(typeof MutationObserver!=='undefined'){
+  new MutationObserver(_dlgSchedule).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
+}
+document.addEventListener('keydown',function(e){
+  if(e.key!=='Tab')return;
+  var open=_dlgOpenList(); if(!open.length)return;
+  var top=open[open.length-1], f=_dlgFocusables(top);
+  if(!f.length){e.preventDefault();_dlgFocusInto(top);return;}
+  var first=f[0], last=f[f.length-1], ae=document.activeElement, inside=top.contains(ae);
+  if(e.shiftKey&&(ae===first||!inside)){e.preventDefault();last.focus();}
+  else if(!e.shiftKey&&(ae===last||!inside)){e.preventDefault();first.focus();}
+},true);
 
 //  KEYBOARD SHORTCUTS & NAVIGATION GUARD
 document.addEventListener('keydown',function(e){
