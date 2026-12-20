@@ -22,6 +22,22 @@
     {
       "route": "/tests/*",
       "statusCode": 404
+    },
+    {
+      "route": "/DECISIONS.md",
+      "statusCode": 404
+    },
+    {
+      "route": "/ENGINEERING-RULES.md",
+      "statusCode": 404
+    },
+    {
+      "route": "/MASTER-PLAN.md",
+      "statusCode": 404
+    },
+    {
+      "route": "/.github/*",
+      "statusCode": 404
     }
   ],
   "globalHeaders": {

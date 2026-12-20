@@ -26,6 +26,7 @@ const ALLOWED = {
   _clearCarrierAuth: 'same shape as _clearAuth — captures forClient before the dialog',
   handleCgDocScan: 'same — the upload target is captured before the request',
   deleteCaseworker: 'the callback filters by the captured id, not by the global',
+  archiveClient: 'writes only to the captured name; the global is compared to it to decide whether to leave the page',
 };
 
 function offenders() {

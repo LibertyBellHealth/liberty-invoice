@@ -50,34 +50,36 @@ test('a server copy that DOES carry a pattern is not overwritten by the local on
 });
 
 // ── Deleting a client left their SSN in memory, keyed by NAME ────────────────────────────────
-test('deleting a client does not leave their SSN attached to the next client of the same name', () => {
+test('deleting a client does not leave their SSN attached to the next client of the same name', async () => {
   const w = loadApp(); resetStorage(w);
   w.showConfirm = (msg, onOk) => onOk();
   w.showAlert = () => {}; w.showToast = () => {};
-  w.deleteProfileSP = () => Promise.resolve(); w.saveTaskAPI = () => Promise.resolve();
+  w.saveTaskAPI = () => Promise.resolve();
   w.addAuditEntry = () => {}; w.logActivity = () => {}; w.navHome = () => {}; w.aiTrack = () => {};
   w.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
   w.saveProfilesLS({ 'John Smith': { clientName: 'John Smith', ssn: '111-22-3333' } });
   w.activeProfileName = 'John Smith';
   assert.strictEqual(w.getProfiles()['John Smith'].ssn, '111-22-3333', 'precondition: the SSN is in the overlay');
   w.deleteClient();
+  await new Promise(r => setTimeout(r, 20));   // the delete waits for the server's answer
   // A DIFFERENT person who happens to share the name
   w.saveProfilesLS({ 'John Smith': { clientName: 'John Smith' } });
   assert.ok(!w.getProfiles()['John Smith'].ssn,
     'the deleted patient’s SSN was re-attached to the new record and encrypted into their row');
 });
 
-test('deleting a client detaches its tasks instead of orphaning them', () => {
+test('deleting a client detaches its tasks instead of orphaning them', async () => {
   const w = loadApp(); resetStorage(w);
   w.showConfirm = (msg, onOk) => onOk();
   w.showAlert = () => {}; w.showToast = () => {};
-  w.deleteProfileSP = () => Promise.resolve(); w.saveTaskAPI = () => Promise.resolve();
+  w.saveTaskAPI = () => Promise.resolve();
   w.addAuditEntry = () => {}; w.logActivity = () => {}; w.navHome = () => {}; w.aiTrack = () => {};
   w.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
   w.saveProfilesLS({ 'John Smith': { clientName: 'John Smith' } });
   w.saveTodos([{ id: 'td_1', text: 'Reassessment', client: 'John Smith' }]);
   w.activeProfileName = 'John Smith';
   w.deleteClient();
+  await new Promise(r => setTimeout(r, 20));   // the delete waits for the server's answer
   assert.strictEqual(w.getTodos()[0].client, '',
     'a name-keyed task pointing at a deleted client is invisible, and the next same-name client adopts it');
 });

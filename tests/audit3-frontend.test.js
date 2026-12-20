@@ -190,13 +190,15 @@ function seedInner(w) {
     w.document.body.insertAdjacentHTML('beforeend', '<div id="page-invoice" class="page"></div>');
   }
   w.saveProfilesLS({ 'Client A': { clientName: 'Client A', clientStatus: 'active', startDate: '2026-01-01',
-    caseworkerId: 'cw1', invoices: [{ billingPeriod: '08/2026', status: 'draft', data: {} }] } });
+    caseworkerId: 'cw1', invoices: [{ billingPeriod: '08/2026', status: 'draft', dbId: 1, data: {} }] } });
   w.saveCaseworkersLS([{ id: 'cw1', name: 'Worker One', email: 'one@mi.gov' }]);
   if (!w._realValidate) w._realValidate = w.validateInvoiceForSend;
   w.validateInvoiceForSend = () => [];
   w.loadInvoiceForCapture = async () => {};
   w.captureInvoicePDF = async () => 'BASE64PDF';
-  w.markInvoiceSubmitted = async () => true; w.closeMonthlyInvModal = () => {};
+  w.closeMonthlyInvModal = () => {};
+  w.claimInvoiceSend = async () => ({ ok: true, attemptId: 'a1' });
+  w.recordInvoiceSend = async (a, outcome) => [{ id: 1, status: outcome === 'sent' ? 'submitted' : 'draft', send_state: outcome }];
   w.updateStats = () => {}; w.showToast = () => {}; w.showAlert = () => {};
 }
 

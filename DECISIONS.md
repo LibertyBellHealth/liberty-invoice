@@ -181,3 +181,28 @@ its details and invoices; the backup only fills empty fields and adds billing mo
 missing. An old backup used to turn a Submitted invoice back into its Draft. A client restored in
 full is still a deliberate overwrite. It is also the one case where a save that finds the client
 deleted on the server recreates it without asking; an ordinary save asks first.
+
+## archive-not-delete
+
+Owner decision, 2026-12-19. Financial history is never deleted. A client with any Submitted or Paid
+invoice cannot be deleted by anyone, the owner included; it is **archived** instead (status
+`archived`). Archived clients are hidden from the client list (choose Archived in the status filter
+to see them), never billed, and come back by changing their status. A client with only Draft
+invoices can still be deleted, and its drafts go with it.
+
+The server enforces this (409 on delete) and so does the database: the Invoices foreign key no longer
+cascades, so a client row with invoices cannot be removed by any route.
+
+## invoice-sends
+
+An email cannot be unsent, so every invoice send is recorded on the server in three steps: the
+invoices are **claimed** before Outlook is asked to send, then the outcome is recorded as **sent**
+(the server marks them Submitted), **failed** (Outlook refused; safe to send again) or
+**uncertain** (no answer, so nobody knows). An uncertain send is never retried automatically: the
+Billing page lists it, the owner checks Outlook's Sent Items, and marks it "It was sent" or "It
+wasn't sent". A claim that never reports back counts as uncertain after 15 minutes. Re-sending an
+invoice that is already Submitted stays possible from the invoice screen, as a deliberate choice.
+
+Staff may create and edit Draft invoices only. Submitting, marking Paid, unlocking and deleting are
+the owner's, and a Paid invoice's content cannot change, even by the owner, until it is unlocked
+back to Draft. The server enforces all of this.
