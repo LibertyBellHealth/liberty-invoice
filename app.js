@@ -9423,6 +9423,7 @@ function loadProfilesAPI() {
           clientNotes: c.client_notes || '', _dbId: c.id,
           authorization: _parseAuth(c.dhs_authorization),
           carrierAuth: _parseAuth(c.carrier_authorization),
+          tasks: _parseAuth(c.day_pattern) || undefined,
           // Optimistic-concurrency token (see saveProfileSP). Tolerant of both the bundled
           // (row_version_hex) and plain (/homecare-clients) endpoints.
           _rowVersion: c.row_version_hex || (typeof c.row_version === 'string' ? c.row_version : null),
@@ -9487,6 +9488,8 @@ function _clientBody(name, data, dbId) {
     dhs_authorization: data.authorization || null,
     // Carrier clients' weekly unit schedule (see _carrierAuthMonths).
     carrier_authorization: data.carrierAuth || null,
+    // Default day-grid pattern for a new invoice (see loadProfileIntoForm).
+    day_pattern: data.tasks || null,
   };
 }
 function saveProfileSP(name, data, quiet) {
@@ -9702,6 +9705,7 @@ function _clientSig(d) {
     d.program||'', d.carrier||'', d.memberId||'', d.preferredLanguage||'',
     d.authorization?JSON.stringify(d.authorization):'',
     d.carrierAuth?JSON.stringify(d.carrierAuth):'',
+    d.tasks?JSON.stringify(d.tasks):'',
   ]);
 }
 // True when the local copy holds changes the server has not confirmed. Drives whether a background
@@ -9752,8 +9756,8 @@ function _mergeProfilesLoad(serverProfiles, localProfiles){
     }
     // else: previously-synced, clean, and gone from the server → deleted elsewhere → drop.
   }
-  // Carry forward local-only fields the server never returns: `tasks` (the default day-grid pattern) would
-  // otherwise be lost whenever the server copy wins. Only where the server copy has none.
+  // A pattern made here before the server stored it (5.3b) is kept until it saves. Only where the server
+  // copy has none.
   for (var _n in out) {
     if (out[_n] && localProfiles[_n] && localProfiles[_n].tasks && !out[_n].tasks) out[_n].tasks = localProfiles[_n].tasks;
   }
