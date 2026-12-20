@@ -375,6 +375,7 @@ input.ff-invalid,.ff input.ff-invalid,.info-field input.ff-invalid{border-color:
 .status-active{background:#ECFDF3;color:#166534;}
 .status-inactive{background:#f5f5f5;color:#666;}
 .status-terminated{background:#FEECEC;color:#B91C1C;}
+.status-archived{background:#EEEEEE;color:#4B4B4B;}
 .cg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;}
 
 /* SETTINGS */
@@ -634,6 +635,7 @@ body.db-syncing button[data-sync-disable="1"]{opacity:0.5!important;cursor:not-a
 .cs-inactive{background:#f5f5f5;color:#777;}
 .cs-lost{background:#FFF4DB;color:#92400E;}
 .cs-terminated{background:#FEECEC;color:#B91C1C;}
+.cs-archived{background:#EEEEEE;color:#4B4B4B;}
 
 /* BULK SELECT */
 .ct-bulk-bar{display:none;align-items:center;gap:10px;padding:8px 16px;background:#FDFDEF;border-bottom:1px solid #DDDDDD;font-size:12px;color:#55232C;font-weight:600;}
@@ -1115,7 +1117,7 @@ h2,h3,.section-title{color:var(--text);}
 .st-pill .status-dot{display:none;}
 .st-pill.st-active{background:var(--status-ok-bg);color:var(--status-ok);}
 .st-pill.st-inactive{background:var(--status-warning-bg);color:var(--status-warning);}
-.st-pill.st-terminated,.st-pill.st-lost{background:var(--neutral-pill-bg);color:var(--neutral-pill-text);}
+.st-pill.st-terminated,.st-pill.st-lost,.st-pill.st-archived{background:var(--neutral-pill-bg);color:var(--neutral-pill-text);}
 .entity-table thead th,.client-table thead th{background:var(--table-header-bg);color:var(--text-muted);font-weight:600;font-size:12px;text-transform:none;letter-spacing:0;}
 .client-table tbody tr{border-bottom-color:var(--table-row-border);}
 .client-table tbody td{padding-top:11px;padding-bottom:11px;}
@@ -1222,3 +1224,6 @@ h2,h3,.section-title{color:var(--text);}
 .bill-warn{color:#92400E;}
 .bill-issue{font-size:11.5px;color:#92400E;line-height:1.4;}
 .bill-empty{padding:24px;text-align:center;color:var(--text-muted);font-size:13px;background:#fff;border:1px solid var(--card-border,#DDD);border-radius:9px;}
+.bill-checks{margin:0 0 16px;padding:14px 16px;background:#FFF7ED;border:1px solid #F5C99B;border-left:4px solid #C2410C;border-radius:9px;}
+.bill-checks-title{font-weight:700;color:#9A3412;margin-bottom:4px;}
+.bill-checks .bill-table{margin-top:10px;}

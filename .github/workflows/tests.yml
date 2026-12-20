@@ -1,0 +1,21 @@
+# Runs the front-end tests on every pull request and every push to main (ENGINEERING-RULES.md #22).
+name: tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/Detroit   # the agency's time zone; some date tests depend on the local day
+    defaults:
+      run:
+        working-directory: tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci --no-audit --no-fund
+      - run: npm test

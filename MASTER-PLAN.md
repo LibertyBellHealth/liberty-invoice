@@ -1,0 +1,100 @@
+# Stability master plan
+
+Approved by the owner on 2026-12-19, after ChatGPT code review round 2. The goal is to remove the causes
+of recurring bugs, not just the individual bugs. Every production deploy still needs the owner's OK.
+Rules: `ENGINEERING-RULES.md`. Business decisions: `DECISIONS.md`.
+
+Status legend: ⬜ not started · 🔨 in progress · ✅ live in production
+
+## Owner decisions (2026-12-19)
+
+- Clients with submitted or paid invoices are **archived, never deleted**, not even by the owner.
+- Duplicate client names are **blocked** until clients are keyed by database id (Release 7).
+- Multiple caregivers per client and coverage history: on the roadmap, **after** the stability work.
+- Business data moves from `localStorage` to memory; Azure SQL is authoritative; saves send only
+  changed fields.
+- Shared mechanisms and a permanent automated regression suite.
+- Release 5 ships as small, independently tested PRs.
+
+## Root causes being removed
+
+1. The browser copy acts as an authority (stale copies overwrite newer data). → Releases 4–5.
+2. Rules enforced only in the screen. → Release 4.
+3. Clients keyed by name. → Release 7.
+
+## Release 4: billing and privacy 🔨 (built, on dev; awaiting owner review)
+
+- **4.1 backend**
+  - staff edit drafts only; owner-only submit, paid, unlock and delete; paid content locked on the
+    server
+  - archive instead of delete for clients with invoice history; invoices foreign key changed to
+    NO ACTION
+  - status and pay-rate validation
+  - `'homecare'` scope on every Home Care endpoint
+  - invoice send claim (claim → send → record sent / failed / uncertain)
+  - `Cache-Control: no-store` on secrets
+- **4.2 front end**
+  - billing re-reads each client and invoice from the server before sending
+  - claim → send → record
+  - uncertain sends shown to the owner
+  - Archive button
+  - shared escaping helpers and an escaping sweep
+  - messages reflect confirmed writes only
+- **4.3 tooling**
+  - tests run on every PR (GitHub Actions, both repos)
+  - backend `deploy.sh` refuses to deploy when tests fail
+  - guard tests: scope, html
+- **Migration:** `migrate-release4.sql`: invoice send-tracking columns, foreign key → NO ACTION,
+  preflight report of stored status values.
+
+## Release 5: data foundation (small PRs, riskiest release) ⬜
+
+- 5.1 backend: PATCH endpoints (field allowlist, version required); idempotent create; duplicate-name
+  block; SSN present/unreadable flags.
+- 5.2 backend: server-side restore (insert missing, fill empty fields only, never overwrite).
+- 5.3 front end: in-memory store behind the existing get/save functions; preferences stay in
+  `localStorage`; invoice day-grid pattern saved to the server.
+- 5.4 front end: forms capture their version on open and send only changed fields; the browser copy
+  is updated from the server response.
+- 5.5 front end: SSN sent only when typed; secret caches cleared on version change; sign-out checks on
+  late responses; task delete sends its version.
+- 5.6 front end: restore uses the server endpoint; failed restores can be retried.
+- **Migration:** create key and normalized-name unique index (preflight: duplicate-name query must
+  return 0); column for the day-grid pattern.
+
+## Release 6: reliable automation ⬜
+
+- 6.1 birthdays:
+  - recheck the person before claiming
+  - no name in the subject
+  - retry only confirmed failures; stuck/uncertain flagged
+  - emails stay off until this ships
+- 6.2 carrier renewal tasks keyed by id; signing resend in one transaction; signing token in the URL
+  fragment (legacy lookup removed after 14 days); idempotent uploads.
+- 6.3 owner "Needs attention" rows on the dashboard: uncertain invoice sends, failed or stuck
+  birthdays, backup failures, restore failures.
+- **Migration:** one-pending-request-per-signing-chain index.
+
+## Release 7: ids and data model ⬜
+
+- 7.1–7.4 front end keyed by client id, one area at a time (store, lists/detail, invoices/billing,
+  tasks/documents). Duplicate-name block relaxed afterwards.
+- 7.5 `ClientNotes` table (append-only entries).
+- Later, after stability: multiple caregivers and coverage history.
+
+## Release 8: cleanup ⬜
+
+Redundant requests, a single connection-pool promise, the dialog open-order stack, backup-format
+bounds, the 36-month cap, remaining indicators, and measured performance work.
+
+## Risks raised during the work
+
+- **Dev backend uses the production encryption key** (found 2026-12-19). Dev runs with sign-in off
+  and no key override, so it encrypts and decrypts with the production SSN key. Dev holds only
+  fictional data, so nothing real is exposed, but untested code on dev runs with the real key.
+  Proposed fix: a separate dev-only key (owner approval needed). Not yet scheduled.
+- **Project notes were public** (found 2026-12-19). The site serves every root file, so
+  `DECISIONS.md` was readable without signing in. Release 4 blocks all root `.md` files and `.github/`,
+  and a test fails if a new notes file is added without a block.
+- **Health CRM backend branch.** The Health CRM runs its own app from a separate backend branch.
+  Release 4 touches shared files (`db.js`, endpoint files), so that branch will need a merge.

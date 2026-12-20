@@ -19,7 +19,7 @@ test('parallel deletes do not resurrect each other in lhca_id_map', async () => 
   const resolvers = [];
   w.fetch = () => new Promise(res => resolvers.push(() => res({ ok: true, status: 200 })));
   // three deletes fired in one synchronous pass, as bulkDelete does
-  w.deleteProfileSP('A'); w.deleteProfileSP('B'); w.deleteProfileSP('C');
+  w.deleteClientOnServer('A'); w.deleteClientOnServer('B'); w.deleteClientOnServer('C');
   resolvers.forEach(fn => fn());                       // then all three responses land
   await new Promise(r => setTimeout(r, 30));
   const map = w.getIdMap();

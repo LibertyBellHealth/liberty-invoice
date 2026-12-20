@@ -53,7 +53,9 @@ test('Send All skips a client with no invoice instead of emailing a blank certif
   const captured = [];
   w.loadInvoiceForCapture = async (name) => { captured.push(name); };
   w.captureInvoicePDF = async () => 'BASE64';
-  w.markInvoiceSubmitted = async () => true; w.closeMonthlyInvModal = () => {};
+  w.closeMonthlyInvModal = () => {};
+  w.claimInvoiceSend = async () => ({ ok: true, attemptId: 'a1' });
+  w.recordInvoiceSend = async (a, outcome) => [{ id: 1, status: outcome === 'sent' ? 'submitted' : 'draft', send_state: outcome }];
   w.updateStats = () => {}; w.showToast = () => {};
   const alerts = [];
   w.showAlert = (m) => alerts.push(String(m));

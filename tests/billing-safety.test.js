@@ -10,7 +10,7 @@ function stub(w, name, fn) { restore.push([w, name, w[name]]); w[name] = fn; }
 afterEach(() => { while (restore.length) { const [w, n, f] = restore.pop(); w[n] = f; } });
 
 const json = (body, status) => ({ ok: (status || 200) < 400, status: status || 200,
-  json: () => Promise.resolve(body), text: () => Promise.resolve('') });
+  json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 const tick = () => new Promise(r => setTimeout(r, 20));
 
 // The invoice editor with Alice open and two clients on file.
@@ -35,6 +35,13 @@ function invoiceApp(opts) {
     if (/graph\.microsoft/.test(url)) { s.mailed++; return Promise.resolve(json({}, 202)); }
     const body = o && o.body ? JSON.parse(o.body) : null;
     if (body) s.posts.push({ url, body });
+    // Release 4 send tracking: the claim reserves, the result marks Submitted on the server.
+    if (/\/send-claim$/.test(url)) { s.claimed = body.invoice_ids; return Promise.resolve(json({ claimed: body.invoice_ids })); }
+    if (/\/send-result$/.test(url)) {
+      if (opts.resultStatus) return Promise.resolve(json({ error: 'down' }, opts.resultStatus));
+      return Promise.resolve(json({ updated: (s.claimed || []).map(id => ({ id, status: body.outcome === 'sent' ? 'submitted' : 'draft',
+        send_state: body.outcome, row_version: '00000000000000BB' })) }));
+    }
     if (/\/invoices$/.test(url) && opts.invoiceStatus) {
       const st = opts.invoiceStatus(body);
       if (st !== 200) return Promise.resolve(json({ error: 'changed by someone else', current_version: 'AB' }, st));
@@ -96,7 +103,8 @@ test('C3: a rejected invoice save sends nothing', async () => {
 });
 
 test('C3: emailed but the Submitted status not saved -> a clear do-not-resend warning', async () => {
-  const { w, s } = invoiceApp({ invoiceStatus: (b) => (b.status === 'submitted' ? 500 : 200) });
+  const { w, s } = invoiceApp({ resultStatus: 500 });
+  w.SEND_RECORD_RETRY_MS = 0;
   await w.sendEmail();
   await tick();
   assert.strictEqual(s.mailed, 1);
@@ -202,12 +210,13 @@ function monthlyApp() {
   stub(w, 'validateInvoiceForSend', () => []);
   stub(w, 'loadInvoiceForCapture', async () => {});
   stub(w, 'captureInvoicePDF', async () => 'PDF');
-  stub(w, 'markInvoiceSubmitted', async (n) => { s.marked.push(n); return true; });
+  stub(w, 'claimInvoiceSend', async (ids) => { s.claimedIds = ids; return { ok: true, attemptId: 'a1' }; });
+  stub(w, 'recordInvoiceSend', async (a, outcome) => (s.claimedIds || []).map(id => ({ id, status: outcome === 'sent' ? 'submitted' : 'draft', send_state: outcome })));
   stub(w, 'sendMailWithPDF', async (to, subj, body, atts) => { s.sentTo = to; s.atts = atts.map(a => a.clientName); return { ok: true }; });
-  const inv = () => [{ billingPeriod: '08/2026', status: 'draft', dbId: 1, data: {} }];
+  const inv = (id) => [{ billingPeriod: '08/2026', status: 'draft', dbId: id, data: {} }];
   w.saveProfilesLS({
-    Ann: { clientName: 'Ann', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', invoices: inv() },
-    Ben: { clientName: 'Ben', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', invoices: inv() },
+    Ann: { clientName: 'Ann', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', invoices: inv(1) },
+    Ben: { clientName: 'Ben', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', invoices: inv(2) },
   });
   w.saveCaseworkersLS([{ id: 'cw1', name: 'Casey', email: 'old@example.com' }]);
   return { w, s };
@@ -257,7 +266,8 @@ test('P3: a PDF that fails is named, left out, and not marked Submitted', async 
   stub(w, 'loadInvoiceForCapture', async (n) => { if (n === 'Ben') throw new Error('the signature it was signed with has been deleted'); });
   await w._doMonthlyEmailSendInner('old@example.com', 'Casey', '08/2026', [{ name: 'Ann' }, { name: 'Ben' }], 0, [], []);
   assert.strictEqual(JSON.stringify(s.atts), '["Ann"]');
-  assert.strictEqual(JSON.stringify(s.marked), '["Ann"]');
+  assert.strictEqual(JSON.stringify(s.claimedIds), '[1]', 'only Ann is reserved and marked Submitted');
+  assert.strictEqual(w.getProfiles().Ben.invoices[0].status, 'draft');
   assert.match(s.alerts.join(' '), /Ben \(.*deleted/);
 });
 

@@ -146,6 +146,107 @@ function _onApiAuthFail(){
 function getIdMap() {
   try { return JSON.parse(localStorage.getItem('lhca_id_map') || '{}'); } catch(e) { return {}; }
 }
+
+// ── Shared API request (ENGINEERING-RULES.md #14, #20) ───────────────────────
+// New server calls go through here: sign-in token, a timeout, and a sign-out check, so a reply that lands
+// after sign-out is dropped. Never throws. Resolves {ok, status, data, error, conflict, network, timedOut, stale}.
+var API_TIMEOUT_MS = 20000;
+function apiRequest(method, path, body, opts){
+  opts = opts || {};
+  var gen = _authGen;
+  var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function(){ ctl.abort(); }, opts.timeout || API_TIMEOUT_MS) : null;
+  var init = { method: method, headers: apiHeaders() };
+  if (body !== undefined) init.body = JSON.stringify(body);
+  if (ctl) init.signal = ctl.signal;
+  var done = function(res){ if (timer) clearTimeout(timer); return res; };
+  var p;
+  try { p = fetch(API_BASE + path, init); } catch (e) { p = Promise.reject(e); }
+  return Promise.resolve(p).then(function(r){
+    return (typeof r.text === 'function' ? r.text() : Promise.resolve('')).then(function(t){
+      var data = null; try { data = t ? JSON.parse(t) : null; } catch (e) {}
+      if (gen !== _authGen) return done({ ok: false, status: r.status, stale: true, error: 'signed out' });
+      return done({ ok: r.ok, status: r.status, data: data, conflict: r.status === 409,
+        error: r.ok ? null : ((data && data.error) || ('HTTP ' + r.status)) });
+    });
+  }, function(e){
+    var to = !!(e && e.name === 'AbortError');
+    return done({ ok: false, status: 0, network: true, timedOut: to, stale: gen !== _authGen,
+      error: to ? 'the server did not answer in time' : 'network error' });
+  });
+}
+
+// ── Invoice sends: claim → send → record (ENGINEERING-RULES.md #13) ───────────
+// An email can't be unsent. The server records each attempt BEFORE Outlook is asked to send, and the
+// outcome after: sent, failed (safe to retry) or uncertain (never retried automatically; the owner checks
+// Outlook's Sent Items and settles it on the Billing page).
+var SEND_STALE_MINUTES = 15;
+var SEND_RECORD_RETRY_MS = 1500;   // back-off between attempts to record an outcome   // matches the backend: a claim that never reported back is treated as uncertain
+function _newAttemptId(){
+  var b = new Uint8Array(12);
+  try { crypto.getRandomValues(b); } catch (e) { for (var i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256); }
+  return 'a' + Array.prototype.map.call(b, function(x){ return ('0' + x.toString(16)).slice(-2); }).join('');
+}
+async function claimInvoiceSend(dbIds, recipient, resend){
+  var attempt = _newAttemptId();
+  var body = { invoice_ids: dbIds, attempt_id: attempt, recipient: recipient || '', resend: !!resend };
+  var r = await apiRequest('POST', '/invoices/send-claim', body);
+  // Same attempt id, so asking again after a lost answer is safe: the server hands back its own claim.
+  if (r.network && !r.stale) r = await apiRequest('POST', '/invoices/send-claim', body);
+  if (r.ok) return { ok: true, attemptId: attempt };
+  return { ok: false, status: r.status, conflict: !!r.conflict, network: !!r.network,
+    rows: (r.data && r.data.invoices) || [], error: r.error, attemptId: attempt };
+}
+// Returns the server's updated rows, or null when the outcome could not be recorded.
+async function recordInvoiceSend(attemptId, outcome, errText){
+  for (var i = 0; i < 3; i++){
+    var r = await apiRequest('POST', '/invoices/send-result',
+      { attempt_id: attemptId, outcome: outcome, error: String(errText || '').slice(0, 400) });
+    if (r.ok) return (r.data && r.data.updated) || [];
+    if (r.stale || (r.status && r.status < 500 && r.status !== 429)) break;
+    await new Promise(function(res){ setTimeout(res, SEND_RECORD_RETRY_MS * (i + 1)); });
+  }
+  return null;
+}
+// What Microsoft's answer means for this email.
+function mailOutcome(result){ return result && result.ok ? 'sent' : (result && result.uncertain ? 'uncertain' : 'failed'); }
+// The browser copy takes the server's answer (ENGINEERING-RULES.md #1).
+function applyInvoiceSendRows(rows){
+  if (!rows || !rows.length) return;
+  var byId = {}; rows.forEach(function(r){ if (r && r.id != null) byId[r.id] = r; });
+  var p = getProfiles();
+  Object.keys(p).forEach(function(n){
+    ((p[n] && p[n].invoices) || []).forEach(function(inv){
+      var r = inv && inv.dbId != null && byId[inv.dbId]; if (!r) return;
+      if (r.status) inv.status = r.status;
+      inv.sendState = r.send_state || '';
+      if (r.row_version) inv.rowVersion = r.row_version;
+      inv._synced = _invoiceSig(inv);
+    });
+  });
+  saveProfilesLS(p);
+}
+// True when an invoice's last send is unconfirmed and needs the owner to check Outlook.
+function invoiceSendNeedsCheck(inv){
+  if (!inv) return false;
+  if (inv.sendState === 'uncertain') return true;
+  if (inv.sendState !== 'sending') return false;
+  var t = inv.sendClaimedAt ? Date.parse(inv.sendClaimedAt) : NaN;
+  return !isNaN(t) && (Date.now() - t) > SEND_STALE_MINUTES * 60000;
+}
+// Why a claim was refused, one line per invoice, by client name.
+function claimRefusalText(claim, nameById){
+  if (!claim.conflict) return 'The server could not reserve the invoice' + (claim.network ? ' (no connection).' : ': ' + (claim.error || 'unknown error') + '.');
+  var lines = (claim.rows || []).map(function(r){
+    var who = (nameById && nameById[r.id]) || ('Invoice #' + r.id);
+    if (r.status === 'paid') return who + ': already paid';
+    if (r.send_state === 'uncertain' || (r.send_state === 'sending' && r.stale)) return who + ': the last send was never confirmed. Check Outlook’s Sent Items, then settle it on the Billing page.';
+    if (r.send_state === 'sending') return who + ': being sent right now (another tab or device)';
+    if (r.status === 'submitted' || r.send_state === 'sent') return who + ': already sent';
+    return '';
+  }).filter(Boolean);
+  return lines.length ? lines.join('\n') : 'These invoices changed on the server. Reload and try again.';
+}
 // Live-format an SSN input as the user types: digits only, capped at 9, auto-dashed
 // to XXX-XX-XXXX. Wired to oninput on every SSN field.
 function formatSSN(el){
@@ -557,7 +658,7 @@ function navDetail(name,tab){
   document.getElementById('detailName').textContent=name+(prof.nickname?' ('+prof.nickname+')':'');
   var st=prof.clientStatus||'active';
   document.getElementById('detailMeta').innerHTML=(prof.medicaidId?'Medicaid: '+esc(prof.medicaidId):'No Medicaid ID')+(prof.phone?' &nbsp;·&nbsp; '+esc(prof.phone):'')+
-    ' &nbsp;<span class="cs-badge cs-'+st+'">'+clientStatusLabel(st)+'</span>'+' &nbsp;'+_programBadge(prof);
+    ' &nbsp;<span class="cs-badge cs-'+cssToken(st)+'">'+esc(clientStatusLabel(st))+'</span>'+' &nbsp;'+_programBadge(prof);
   // Carrier (managed-care) clients aren't invoiced in the CRM — hide the + New Invoice action.
   var _nib=document.getElementById('detailNewInvoiceBtn'); if(_nib)_nib.style.display=isCarrierClient(prof)?'none':'';
   bc([{l:'Clients',fn:navHome},{l:name}]);
@@ -1139,7 +1240,8 @@ function renderClientTable(forceStatus){
   _renderClientPresetBar();
   var keys=Object.keys(profiles).filter(function(k){
     var st=profiles[k].clientStatus||'active';
-    var matchStatus=filterStatus==='all'||st===filterStatus;
+    // Archived clients only show when asked for; "All" means all working statuses.
+    var matchStatus=filterStatus==='all'?st!=='archived':st===filterStatus;
     var matchQ=!q||k.toLowerCase().includes(q)||(profiles[k].medicaidId||'').toLowerCase().includes(q)||_phoneMatch(profiles[k].phone,q)||_phoneMatch(profiles[k].homePhone,q)||(profiles[k].clientEmail||'').toLowerCase().includes(q);
     if(_clientPreset)return !!_clientPreset.keys[k]&&matchQ;
     var matchCg=!filterCg||profiles[k].caregiverId===filterCg;
@@ -1209,7 +1311,7 @@ function renderClientTable(forceStatus){
     tr.innerHTML=
       '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" '+checked+' onchange="toggleBulkClient(\''+escJsAttr(name)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
       '<td><a href="'+hrefCl+'" class="link-plain ct-namecell" onclick="return navClick(event,this.getAttribute(\'href\'))"><span class="ct-av" aria-hidden="true">'+esc(_initials(name))+'</span><span class="ct-namebox"><div class="ct-name">'+esc(name)+(prof.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(prof.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(prof.medicaidId||'No Medicaid ID')+' '+_programBadge(prof)+'</div></span></a></td>'+
-      '<td><span class="status-inline st-pill st-'+st+'"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
+      '<td><span class="status-inline st-pill st-'+cssToken(st)+'"><span class="status-dot '+cssToken(st)+'"></span>'+esc(stLabel)+'</span></td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(phone)+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cgName)+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cwName)+'</td>'+
@@ -1277,30 +1379,38 @@ function bulkSetClientStatus(status){
     changed++;
   });
   saveProfilesLS(p);
-  batchSaveWithSummary('Status update', thunks);
-  logActivity('status','Bulk client status update: '+changed+' set to '+status);
   clearBulkSelect();updateStats();renderClientTable();renderSidebarClients();
-  showAlert(changed+' client'+(changed!==1?'s':'')+' set to '+status+'.');
+  // The summary waits for the server, so it never reports a change that failed (ENGINEERING-RULES.md #12).
+  batchSaveWithSummary('Status update', thunks).then(function(res){
+    logActivity('status','Bulk client status update: '+res.ok+' set to '+status+(res.fail?(', '+res.fail+' failed'):''));
+    if(res.fail)showAlert(res.ok+' client'+(res.ok!==1?'s were':' was')+' set to '+clientStatusLabel(status)+'. '+res.fail+
+      ' could not be saved and may show the wrong status until you reload. Check the red notice for which ones.',{title:'Some changes were not saved',danger:true});
+    else showAlert(res.ok+' client'+(res.ok!==1?'s':'')+' set to '+clientStatusLabel(status)+'.');
+  });
 }
 function bulkDelete(){
   var names=Object.keys(bulkSelected);if(!names.length)return;
+  var p0=getProfiles();
+  var kept=names.filter(function(n){return clientHasInvoiceHistory(p0[n]);});
+  names=names.filter(function(n){return p0[n]&&!clientHasInvoiceHistory(p0[n]);});
+  var keptNote=kept.length?('\n\nNot deleted (they have sent or paid invoices; archive them instead):\n'+kept.slice(0,5).map(function(n){return '• '+n;}).join('\n')+(kept.length>5?'\n• …and '+(kept.length-5)+' more':'')):'';
+  if(!names.length){showAlert('None of the selected clients can be deleted: each has invoices that were sent or paid. Archive them instead (Set status → Archived).'+keptNote,{title:'Nothing deleted'});return;}
   var preview=names.slice(0,5).map(function(n){return '• '+n;}).join('\n')+(names.length>5?'\n• …and '+(names.length-5)+' more':'');
   showConfirm(
-    'Delete '+names.length+' client'+(names.length>1?'s':'')+' and ALL their data (invoices, notes, audit log)?\n\n'+preview+'\n\nThis cannot be undone.',
-    function(){
-      var p=getProfiles(),deleted=0;
-      names.forEach(function(name){
-        if(!p[name])return;
-        try{deleteProfileSP(name);}catch(e){console.error('Backend delete failed',e);}
-        delete p[name];
-        try{localStorage.removeItem('lhca_draft_'+name);}catch(e){}
-        deleted++;
-      });
-      saveProfilesLS(p);
-      logActivity('delete','Bulk delete: '+deleted+' client'+(deleted!==1?'s':'')+' removed');
-      if(activeProfileName && !p[activeProfileName])activeProfileName=null;
-      clearBulkSelect();updateStats();renderSidebarClients();
-      showAlert(deleted+' client'+(deleted!==1?'s':'')+' deleted.');
+    'Delete '+names.length+' client'+(names.length>1?'s':'')+' and ALL their data (draft invoices, notes, audit log)?\n\n'+preview+'\n\nThis cannot be undone.'+keptNote,
+    async function(){
+      var deleted=[], failed=[];
+      for(var i=0;i<names.length;i++){
+        var r=await deleteClientOnServer(names[i]);
+        if(r.stale)return;
+        if(r.ok){_forgetDeletedClient(names[i]);deleted.push(names[i]);}
+        else failed.push(names[i]+' ('+(r.conflict&&r.data&&r.data.hasInvoiceHistory?'has sent or paid invoices':(r.error||'no answer'))+')');
+      }
+      if(deleted.length)logActivity('delete','Bulk delete: '+deleted.length+' client'+(deleted.length!==1?'s':'')+' removed');
+      if(activeProfileName && !getProfiles()[activeProfileName])activeProfileName=null;
+      clearBulkSelect();updateStats();renderSidebarClients();if(typeof renderClientTable==='function')renderClientTable();
+      showAlert(deleted.length+' client'+(deleted.length!==1?'s':'')+' deleted.'+
+        (failed.length?'\n\nNot deleted:\n• '+failed.join('\n• '):''),{title:failed.length?'Some clients were not deleted':'Deleted',danger:!!failed.length});
     },
     {title:'Delete '+names.length+' Clients?',okText:'Delete '+names.length+(names.length>1?' Clients':' Client'),danger:true}
   );
@@ -1367,9 +1477,9 @@ function renderOverviewPane(){
     var overdueFlag=(st==='submitted'&&daysSince>30)?'<span style="background:#ff8c00;color:#fff;font-size:10px;padding:1px 6px;border-radius:8px;margin-left:4px;">'+daysSince+'d</span>':'';
     recentInvHtmlRO+='<div class="ov-inv-row" style="cursor:pointer;" onclick="switchTab(\'history\')" title="Open Invoices tab">'+
       '<span class="inv-badge" style="min-width:60px;text-align:center;">'+esc(inv.billingPeriod)+'</span>'+
-      '<span class="inv-badge st-'+st+'" style="min-width:70px;text-align:center;">'+st.charAt(0).toUpperCase()+st.slice(1)+overdueFlag+'</span>'+
+      '<span class="inv-badge st-'+cssToken(st)+'" style="min-width:70px;text-align:center;">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+overdueFlag+'</span>'+
       '<span style="flex:1;color:#5B5B5B;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+esc(inv.invoiceNote||'')+'</span>'+
-      '<span style="font-size:11px;color:#5B5B5B;white-space:nowrap;">'+esc(inv.savedAt.split(',')[0])+'</span></div>';
+      '<span style="font-size:11px;color:#5B5B5B;white-space:nowrap;">'+esc(String(inv.savedAt||'').split(',')[0])+'</span></div>';
   });}
   // Authorization (DHS-1210) card — only when the client has an imported authorization.
   var auth=prof.authorization, authCardHtml='';
@@ -1466,7 +1576,7 @@ function openAllInvoicesModal(filter){
       '<div class="inv-file-actions">'+
         // Editable here: this list is reached from "follow up on payment", so marking one Paid is
         // the whole point of arriving. Keyed by client + period, never an array index.
-        '<select class="status-select st-'+st+'" onclick="event.stopPropagation();" '+
+        '<select class="status-select st-'+cssToken(st)+'" onclick="event.stopPropagation();" '+
           'onchange="changeInvStatusFromList(this)" '+
           'data-client="'+esc(r.client)+'" data-period="'+esc(r.inv.billingPeriod)+'">'+
           ['draft','submitted','paid'].map(function(o2){
@@ -1563,7 +1673,7 @@ function renderInfoPane(){
   var dNickSt=document.createElement('div');dNickSt.className='info-field-row full';
   dNickSt.innerHTML='<div class="info-field"><label for="ei-nickname">Nickname / Goes By</label><input id="ei-nickname" value="'+esc(prof.nickname||'')+'" oninput="unsavedChanges=true;"></div>'+
     '<div class="info-field"><label for="ei-status">Client Status</label><select id="ei-status">'+
-      ['active','inactive','lost','terminated'].map(function(s){return '<option value="'+s+'"'+((prof.clientStatus||'active')===s?' selected':'')+'>'+(s==='inactive'?'In Progress':s.charAt(0).toUpperCase()+s.slice(1))+'</option>';}).join('')+
+      ['active','inactive','lost','terminated','archived'].map(function(s){return '<option value="'+s+'"'+((prof.clientStatus||'active')===s?' selected':'')+'>'+esc(clientStatusLabel(s))+'</option>';}).join('')+
     '</select></div>';
   g.appendChild(dNickSt);
 
@@ -2173,30 +2283,70 @@ function saveClientInfo(){
   var displayName=activeProfileName+(rec.nickname?' ('+rec.nickname+')':'');
   document.getElementById('detailName').textContent=displayName;
   var st=rec.clientStatus||'active';
-  document.getElementById('detailMeta').innerHTML=(rec.medicaidId?'Medicaid: '+esc(rec.medicaidId):'No Medicaid ID')+(rec.phone?' &nbsp;·&nbsp; '+esc(fmtPhone(rec.phone)):'')+' &nbsp;<span class="cs-badge cs-'+st+'">'+clientStatusLabel(st)+'</span>'+' &nbsp;'+_programBadge(rec);
+  document.getElementById('detailMeta').innerHTML=(rec.medicaidId?'Medicaid: '+esc(rec.medicaidId):'No Medicaid ID')+(rec.phone?' &nbsp;·&nbsp; '+esc(fmtPhone(rec.phone)):'')+' &nbsp;<span class="cs-badge cs-'+cssToken(st)+'">'+esc(clientStatusLabel(st))+'</span>'+' &nbsp;'+_programBadge(rec);
   renderSidebarClients();
   var btn=document.getElementById('saveInfoBtn');btn.textContent='Saved';setTimeout(function(){btn.textContent='Save Changes';},1800);
+}
+// Financial history is never deleted (ENGINEERING-RULES.md #9): a client with a sent or paid invoice is archived.
+function clientHasInvoiceHistory(prof){
+  return ((prof&&prof.invoices)||[]).some(function(i){return i&&(i.status==='submitted'||i.status==='paid');});
+}
+function offerArchiveClient(name){
+  showConfirm('“'+name+'” has invoices that were sent or paid, so the client can’t be deleted. Billing records are kept.\n\n'+
+    'Archive the client instead? Archived clients are hidden from the client list and never billed. To bring one back, '+
+    'choose Archived in the status filter and change the client’s status.',
+    function(){archiveClient(name);},{title:'Archive instead of delete',okText:'Archive client'});
+}
+function archiveClient(name){
+  var p=getProfiles(); if(!p[name])return;
+  var before=p[name].clientStatus||'active';
+  p[name].clientStatus='archived';
+  saveProfilesLS(p);
+  Promise.resolve(saveProfileSP(name,p[name],true)).then(function(){
+    addAuditEntry(name,'CLIENT ARCHIVED by '+currentUserEmail());
+    logActivity('status','Client archived: '+name);
+    showToast('✓ '+name+' archived');
+    if(activeProfileName===name){activeProfileName=null;navHome();}
+    updateStats();renderSidebarClients();if(typeof renderClientTable==='function')renderClientTable();
+  },function(e){
+    var q=getProfiles(); if(q[name]){q[name].clientStatus=before;saveProfilesLS(q);}
+    showAlert('“'+name+'” was not archived: '+((e&&e.message)||'the server did not answer')+'.',{title:'Not archived',danger:true});
+  });
+}
+// Removes what the browser keeps for a client, after the server confirmed the delete.
+function _forgetDeletedClient(name){
+  var p=getProfiles(); delete p[name];
+  try{localStorage.removeItem('lhca_draft_'+name);}catch(e){}
+  // PHI: these overlays are keyed by NAME, so remove them with the client, or a later same-named client
+  // inherits the deleted person's SSN.
+  try{ delete _ssnMem[name]; }catch(e){}
+  try{ delete _clientSyncedMem[name]; }catch(e){}
+  // Tasks are name-keyed too. Left pointing at a deleted client they vanish from every view and
+  // are silently adopted by the next client created with that name — detach them instead.
+  try{
+    var _td=getTodos(), _n=0;
+    _td.forEach(function(t){ if(t&&t.client===name){ t.client=''; _n++; } });
+    if(_n){ saveTodos(_td); _td.forEach(function(t){ if(t&&t.client===''&&typeof saveTaskAPI==='function')saveTaskAPI(t); }); }
+  }catch(e){}
+  saveProfilesLS(p);
 }
 function deleteClient(){
   if(!activeProfileName)return;
   var name=activeProfileName;
-  showConfirm('Delete "'+name+'" and all their data? This cannot be undone.',function(){
+  if(clientHasInvoiceHistory(getProfiles()[name])){offerArchiveClient(name);return;}
+  showConfirm('Delete "'+name+'" and all their data? Draft invoices are deleted too. This cannot be undone.',async function(){
+    var r=await deleteClientOnServer(name);
+    if(r.stale)return;
+    if(!r.ok){
+      if(r.conflict&&r.data&&r.data.hasInvoiceHistory){offerArchiveClient(name);return;}
+      showAlert('“'+name+'” was not deleted: '+(r.error||'the server did not answer')+'.',{title:'Not deleted',danger:true});
+      return;
+    }
     aiTrack('ClientDeleted',{client:name});
     addAuditEntry(name,'CLIENT RECORD DELETED by '+currentUserEmail());   // durable record — aiTrack is scrubbed telemetry, not an audit trail
-    var p=getProfiles();deleteProfileSP(name);delete p[name];
-    try{localStorage.removeItem('lhca_draft_'+name);}catch(e){}
-    // PHI: these overlays are keyed by NAME, so remove them with the client, or a later same-named client
-    // inherits the deleted person's SSN.
-    try{ delete _ssnMem[name]; }catch(e){}
-    try{ delete _clientSyncedMem[name]; }catch(e){}
-    // Tasks are name-keyed too. Left pointing at a deleted client they vanish from every view and
-    // are silently adopted by the next client created with that name — detach them instead.
-    try{
-      var _td=getTodos(), _n=0;
-      _td.forEach(function(t){ if(t&&t.client===name){ t.client=''; _n++; } });
-      if(_n){ saveTodos(_td); _td.forEach(function(t){ if(t&&t.client===''&&typeof saveTaskAPI==='function')saveTaskAPI(t); }); }
-    }catch(e){}
-    saveProfilesLS(p);activeProfileName=null;logActivity('delete','Client deleted: '+name);navHome();
+    _forgetDeletedClient(name);
+    if(activeProfileName===name)activeProfileName=null;
+    logActivity('delete','Client deleted: '+name);navHome();
   },{title:'Delete Client',okText:'Delete'});
 }
 
@@ -2222,7 +2372,7 @@ function renderInvHistory(){
         (inv.invoiceNote?'<div class="inv-file-note">'+esc(inv.invoiceNote)+'</div>':'')+
       '</div>'+
       '<div class="inv-file-actions">'+
-        '<select class="status-select st-'+st+'" data-idx="'+idx+'" onchange="changeInvStatus(this)" onclick="event.stopPropagation()" title="Change status">'+
+        '<select class="status-select st-'+cssToken(st)+'" data-idx="'+idx+'" onchange="changeInvStatus(this)" onclick="event.stopPropagation()" title="Change status">'+
           '<option value="draft"'+(st==='draft'?' selected':'')+'>Draft</option>'+
           '<option value="submitted"'+(st==='submitted'?' selected':'')+'>Submitted</option>'+
           '<option value="paid"'+(st==='paid'?' selected':'')+'>Paid</option>'+
@@ -2279,7 +2429,7 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
   // Captured now: the dialog can stay open for minutes while a background load re-sorts the invoices and
   // the owner navigates away, so an index or active client read later would hit the wrong invoice.
   function applyChange(){
-    if(sel)sel.className='status-select st-'+next;
+    if(sel)sel.className='status-select st-'+cssToken(next);
     var p2=getProfiles();
     var rec2=p2[forClient]; if(!rec2||!rec2.invoices)return;
     var inv2=rec2.invoices.find(function(i){return i&&i.billingPeriod===period;});
@@ -2287,8 +2437,21 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
     inv2.status=next;
     // No separate status PATCH: saveProfileSP already persists status, and writing the row twice makes the
     // save conflict with itself.
-    saveProfilesLS(p2);saveProfileSP(forClient,rec2);
-    logActivity('status','Invoice '+period+' for '+forClient+' marked '+next);
+    saveProfilesLS(p2);
+    // The change shows at once, and is undone if the server refuses it (ENGINEERING-RULES.md #12).
+    Promise.resolve(saveProfileSP(forClient,rec2)).then(function(){
+      logActivity('status','Invoice '+period+' for '+forClient+' marked '+next);
+    },function(e){
+      var p3=getProfiles(), r3=p3[forClient];
+      var i3=r3&&(r3.invoices||[]).find(function(i){return i&&i.billingPeriod===period;});
+      if(i3&&i3.status===next){i3.status=prev;i3._synced=_invoiceSig(i3);saveProfilesLS(p3);_markClientUnsaved(forClient,false);}
+      if(sel){sel.value=prev;sel.className='status-select st-'+cssToken(prev);}
+      showAlert('The '+period+' invoice for '+forClient+' is still '+prev+'. The server did not accept the change'+
+        (e&&e.message?': '+e.message:'.'),{title:'Status not changed',danger:true});
+      updateStats();
+      if(typeof renderOverviewPane==='function')renderOverviewPane();
+      if(typeof onDone==='function')onDone();
+    });
     updateStats();
     if(typeof renderOverviewPane==='function')renderOverviewPane();
     if(typeof onDone==='function')onDone();
@@ -3320,16 +3483,16 @@ function renderDocGrid(list,docs,opts){
       ?'<span class="doc-thumb" style="background-image:url(\''+escJsAttr(d.url)+'\')"></span>'
       :'<span class="doc-thumb doc-thumb-file">'+_docFileIcon(ext)+'</span>';
     return '<div class="doc-card">'+
-      '<a class="doc-card-preview" href="'+esc(d.url||'#')+'" target="_blank" rel="noopener" onclick="return openDocPreview('+i+')" title="Preview">'+thumb+'</a>'+
+      '<a class="doc-card-preview" href="'+esc(safeUrl(d.url))+'" target="_blank" rel="noopener" onclick="return openDocPreview('+i+')" title="Preview">'+thumb+'</a>'+
       '<div class="doc-card-body">'+
-        '<a class="doc-card-name" href="'+esc(d.url||'#')+'" target="_blank" rel="noopener" onclick="return openDocPreview('+i+')" title="'+esc(display)+'">'+esc(display)+'</a>'+
+        '<a class="doc-card-name" href="'+esc(safeUrl(d.url))+'" target="_blank" rel="noopener" onclick="return openDocPreview('+i+')" title="'+esc(display)+'">'+esc(display)+'</a>'+
         '<div class="doc-card-meta"><span class="doc-cat-pill">'+esc(_docCatLabel(d.category))+'</span>'+(d.size?'<span class="doc-size">'+_fmtDocSize(d.size)+'</span>':'')+'</div>'+
       '</div>'+
       '<div class="doc-card-actions">'+
         (canExtract?'<button class="doc-act" title="Read this card &amp; fill client fields" onclick="extractCardFields('+i+')">🔍</button>':'')+
         (canEmail?'<button class="doc-act" title="Email to caregiver (e.g. a 4676 to sign)" onclick="emailDocToCaregiver('+i+')">✉</button>':'')+
         (canEmail?'<button class="doc-act" title="Email to caseworker (e.g. the signed 4676)" onclick="emailDocToCaseworker('+i+')">📨</button>':'')+
-        '<a class="doc-act" href="'+esc(d.downloadUrl||d.url||'#')+'" title="Download" download>⬇</a>'+
+        '<a class="doc-act" href="'+esc(safeUrl(d.downloadUrl||d.url))+'" title="Download" download>⬇</a>'+
         '<button class="doc-act" title="Rename / relabel" onclick="openDocEditModal('+i+')">✎</button>'+
         '<button class="doc-act doc-act-del" title="Delete" onclick="deleteDocAt('+i+')">✕</button>'+
       '</div>'+
@@ -3649,12 +3812,12 @@ function openDocPreview(index){
   var isPdf=ext==='pdf';
   if(!isImg&&!isPdf){_openPhiWindow(d.url);return false;}
   var ov=document.createElement('div');ov.className='modal-overlay open doc-lightbox';
-  var body=isImg?'<img src="'+esc(d.url)+'" alt="'+esc(name)+'" class="doc-lb-img">':'<iframe src="'+esc(d.url)+'" class="doc-lb-frame" title="'+esc(name)+'"></iframe>';
+  var body=isImg?'<img src="'+esc(safeUrl(d.url))+'" alt="'+esc(name)+'" class="doc-lb-img">':'<iframe src="'+esc(safeUrl(d.url))+'" class="doc-lb-frame" title="'+esc(name)+'"></iframe>';
   ov.innerHTML='<div class="doc-lb-box">'+
     '<div class="doc-lb-head"><span class="doc-lb-title" title="'+esc(name)+'">'+esc(name)+'</span>'+
       '<span class="doc-lb-actions">'+
-        '<a class="btn btn-secondary btn-sm" href="'+esc(d.downloadUrl||d.url)+'" download>Download</a>'+
-        '<a class="btn btn-secondary btn-sm" href="'+esc(d.url)+'" target="_blank" rel="noopener">Open in tab</a>'+
+        '<a class="btn btn-secondary btn-sm" href="'+esc(safeUrl(d.downloadUrl||d.url))+'" download>Download</a>'+
+        '<a class="btn btn-secondary btn-sm" href="'+esc(safeUrl(d.url))+'" target="_blank" rel="noopener">Open in tab</a>'+
         '<button class="btn btn-secondary btn-sm doc-lb-close">Close</button>'+
       '</span></div>'+
     '<div class="doc-lb-body">'+body+'</div>'+
@@ -3806,7 +3969,7 @@ function loadCgDocs(cgId){
       var kb=d.size?Math.round(d.size/1024)+'KB':'';
       var div=document.createElement('div');
       div.style.cssText='display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid #f0f0f0;font-size:12px;';
-      div.innerHTML='<a href="'+esc(d.url)+'" target="_blank" style="flex:1;color:#55232C;text-decoration:none;word-break:break-all;">'+esc(d.name)+'</a>'+
+      div.innerHTML='<a href="'+esc(safeUrl(d.url))+'" target="_blank" style="flex:1;color:#55232C;text-decoration:none;word-break:break-all;">'+esc(d.name)+'</a>'+
         '<span style="color:#5B5B5B;font-size:11px;">'+kb+'</span>'+
         '<button class="btn btn-danger btn-sm" style="padding:2px 8px;font-size:10px;" onclick="deleteCgDoc(\''+cgId+'\',\''+encodeURIComponent(d.name)+'\')">✕</button>';
       list.appendChild(div);
@@ -4177,7 +4340,7 @@ function renderCaregiverGrid(){
     tr.innerHTML=
       '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" class="cg-select" data-id="'+esc(id)+'" '+checked+' onchange="toggleBulkCaregiver(\''+escJsAttr(id)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
       '<td><a href="'+hrefCg+'" class="link-plain" style="display:block;" onclick="return navClick(event,this.getAttribute(\'href\'))"><div class="ct-name">'+esc(displayName)+(cg.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(cg.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(cg.email||'No email')+'</div></a></td>'+
-      '<td><span class="status-inline st-pill st-'+st+'"><span class="status-dot '+st+'"></span>'+stLabel+'</span></td>'+
+      '<td><span class="status-inline st-pill st-'+cssToken(st)+'"><span class="status-dot '+cssToken(st)+'"></span>'+esc(stLabel)+'</span></td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(fmtPhone(cg.phone)||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cg.emptype||'—')+'</td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(cg.hireDate||'—')+'</td>'+
@@ -4334,8 +4497,8 @@ function openCgDetail(id){
   document.getElementById('cgDetailAvatar').textContent=ini;
   document.getElementById('cgDetailName').textContent=cg.name||'';
   var st=cg.status||'active';
-  document.getElementById('cgDetailMeta').innerHTML=esc(cg.emptype||'')+(cg.payRate?' · $'+cg.payRate+'/hr':'')+
-    ' &nbsp;<span class="cs-badge cs-'+st+'">'+st.charAt(0).toUpperCase()+st.slice(1)+'</span>';
+  document.getElementById('cgDetailMeta').innerHTML=esc(cg.emptype||'')+(cg.payRate?' · $'+esc(cg.payRate)+'/hr':'')+
+    ' &nbsp;<span class="cs-badge cs-'+cssToken(st)+'">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+'</span>';
   switchCgTab('overview');
 }
 function showCgGrid(){
@@ -4552,7 +4715,7 @@ async function openSendForSignatureModal(){
   // on who the modal says.
   ov.dataset.cgId=sigCgIdAtOpen;
   var tplOptions=templates.length
-    ? templates.map(function(t){return '<option value="'+t.id+'">'+esc(t.name)+(t.version?' ('+esc(t.version)+')':'')+'</option>';}).join('')
+    ? templates.map(function(t){return '<option value="'+esc(t.id)+'">'+esc(t.name)+(t.version?' ('+esc(t.version)+')':'')+'</option>';}).join('')
     : '<option value="">No templates yet — use Settings → Signing Templates to upload one</option>';
   // Pre-fill DOB if we have it on the caregiver record (multiple possible field names)
   var prefillDob=(cg.dob||cg.dateOfBirth||cg.birthDate||'').trim();
@@ -4625,13 +4788,13 @@ async function doSendForSignature(){
       var emailResp=await sendMailWithPDF(cg.email,subject,body,[]);
       if(!emailResp.ok){
         // Backend already created the request — show the URL so admin can copy/paste
-        errEl.innerHTML='Created the request, but email failed to send: '+esc(emailResp.err||emailResp.status||'unknown')+'<br><br>You can manually share this link:<br><a href="'+esc(data.signUrl)+'" target="_blank">'+esc(data.signUrl)+'</a>';
+        errEl.innerHTML='Created the request, but email failed to send: '+esc(emailResp.err||emailResp.status||'unknown')+'<br><br>You can manually share this link:<br><a href="'+esc(safeUrl(data.signUrl))+'" target="_blank">'+esc(safeUrl(data.signUrl))+'</a>';
         errEl.style.display='block';
         btn.textContent='Send Link';btn.disabled=false;
         return;
       }
     } else {
-      errEl.innerHTML='Sign in with Microsoft first to email the link automatically.<br><br>For now, you can manually share this link:<br><a href="'+esc(data.signUrl)+'" target="_blank">'+esc(data.signUrl)+'</a>';
+      errEl.innerHTML='Sign in with Microsoft first to email the link automatically.<br><br>For now, you can manually share this link:<br><a href="'+esc(safeUrl(data.signUrl))+'" target="_blank">'+esc(safeUrl(data.signUrl))+'</a>';
       errEl.style.display='block';
       btn.textContent='Send Link';btn.disabled=false;
       return;
@@ -4900,7 +5063,7 @@ function saveCgInfoPane(){
   saveCaregiversLS(cgs);saveCaregiverAPI(activeCgId,cg);
   document.getElementById('cgDetailName').textContent=cg.name;
   var st=cg.status||'active';
-  document.getElementById('cgDetailMeta').innerHTML=esc(cg.emptype||'')+(cg.payRate?' · $'+cg.payRate+'/hr':'')+' &nbsp;<span class="cs-badge cs-'+st+'">'+st.charAt(0).toUpperCase()+st.slice(1)+'</span>';
+  document.getElementById('cgDetailMeta').innerHTML=esc(cg.emptype||'')+(cg.payRate?' · $'+esc(cg.payRate)+'/hr':'')+' &nbsp;<span class="cs-badge cs-'+cssToken(st)+'">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+'</span>';
   var btn=document.getElementById('cgSaveInfoBtn');if(btn){btn.textContent='Saved ✓';setTimeout(function(){btn.textContent='Save Changes';},1800);}
   addAuditEntry(cg.name,'Caregiver profile updated');
   cgUnsavedChanges=false;
@@ -7217,6 +7380,12 @@ function _importProfilesRaw(raw,ev){
   })();
 }
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+// Shared escaping (ENGINEERING-RULES.md #16): esc() for text and quoted attributes, escJsAttr() for a value
+// inside an onclick string, cssToken() for a value used in a class name, safeImgSrc() for an image URL
+// that came from stored data, safeUrl() for a link or frame URL (https, blob: or same-site only).
+function cssToken(v){return String(v==null?'':v).toLowerCase().replace(/[^a-z0-9_-]/g,'');}
+function safeUrl(v){v=String(v||'').trim();return /^(https:\/\/|blob:|#|\/(?!\/))/i.test(v)||/^http:\/\/(localhost|127\.0\.0\.1)[:\/]/i.test(v)?v:'#';}
+function safeImgSrc(v){v=String(v||'');return /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/i.test(v)?v:'';}
 // Escape a value inside a JS single-quoted string inside an HTML attribute (onclick="fn('<HERE>')").
 // esc() alone is unsafe: the parser decodes &#39; before the JS runs. Backslash-escape FIRST, then
 // HTML-escape. Use this for ALL data in on* handler arguments.
@@ -8129,13 +8298,16 @@ async function _sendMailDirect(toEmail,subject,bodyHtml,attachments,ccEmails){
     if(resp.ok||resp.status===202||resp.status===204)return {ok:true};
     var errText=await resp.text();
     console.error('Graph sendMail failed',resp.status,errText);
-    return {ok:false,status:resp.status,err:errText};
-  }catch(e){console.error('Graph email error:',e);return {ok:false,err:e.message};}
+    // A 4xx is a refusal (nothing sent). A 5xx may have happened after Outlook accepted it.
+    return {ok:false,status:resp.status,err:errText,uncertain:resp.status>=500};
+  // No answer at all: the email may or may not have gone.
+  }catch(e){console.error('Graph email error:',e);return {ok:false,err:e.message,uncertain:true};}
 }
 
 // Upload-session path — for emails > 4 MB. Creates draft, uploads each attachment via session, then sends.
 async function _sendMailUploadSession(toEmail,subject,bodyHtml,attachments,onProgress,ccEmails){
   function progress(done,total,label){if(typeof onProgress==='function')onProgress(done,total,label);}
+  var finalStep=false;
   try{
     // 1) Create draft message (no attachments yet)
     progress(0,attachments.length,'Creating draft…');
@@ -8184,10 +8356,11 @@ async function _sendMailUploadSession(toEmail,subject,bodyHtml,attachments,onPro
 
     // 3) Send the draft
     progress(attachments.length,attachments.length,'Sending email…');
+    finalStep=true;   // only from here can an error leave the outcome unknown; before it, only a draft exists
     var sendResp=await fetch('https://graph.microsoft.com/v1.0/me/messages/'+msgId+'/send',{method:'POST',headers:{'Authorization':'Bearer '+spToken}});
-    if(!sendResp.ok&&sendResp.status!==202){var st=await sendResp.text();return {ok:false,status:sendResp.status,err:'Send failed: '+st};}
+    if(!sendResp.ok&&sendResp.status!==202){var st=await sendResp.text();return {ok:false,status:sendResp.status,err:'Send failed: '+st,uncertain:sendResp.status>=500};}
     return {ok:true};
-  }catch(e){console.error('Graph upload-session error:',e);return {ok:false,err:e.message};}
+  }catch(e){console.error('Graph upload-session error:',e);return {ok:false,err:e.message,uncertain:finalStep};}
 }
 
 // ── Load invoice into page for capture ────────────────────────
@@ -8240,7 +8413,6 @@ async function loadInvoiceForCapture(clientName,inv,period){
   await new Promise(function(r){setTimeout(r,150);});
 }
 
-// ── Mark invoice submitted (local + DB) ───────────────────────
 // EMAIL AUDIT LOG — HIPAA accounting of disclosures: one entry per PHI-bearing email, in localStorage and
 // App Insights, downloadable as CSV from Settings > Email Audit Log.
 function getEmailAuditLog(){try{return JSON.parse(localStorage.getItem('lhca_email_audit')||'[]');}catch(e){return[];}}
@@ -8386,22 +8558,28 @@ function logEmailSend(entry){
 
 // Resolves true once the server holds Submitted. This runs right after the invoice was emailed, so a
 // failed write must be visible, or it stays Draft and goes out twice.
-function markInvoiceSubmitted(clientName,period){
-  var p=getProfiles();
-  if(!p[clientName])return Promise.resolve(false);
-  var inv=(p[clientName].invoices||[]).find(function(i){return i.billingPeriod===period;});
-  if(!inv)return Promise.resolve(false);
-  if(inv.status==='paid')return Promise.resolve(true);
-  inv.status='submitted';
-  saveProfilesLS(p);
-  var _persist=function(){
-    var sp=Promise.resolve(saveProfileSP(clientName,p[clientName]));
-    surfaceSaveFailure(sp,
-      'Invoice status for '+clientName+' ('+period+') — it was EMAILED but is still Draft on the server',
-      _persist);
-    return sp;
+// Records the outcome on the server and copies the answer into the browser. If the recording itself fails,
+// a red notice offers Retry; until then the server shows the send as unconfirmed, never as unsent.
+async function recordSendOutcome(attemptId,outcome,result,names,period,to){
+  var err=result&&!result.ok?String(result.err||result.status||'unknown'):'';
+  var rows=await recordInvoiceSend(attemptId,outcome,err);
+  if(rows){applyInvoiceSendRows(rows);return rows;}
+  var retry=function(){
+    return recordInvoiceSend(attemptId,outcome,err).then(function(r){
+      if(!r)throw new Error('still not recorded');
+      applyInvoiceSendRows(r);if(_billingPageOpen())renderBillingPage();
+    });
   };
-  return _persist().then(function(){return true;},function(){return false;});
+  _showSaveStatus('failed','Invoice send result for '+names.join(', ')+' ('+period+') — not recorded on the server',retry);
+  return null;
+}
+function _alertSendUncertain(names,period,to){
+  showAlert('We couldn’t confirm whether the email to '+to+' went out (the connection dropped while it was sending).\n\n'+
+    'Invoice'+(names.length>1?'s':'')+' for '+period+':\n• '+names.join('\n• ')+
+    '\n\nDo NOT send '+(names.length>1?'them':'it')+' again yet. Open Outlook → Sent Items:\n'+
+    '• If the email is there, mark it “Sent” on the Billing page.\n'+
+    '• If it is not, mark it “Not sent”, then send again.',
+    {title:'Send not confirmed',danger:true});
 }
 function _alertEmailedNotRecorded(names,period,to){
   showAlert('The invoice'+(names.length>1?'s were':' was')+' emailed to '+to+', but '+(names.length>1?'they are':'it is')+
@@ -8531,6 +8709,20 @@ async function sendEmail(){
     var body='<p>Hi'+(wFirst?' '+esc(wFirst):'')+',</p>'+
       '<p>Attached is the invoice for <b>'+esc(cn)+'</b> for <b>'+esc(bpLabel)+'</b>. Please review it at your convenience, and let me know if you have any questions or if anything needs adjusting.'+_apprecLine((ae||'')+'|'+(bp||''),false)+'</p>'+
       _emailSig();
+    // Reserve the invoice on the server first (see claimInvoiceSend). A Submitted invoice is a deliberate re-send.
+    var _invNow=((getProfiles()[recName]||{}).invoices||[]).find(function(i){return i.billingPeriod===bp;});
+    if(!_invNow||!_invNow.dbId){
+      if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
+      showAlert('Nothing was sent: this invoice is not saved on the server yet. Save it, then send again.',{title:'Invoice not sent',danger:true});
+      return;
+    }
+    var _nm={}; _nm[_invNow.dbId]=recName;
+    var claim=await claimInvoiceSend([_invNow.dbId],ae,_invNow.status==='submitted');
+    if(!claim.ok){
+      if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
+      showAlert('Nothing was sent.\n\n'+claimRefusalText(claim,_nm),{title:'Invoice not sent',danger:true});
+      return;
+    }
     if(btn)btn.textContent='Sending…';
     var result=await sendMailWithPDF(ae,subj,body,[{name:fname,base64:base64}]);
     // HIPAA audit log entry
@@ -8544,13 +8736,16 @@ async function sendEmail(){
       success:!!result.ok,
       errorMsg:result.ok?null:(result.err||result.status||'unknown')
     });
-    if(result.ok){
-      aiTrack('InvoiceEmailed',{clientName:cn,billingPeriod:bp,recipient:ae});
-      var _marked=await markInvoiceSubmitted(recName,bp);
+    var _outcome=mailOutcome(result);
+    var _rows=await recordSendOutcome(claim.attemptId,_outcome,result,[recName],bp,ae);
+    if(_outcome==='uncertain'){
       renderOverviewPane();updateStats();
-      if(_marked)showToast('✓ Email sent to '+ae+' — invoice marked Submitted');
-      else if(getProfiles()[recName])_alertEmailedNotRecorded([recName],bp,ae);
-      else showToast('✓ Email sent to '+ae);
+      _alertSendUncertain([recName],bp,ae);
+    }else if(result.ok){
+      aiTrack('InvoiceEmailed',{clientName:cn,billingPeriod:bp,recipient:ae});
+      renderOverviewPane();updateStats();
+      if(_rows!==null)showToast('✓ Email sent to '+ae+' — invoice marked Submitted');
+      else _alertEmailedNotRecorded([recName],bp,ae);
     }else{
       var msg='Email failed to send.';
       if(result.status===401)msg='Authentication error (401) — please sign out and sign back in.';
@@ -8697,7 +8892,7 @@ function placeSignature(target){
   var list=document.getElementById('pickSigList');list.innerHTML='';
   sigs.forEach(function(s,i){
     var item=document.createElement('div');item.style.cssText='display:flex;align-items:center;gap:10px;padding:8px;border:1px solid #DDDDDD;border-radius:6px;cursor:pointer;';
-    item.innerHTML='<img src="'+s.data+'" style="max-height:26px;max-width:140px;"><span style="font-size:12px;color:#222222;">'+esc(s.label||'Signature '+(i+1))+'</span>';
+    item.innerHTML='<img src="'+safeImgSrc(s.data)+'" style="max-height:26px;max-width:140px;"><span style="font-size:12px;color:#222222;">'+esc(s.label||'Signature '+(i+1))+'</span>';
     item.addEventListener('click',function(){stampSignatureData(target,s.data,s.id);document.getElementById('pickSigModal').classList.remove('open');});
     list.appendChild(item);
   });
@@ -9247,6 +9442,8 @@ function loadProfilesAPI() {
             // Concurrency token sent back on save (409 on a stale write). The bundled endpoint returns
             // row_version_hex, /invoices a hex row_version; a raw binary row_version is not a usable token.
             rowVersion: inv.row_version_hex || (typeof inv.row_version === 'string' ? inv.row_version : null),
+            // Send tracking (claim → send → record). Read-only here; only the send endpoints change it.
+            sendState: inv.send_state || '', sendClaimedAt: inv.send_claimed_at || '', sendRecipient: inv.send_recipient || '',
           };
           // Dirty-tracking baseline: this is the server-confirmed state, so mark it synced.
           m._synced = _invoiceSig(m);
@@ -9818,19 +10015,15 @@ function syncNewInvoices(name, data) {
 }
 
 // ── DELETE client from Azure SQL ─────────────────────────────
-function deleteProfileSP(name) {
-  var dbId = getIdMap()[name]; if (!dbId) return;
-  // D10: drop the id-map entry only after a confirmed OK. Re-read the map in the callback: a bulk delete runs
-  // N of these in one pass, and stale snapshots would resurrect removed entries.
-  var doDel=function(){return surfaceSaveFailure(
-    fetch(API_BASE + '/homecare-clients/' + dbId, { method: 'DELETE', headers: apiHeaders() })
-      .then(function (r) {
-        if(!r.ok)throw new Error('HTTP '+r.status);
-        var m = getIdMap(); delete m[name]; localStorage.setItem('lhca_id_map', JSON.stringify(m));
-        return r;
-      }),
-    'Delete client',doDel);};
-  doDel();
+// Deletes a client on the server and resolves the server's answer (apiRequest's shape). The caller removes
+// the local copy only on ok, so a refused delete never makes a client vanish until the next reload.
+function deleteClientOnServer(name) {
+  var dbId = getIdMap()[name];
+  if (!dbId) return Promise.resolve({ ok: true, status: 200, data: null });   // never reached the server
+  return apiRequest('DELETE', '/homecare-clients/' + encodeURIComponent(dbId)).then(function(r){
+    if (r.ok) { var m = getIdMap(); delete m[name]; localStorage.setItem('lhca_id_map', JSON.stringify(m)); }
+    return r;
+  });
 }
 
 // ── INVOICE status update via API ───────────────────────────
@@ -10462,7 +10655,7 @@ function renderSupClientsPane(){
         '<div style="font-size:13px;font-weight:600;color:#222222;">'+esc(r.name)+'</div>'+
         '<div style="font-size:11px;color:#5B5B5B;">Caseworker: '+esc((r.cw&&r.cw.name)||'')+(r.prof.medicaidId?' · '+esc(r.prof.medicaidId):'')+'</div>'+
       '</div>'+
-      '<span class="cs-badge cs-'+esc(st)+'">'+clientStatusLabel(st)+'</span>'+
+      '<span class="cs-badge cs-'+esc(st)+'">'+esc(clientStatusLabel(st))+'</span>'+
       '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
     row.addEventListener('click',function(){navDetail(r.name);});
     c.appendChild(row);
@@ -11427,7 +11620,7 @@ function renderCwClientsPane(){
         '<div style="font-size:13px;font-weight:600;color:#222222;">'+esc(name)+'</div>'+
         '<div style="font-size:11px;color:#5B5B5B;">'+esc(prof.medicaidId||'No Medicaid ID')+(prof.phone?' · '+esc(prof.phone):'')+'</div>'+
       '</div>'+
-      '<span class="cs-badge cs-'+st+'">'+clientStatusLabel(st)+'</span>'+
+      '<span class="cs-badge cs-'+cssToken(st)+'">'+esc(clientStatusLabel(st))+'</span>'+
       '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
     row.addEventListener('mouseenter',function(){this.style.borderColor='#DDDDDD';});
     row.addEventListener('mouseleave',function(){this.style.borderColor='#DDDDDD';});
@@ -12550,7 +12743,7 @@ function _previewMonthlyInvoicesRender(period,target,invoicedOnly){
       if(c.inv){
         html+='<button class="btn btn-secondary btn-sm" style="font-size:10px;padding:2px 8px;margin-right:6px;" onclick=\'previewClientInvoice('+esc(JSON.stringify(c.name))+','+esc(JSON.stringify(period))+')\'>Preview</button>';
       }
-      html+='<span style="font-size:11px;font-weight:600;color:'+stColor+';min-width:80px;text-align:right;">'+stLabel+'</span>';
+      html+='<span style="font-size:11px;font-weight:600;color:'+stColor+';min-width:80px;text-align:right;">'+esc(stLabel)+'</span>';
       html+='</div>';
       // Issues detail line below row when present
       if(hasIssues){
@@ -12625,6 +12818,45 @@ function billingGenerateOne(n){
   if(!e.length){renderBillingPage();return;}
   _doAutoGenerateInvoices(e,_billPeriod);
 }
+// Sends whose outcome is unknown: the owner checks Outlook's Sent Items and settles each one here.
+function _billSendChecks(){
+  var out=[], p=getProfiles();
+  Object.keys(p).forEach(function(n){
+    ((p[n]&&p[n].invoices)||[]).forEach(function(inv){ if(invoiceSendNeedsCheck(inv))out.push({name:n,inv:inv}); });
+  });
+  return out.sort(function(a,b){return String(a.inv.billingPeriod).localeCompare(String(b.inv.billingPeriod))||a.name.localeCompare(b.name);});
+}
+function _billSendChecksHtml(){
+  var rows=_billSendChecks(); if(!rows.length)return '';
+  return '<div class="bill-checks" role="region" aria-label="Sends to check">'+
+    '<div class="bill-checks-title">⚠ '+rows.length+' invoice send'+(rows.length>1?'s':'')+' not confirmed</div>'+
+    '<div class="bill-hint">The connection dropped while these were being emailed. Look in Outlook → Sent Items, then say what happened. They can’t be sent again until you do.</div>'+
+    _billTable(['Client','Period','Sent to','',''],rows.map(function(x){
+      var a='\''+escJsAttr(x.name)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\'';
+      return '<tr><td>'+_billClientLink(x.name)+'</td><td>'+esc(x.inv.billingPeriod)+'</td><td>'+esc(x.inv.sendRecipient||'—')+'</td>'+
+        '<td>'+_billNote('Check Sent Items','warn')+'</td><td class="bill-actions">'+
+        '<button class="btn btn-primary btn-sm" onclick="billingResolveSend('+a+',\'sent\')">It was sent</button>'+
+        '<button class="btn btn-secondary btn-sm" onclick="billingResolveSend('+a+',\'not_sent\')">It wasn’t sent</button></td></tr>';
+    }),'')+'</div>';
+}
+function billingResolveSend(n,period,resolution){
+  var inv=((getProfiles()[n]||{}).invoices||[]).find(function(i){return i&&i.billingPeriod===period;});
+  if(!inv||!inv.dbId){renderBillingPage();return;}
+  var msg=resolution==='sent'
+    ? 'Mark the '+period+' invoice for '+n+' as sent?\n\nOnly do this if you found the email in Outlook’s Sent Items. It will be set to Submitted.'
+    : 'Mark the '+period+' invoice for '+n+' as NOT sent?\n\nOnly do this if the email is not in Outlook’s Sent Items. It stays Draft and can be sent again.';
+  showConfirm(msg,async function(){
+    var r=await apiRequest('POST','/invoices/'+encodeURIComponent(inv.dbId)+'/send-resolve',{resolution:resolution});
+    if(r.stale)return;
+    if(!r.ok){
+      showAlert('Nothing changed: '+(r.conflict?'this send was already settled, or is still in progress. Reload the Billing page.':(r.error||'the server did not answer'))+'.',{title:'Not saved',danger:true});
+      return;
+    }
+    applyInvoiceSendRows([r.data]);
+    showToast(resolution==='sent'?'✓ Marked as sent: '+n+' is Submitted':'✓ Marked as not sent: '+n+' can be sent again');
+    if(_billingPageOpen())renderBillingPage();
+  },{title:resolution==='sent'?'Mark as sent':'Mark as not sent',okText:resolution==='sent'?'Mark as sent':'Mark as not sent',danger:resolution!=='sent'});
+}
 function billingMarkPaid(n,period){setInvoiceStatus(n,period,'paid',null,function(){renderBillingPage();});}
 function renderBillingPage(fresh){
   var body=document.getElementById('billingBody'); if(!body)return;
@@ -12653,7 +12885,7 @@ function renderBillingPage(fresh){
       card('generate',missing.length,'Missing invoices','Not generated yet','warn')+
       card('review',drafts.length,'Drafts to review','Check, then send')+
       card('payments',sent.length,'Sent','Submitted or paid')+
-    '</div>'+
+    '</div>'+_billSendChecksHtml()+
     '<div class="tk-tabs" role="tablist" aria-label="Billing steps">'+
       [['generate','Generate'],['review','Review'],['send','Send'],['payments','Payments']].map(function(t){
         return '<button type="button" role="tab" class="tk-tab'+(_billTab===t[0]?' active':'')+'" aria-selected="'+(_billTab===t[0])+'" onclick="setBillingTab(\''+t[0]+'\')">'+t[1]+'</button>';
@@ -13528,7 +13760,14 @@ function _billingRecheck(prof,name,period,email,cws){
   if(!clientWasActiveInPeriod(prof,period))return 'not active in '+period;
   var inv=(prof.invoices||[]).find(function(i){return i.billingPeriod===period;});
   if(inv&&(inv.status==='submitted'||inv.status==='paid'))return 'already sent';
+  if(inv&&(inv.sendState==='sending'||inv.sendState==='uncertain'))return 'its last send is unconfirmed; settle it on the Billing page first';
+  // Billing reads only what the server holds (ENGINEERING-RULES.md #4). A copy edited on this device but
+  // not saved could carry a caseworker or address the server never accepted.
+  var _dirtyInv=inv&&inv._synced&&inv._synced!==_invoiceSig(inv);
+  if(prof._unsaved===true||(prof._clientSynced!=null&&prof._clientSynced!==_clientSig(prof))||_dirtyInv)
+    return 'has changes on this device that are not saved; open the client, save, then send';
   var cw=_billingCaseworker(prof,cws);
+  if(cw&&cw._unsaved===true)return 'the caseworker has changes that are not saved';
   if(!cw||(cw.email||'').trim().toLowerCase()!==(email||'').trim().toLowerCase())return 'caseworker or caseworker email changed';
   var issues=inv?validateInvoiceForSend(name,prof,inv,cw):[];
   if(issues.length)return 'needs fixing: '+issues[0];
@@ -13674,6 +13913,26 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
   var sup=cwRec.supervisor_id?(sups[cwRec.supervisor_id]||null):null;
   var ccEmails=(sup && sup.email)?[sup.email]:[];
 
+  // Reserve these invoices on the server before Outlook is asked to send. A second tab, a double click or
+  // a crash can then never email them twice.
+  var _nameById={}, _ids=attachments.map(function(a){
+    var iv=((profiles[a.clientName]||{}).invoices||[]).find(function(x){return x.billingPeriod===period;});
+    if(iv&&iv.dbId)_nameById[iv.dbId]=a.clientName;
+    return iv&&iv.dbId;
+  });
+  if(_ids.some(function(x){return !x;})){
+    if(po)po.classList.remove('open');
+    showAlert('Some of these invoices are not saved on the server yet, so nothing was sent to '+workerName+
+      '.\n\nOpen each invoice, save it, then send again.',{title:'Nothing sent',danger:true});
+    return {ok:false,err:'unsaved'};
+  }
+  var claim=await claimInvoiceSend(_ids,email,false);
+  if(!claim.ok){
+    if(po)po.classList.remove('open');
+    showAlert('Nothing was sent to '+workerName+'.\n\n'+claimRefusalText(claim,_nameById),{title:'Nothing sent',danger:true});
+    return {ok:false,err:'claim'};
+  }
+
   var result=await sendMailWithPDF(email,subj,body,attachments,function(done,total,label){
     if(pb)pb.style.width=Math.round((done/Math.max(total,1))*100)+'%';
     if(pl)pl.textContent=label||('Sending '+done+' of '+total+'…');
@@ -13693,11 +13952,17 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
     errorMsg:result.ok?null:(result.err||result.status||'unknown')
   });
 
+  var _outcome=mailOutcome(result);
+  var _names=attachments.map(function(a){return a.clientName;});
+  var _rows=await recordSendOutcome(claim.attemptId,_outcome,result,_names,period,email);
+  if(_outcome==='uncertain'){
+    closeMonthlyInvModal();
+    _alertSendUncertain(_names,period,workerDisplay);
+    return {ok:false,uncertain:true};
+  }
   if(result.ok){
-    // Mark all sent invoices as submitted
-    var _marks=await Promise.all(attachments.map(function(a){return markInvoiceSubmitted(a.clientName,period);}));
-    var _notRecorded=attachments.filter(function(a,i){return !_marks[i];}).map(function(a){return a.clientName;});
-    if(_notRecorded.length)_alertEmailedNotRecorded(_notRecorded,period,email);
+    // The server marked them Submitted when it recorded the send; a lost recording is already flagged.
+    if(_rows===null)_alertEmailedNotRecorded(_names,period,email);
     closeMonthlyInvModal();
     updateStats();
     var toastMsg='✓ '+attachments.length+(isFollowUp?' additional':'')+' invoice'+(attachments.length>1?'s':'')+' emailed to '+workerDisplay+' — status set to Submitted';
