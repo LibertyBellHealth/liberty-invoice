@@ -22,7 +22,7 @@ Status legend: ⬜ not started · 🔨 in progress · ✅ live in production
 2. Rules enforced only in the screen. → Release 4.
 3. Clients keyed by name. → Release 7.
 
-## Release 4: billing and privacy 🔨 ✅ live 2026-12-19
+## Release 4: billing and privacy ✅ live 2026-12-19
 - **4.1 backend**
   - staff edit drafts only; owner-only submit, paid, unlock and delete; paid content locked on the
     server
