@@ -22,8 +22,7 @@ Status legend: ⬜ not started · 🔨 in progress · ✅ live in production
 2. Rules enforced only in the screen. → Release 4.
 3. Clients keyed by name. → Release 7.
 
-## Release 4: billing and privacy 🔨 (built, on dev; awaiting owner review)
-
+## Release 4: billing and privacy ✅ live 2026-12-19
 - **4.1 backend**
   - staff edit drafts only; owner-only submit, paid, unlock and delete; paid content locked on the
     server
@@ -49,11 +48,13 @@ Status legend: ⬜ not started · 🔨 in progress · ✅ live in production
 
 ## Release 5: data foundation (small PRs, riskiest release) ⬜
 
-- 5.1 backend: PATCH endpoints (field allowlist, version required); idempotent create; duplicate-name
-  block; SSN present/unreadable flags.
-- 5.2 backend: server-side restore (insert missing, fill empty fields only, never overwrite).
+- 5.1 ✅ live: idempotent create; duplicate-name block; SSN present/unreadable flags. No separate
+  PATCH endpoint: the existing save already writes only the fields sent. "Version required" moves to
+  5.4, after restore stopped sending unversioned full records.
+- 5.2 ✅ live: restore through the server (insert missing, fill empty fields only, never overwrite);
+  the browser no longer merges backups itself (this also covers most of 5.6).
 - 5.3 front end: in-memory store behind the existing get/save functions; preferences stay in
-  `localStorage`; invoice day-grid pattern saved to the server.
+  `localStorage`. 5.3b: invoice day-grid pattern saved to the server (new column).
 - 5.4 front end: forms capture their version on open and send only changed fields; the browser copy
   is updated from the server response.
 - 5.5 front end: SSN sent only when typed; secret caches cleared on version change; sign-out checks on

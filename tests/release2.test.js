@@ -39,7 +39,7 @@ test('a load that answers after sign-out writes nothing back', async () => {
   w.clearPHIFromStorage();
   release();
   await p; await settle();
-  assert.strictEqual(w.localStorage.getItem('lhca_profiles'), null, 'client data came back after sign-out');
+  assert.strictEqual(w._store.getItem('lhca_profiles'), null, 'client data came back after sign-out');
   assert.strictEqual(w.localStorage.getItem('lhca_last_synced'), null);
 });
 
@@ -67,23 +67,6 @@ test('a load with nothing in between still applies', async () => {
   await p; await settle();
   assert.strictEqual(w.getProfiles()['Jane Doe'].clientNotes, 'from server');
   assert.ok(w.localStorage.getItem('lhca_last_synced'));
-});
-
-test('a full browser store does not count as synced', async () => {
-  const w = app();
-  w.eval('spToken = "tok";');
-  w.fetch = (url) => (/homecare-clients-with-invoices/.test(String(url)) ? ok([serverClient('Jane Doe')]) : ok([]));
-  const real = w.Storage.prototype.setItem;
-  w.Storage.prototype.setItem = function (k, v) {
-    if (k === 'lhca_profiles') { const e = new Error('quota'); e.name = 'QuotaExceededError'; throw e; }
-    return real.call(this, k, v);
-  };
-  try {
-    assert.strictEqual(w.saveProfilesLS({ A: {} }), false);
-    await w.loadProfilesAPI(); await settle();
-  } finally { w.Storage.prototype.setItem = real; }
-  assert.strictEqual(w.localStorage.getItem('lhca_last_synced'), null, '"Last synced" was stamped on data the browser threw away');
-  assert.strictEqual(w.saveProfilesLS({ A: {} }), true);
 });
 
 test('the invoice baseline is a short hash, and old full-text baselines still match', () => {
@@ -129,7 +112,7 @@ test('restore sends each backup client to the server, which decides what is miss
 // A client whose row was deleted on the server: the update 404s.
 function deletedClient(w) {
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 11, invoices: [] } });
-  w.localStorage.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
+  w._store.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
   const s = { creates: 0 };
   w.fetch = (url, opt) => {
     const m = (opt && opt.method) || 'GET';
@@ -163,7 +146,7 @@ test('choosing "Restore client" re-creates it', async () => {
   await Promise.resolve(w.saveProfileSP('Jane Doe', w.getProfiles()['Jane Doe'], true)).catch(() => {});
   await settle();
   assert.strictEqual(s.creates, 1);
-  assert.strictEqual(JSON.parse(w.localStorage.getItem('lhca_id_map'))['Jane Doe'], 88);
+  assert.strictEqual(JSON.parse(w._store.getItem('lhca_id_map'))['Jane Doe'], 88);
 });
 
 test('closing the deleted-client question any other way still ends the save', async () => {

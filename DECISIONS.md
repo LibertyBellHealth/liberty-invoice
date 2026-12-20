@@ -212,3 +212,12 @@ invoice that is already Submitted stays possible from the invoice screen, as a d
 Staff may create and edit Draft invoices only. Submitting, marking Paid, unlocking and deleting are
 the owner's, and a Paid invoice's content cannot change, even by the owner, until it is unlocked
 back to Draft. The server enforces all of this.
+
+## memory-store
+
+Release 5.3, 2026-12. Clients, invoices, rosters, tasks, signatures and the activity and email logs
+live only in the open page's memory (`_store`, same calls as localStorage). The server is the only
+real copy. Before this they sat in localStorage, wiped on tab close, idle timeout and sign-out, but a
+crash or force-quit left them on the computer, and a full store made saves fail. Preferences (column
+widths, page sizes, state rate, agency, PDF mode) and non-personal flags stay in localStorage. On load,
+any business data an older version left in localStorage is deleted. `BIZ_KEY` lists the keys.

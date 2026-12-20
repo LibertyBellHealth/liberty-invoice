@@ -12,7 +12,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function withSig(w) {
   resetStorage(w);
-  w.localStorage.setItem('lhca_signatures', JSON.stringify([{ id: 'sig_1', label: 'Tommy', data_url: 'data:,' }]));
+  w._store.setItem('lhca_signatures', JSON.stringify([{ id: 'sig_1', label: 'Tommy', data_url: 'data:,' }]));
 }
 
 test('a refused signature delete is surfaced, not swallowed', async () => {
@@ -52,5 +52,5 @@ test('a successful signature delete stays silent and removes it locally', async 
   }
 
   assert.strictEqual(JSON.stringify(surfaced), '[]', 'a successful delete reported a failure');
-  assert.strictEqual(JSON.parse(w.localStorage.getItem('lhca_signatures')).length, 0);
+  assert.strictEqual(JSON.parse(w._store.getItem('lhca_signatures')).length, 0);
 });

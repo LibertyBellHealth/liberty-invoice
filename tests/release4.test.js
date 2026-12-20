@@ -156,7 +156,7 @@ function clientApp(invStatus) {
   stub(w, 'showAlert', (m) => s.alerts.push(String(m)));
   stub(w, 'navHome', () => {}); stub(w, 'addAuditEntry', () => {}); stub(w, 'logActivity', () => {});
   w.saveProfilesLS({ Ann: { clientName: 'Ann', clientStatus: 'active', invoices: [{ billingPeriod: '08/2026', status: invStatus, dbId: 7, data: {} }] } });
-  w.localStorage.setItem('lhca_id_map', JSON.stringify({ Ann: 5 }));
+  w._store.setItem('lhca_id_map', JSON.stringify({ Ann: 5 }));
   w.activeProfileName = 'Ann';
   return { w, s };
 }

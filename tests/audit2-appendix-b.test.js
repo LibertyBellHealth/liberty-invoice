@@ -15,7 +15,7 @@ test('caregiver name is built identically by both save paths', () => {
 
 test('parallel deletes do not resurrect each other in lhca_id_map', async () => {
   const w = loadApp(); resetStorage(w);
-  w.localStorage.setItem('lhca_id_map', JSON.stringify({ A: 1, B: 2, C: 3 }));
+  w._store.setItem('lhca_id_map', JSON.stringify({ A: 1, B: 2, C: 3 }));
   const resolvers = [];
   w.fetch = () => new Promise(res => resolvers.push(() => res({ ok: true, status: 200 })));
   // three deletes fired in one synchronous pass, as bulkDelete does
