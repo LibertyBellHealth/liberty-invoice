@@ -44,7 +44,7 @@ test('a typed SSN still saves', () => {
   assert.strictEqual(w.getCaregivers().cg1.ssn, '987-65-4321', 'a real edit is written through');
 });
 
-test('_revealCgSsnField fetches on focus and caches the result', async () => {
+test('_revealCgSsnField fetches on focus, shows it in the field only, and does not refetch', async () => {
   const w = loadApp(); resetStorage(w);
   w.saveCaregiversLS({ cg1: { name: 'Casey Giver', ssn: '', ssnLast4: '6789' } });
   let calls = 0;
@@ -56,7 +56,7 @@ test('_revealCgSsnField fetches on focus and caches the result', async () => {
   await new Promise(r => setTimeout(r, 10));
   assert.strictEqual(inp.value, '123-45-6789', 'the real SSN arrives on focus');
   assert.strictEqual(inp.type, 'text', 'and the field is revealed');
-  assert.strictEqual(w.getCaregivers().cg1.ssn, '123-45-6789', 'cached so a second focus does not refetch');
+  assert.ok(!w.getCaregivers().cg1.ssn, 'a revealed SSN is not kept in memory, so a save does not re-send it (5.5)');
   w._revealCgSsnField(inp, 'cg1');
   await new Promise(r => setTimeout(r, 10));
   assert.strictEqual(calls, 1, 'no refetch once the value is present');
