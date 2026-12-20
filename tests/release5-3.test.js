@@ -53,3 +53,14 @@ test('sign-out and idle timeout clear the memory store', () => {
   assert.deepStrictEqual(Array.from(w._store.keys()), []);
   assert.strictEqual(Object.keys(w.getProfiles()).length, 0);
 });
+
+test('the default day pattern is sent with the client, loaded back, and counts as a change', () => {
+  const w = loadApp(); resetStorage(w);
+  const grid = { r0: [true, false], r1: [false, true] };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(w._clientBody('Ann Lee', { tasks: grid }).day_pattern)), grid);
+  assert.strictEqual(w._clientBody('Ann Lee', {}).day_pattern, null);
+  assert.notStrictEqual(w._clientSig({ tasks: grid }), w._clientSig({ tasks: { r0: [false, false] } }),
+    'a changed pattern must be saved');
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app.js'), 'utf8');
+  assert.match(src, /tasks: _parseAuth\(c\.day_pattern\)/, 'the load reads the pattern back from the server');
+});
