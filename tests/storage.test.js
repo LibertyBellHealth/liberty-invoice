@@ -28,7 +28,7 @@ test('profiles: empty or corrupt storage returns {} instead of throwing', () => 
   // Corrupt JSON. getProfiles() has a tick-scoped read-cache; the first call above cached {},
   // so we must clear it to force a REAL parse of the corrupt string — otherwise this test would
   // pass even if the try/catch guard were deleted (it's what an independent audit caught).
-  w.localStorage.setItem('lhca_profiles', 'not valid json{');
+  w._store.setItem('lhca_profiles', 'not valid json{');
   w._profilesCache = null;
   assert.strictEqual(Object.keys(w.getProfiles()).length, 0, 'corrupt -> {}, no crash');
 });
@@ -43,7 +43,7 @@ test('caseworkers: title round-trips through save/load', () => {
 });
 
 test('caseworkers: corrupt storage returns [] not a throw', () => {
-  w.localStorage.setItem('lhca_caseworkers', '}{bad');
+  w._store.setItem('lhca_caseworkers', '}{bad');
   assert.strictEqual(w.getCaseworkers().length, 0, 'corrupt -> [], no crash');
 });
 

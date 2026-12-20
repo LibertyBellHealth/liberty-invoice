@@ -121,7 +121,7 @@ test('retrying a partly failed upload sends only the file that failed', async ()
 test('the deleted-client lookup never puts the client\'s name in a URL', async () => {
   const w = app();
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 11, invoices: [] } });
-  w.localStorage.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
+  w._store.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
   w._askAboutDeletedClient = () => Promise.resolve(true);
   const urls = [];
   w.fetch = (url, opt) => {

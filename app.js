@@ -142,8 +142,25 @@ function _onApiAuthFail(){
   };
 })();
 
+// Business data (clients, invoices, rosters, tasks, logs) lives only in this page's memory; the server
+// is the real copy. Same calls as localStorage, so every reader still gets its own parsed copy.
+// Preferences (column widths, page sizes, state rate) stay in localStorage. see DECISIONS.md#memory-store
+var BIZ_KEY = /^lhca_(profiles|caregivers|caseworkers|supervisors|signatures|sig|todos|id_map|activity|audit|email_audit|autogen_undo|draft_.*)$/;
+var _store = (function () {
+  var m = Object.create(null);
+  return {
+    getItem: function (k) { return k in m ? m[k] : null; },
+    setItem: function (k, v) { m[k] = String(v); },
+    removeItem: function (k) { delete m[k]; },
+    keys: function () { return Object.keys(m); },
+    clear: function () { m = Object.create(null); },
+  };
+})();
+// Older versions kept business data in localStorage; remove any copy a crash or force-quit left behind.
+try { Object.keys(localStorage).filter(function (k) { return BIZ_KEY.test(k); })
+  .forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
 function getIdMap() {
-  try { return JSON.parse(localStorage.getItem('lhca_id_map') || '{}'); } catch(e) { return {}; }
+  try { return JSON.parse(_store.getItem('lhca_id_map') || '{}'); } catch(e) { return {}; }
 }
 
 // ── Shared API request (ENGINEERING-RULES.md #14, #20) ───────────────────────
@@ -708,7 +725,7 @@ function confirmNewInvoice(mode){
   document.getElementById('topbarActions').innerHTML='';
   document.getElementById('dupWarning').style.display='none';
   // Kill any stale draft (legacy cleanup — draft-autosave was removed)
-  try{localStorage.removeItem('lhca_draft_'+activeProfileName);}catch(e){}
+  try{_store.removeItem('lhca_draft_'+activeProfileName);}catch(e){}
   if(mode==='copy'&&prof.invoices&&prof.invoices.length){
     // Copy tasks AND total hours from last invoice; auto-advance to next month
     var last=prof.invoices[0];
@@ -2255,7 +2272,7 @@ function saveClientInfo(){
     p[newName]=rec;delete p[activeProfileName];
     // lhca_id_map is keyed by client NAME and is how syncNewInvoices finds the client's db id.
     // Leaving it under the old name made every later invoice save silently no-op (no dbId → early return).
-    try{ var _m=getIdMap(); if(_m[activeProfileName]!==undefined){ _m[newName]=_m[activeProfileName]; delete _m[activeProfileName]; localStorage.setItem('lhca_id_map',JSON.stringify(_m)); } }catch(e){}
+    try{ var _m=getIdMap(); if(_m[activeProfileName]!==undefined){ _m[newName]=_m[activeProfileName]; delete _m[activeProfileName]; _store.setItem('lhca_id_map',JSON.stringify(_m)); } }catch(e){}
     // Tasks are keyed by client NAME too. Left behind, they no longer appear on the client's
     // Overview and the next task edit writes the link away entirely.
     try{
@@ -2315,7 +2332,7 @@ function archiveClient(name){
 // Removes what the browser keeps for a client, after the server confirmed the delete.
 function _forgetDeletedClient(name){
   var p=getProfiles(); delete p[name];
-  try{localStorage.removeItem('lhca_draft_'+name);}catch(e){}
+  try{_store.removeItem('lhca_draft_'+name);}catch(e){}
   // PHI: these overlays are keyed by NAME, so remove them with the client, or a later same-named client
   // inherits the deleted person's SSN.
   try{ delete _ssnMem[name]; }catch(e){}
@@ -4210,7 +4227,7 @@ function langNormalize(el){
 var _cgSsnMem = Object.create(null);
 function getCaregivers(){
   try{
-    var cg=JSON.parse(localStorage.getItem('lhca_caregivers')||'{}');
+    var cg=JSON.parse(_store.getItem('lhca_caregivers')||'{}');
     for(var id in cg){ if(cg[id] && _cgSsnMem[id]!==undefined) cg[id].ssn=_cgSsnMem[id]; }
     return cg;
   }catch(e){return{};}
@@ -4225,7 +4242,7 @@ function saveCaregiversLS(cg){
     delete c.miloginPassword;delete c.milogin_password;delete c.ssn;
     clean[k]=c;
   });
-  localStorage.setItem('lhca_caregivers',JSON.stringify(clean));
+  _store.setItem('lhca_caregivers',JSON.stringify(clean));
 }
 function cgId(){return 'cg_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);}
 
@@ -5145,8 +5162,8 @@ function handleCgDocScan(input){
 
 //  SETTINGS
 // ── Signatures: DB-backed, LS used as a local display cache ──
-function getSigs(){try{return JSON.parse(localStorage.getItem('lhca_signatures')||'[]');}catch(e){return[];}}
-function saveSigsLS(arr){try{localStorage.setItem('lhca_signatures',JSON.stringify(arr));}catch(e){}}
+function getSigs(){try{return JSON.parse(_store.getItem('lhca_signatures')||'[]');}catch(e){return[];}}
+function saveSigsLS(arr){try{_store.setItem('lhca_signatures',JSON.stringify(arr));}catch(e){}}
 function sigId(){return 'sig_'+Date.now()+'_'+Math.random().toString(36).slice(2,6);}
 // Merge a loaded id-array over the local one without dropping unsynced local additions. Server wins for
 // shared ids; a local-only item is kept unless it carries `syncedProp` (confirmed before, so deleted
@@ -5465,7 +5482,7 @@ function updateSettingsAuth(){
 }
 function clearAllDrafts(){
   showConfirm('Clear all draft invoices? Saved invoices are not affected.',function(){
-    Object.keys(localStorage).filter(function(k){return k.startsWith('lhca_draft_');}).forEach(function(k){localStorage.removeItem(k);});
+    _store.keys().filter(function(k){return k.startsWith('lhca_draft_');}).forEach(function(k){_store.removeItem(k);});
     showConfirm('All drafts cleared.',function(){},{title:'Done',okText:'OK',danger:false});
   },{title:'Clear Drafts',okText:'Clear All Drafts'});
 }
@@ -5476,9 +5493,8 @@ function clearAllData(){
     'Use this only when you want to force a fresh sync — for example, if local data looks out-of-date or corrupted.',
     function(){
       showConfirm('Last chance — clear local cache now?\n\n(Server data is safe; it will re-download on next reload.)',function(){
-        var keys=['lhca_profiles','lhca_caregivers','lhca_caseworkers','lhca_signatures','lhca_sig','lhca_todos','lhca_email_audit','lhca_activity','lhca_id_map','lhca_last_synced'];
-        keys=keys.concat(Object.keys(localStorage).filter(function(k){return k.startsWith('lhca_draft_');}));
-        keys.forEach(function(k){try{localStorage.removeItem(k);}catch(e){}});
+        _store.clear(); _profilesCache=null;
+        try{localStorage.removeItem('lhca_last_synced');}catch(e){}
         showConfirm('Local cache cleared. Reload the page now to re-sync from the cloud.',function(){location.reload();},{title:'Cache Cleared',okText:'Reload Now',danger:false});
       },{title:'Confirm Clear',okText:'Clear Local Cache'});
     },
@@ -5680,12 +5696,12 @@ function openQuickCreate(kind, prefillName, onCreated){
 }
 
 //  ACTIVITY LOG
-function getActivity(){try{return JSON.parse(localStorage.getItem('lhca_activity')||'[]');}catch(e){return[];}}
+function getActivity(){try{return JSON.parse(_store.getItem('lhca_activity')||'[]');}catch(e){return[];}}
 function logActivity(type,text){
   var log=getActivity();
   log.unshift({type:type,text:text,ts:new Date().toLocaleString()});
   if(log.length>40)log=log.slice(0,40);
-  try{localStorage.setItem('lhca_activity',JSON.stringify(log));}catch(e){}
+  try{_store.setItem('lhca_activity',JSON.stringify(log));}catch(e){}
   _postAuditRecord({event_type:type,client_name:'',action:text,who:currentUserEmail()});
   renderActivityFeed();
 }
@@ -5730,13 +5746,13 @@ function applyInvoiceAdminVisibility(){
   var admin=isInvoiceAdmin();
   ['genInvoicesBtn','sb-billing','sendEmailInvBtn'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display=admin?'':'none';});
 }
-function getAuditLog(){try{return JSON.parse(localStorage.getItem('lhca_audit')||'[]');}catch(e){return[];}}
+function getAuditLog(){try{return JSON.parse(_store.getItem('lhca_audit')||'[]');}catch(e){return[];}}
 function addAuditEntry(clientName,action){
   var who=currentUserEmail();
   var log=getAuditLog();
   log.unshift({client:clientName,action:action,who:who,ts:new Date().toLocaleString()});
   if(log.length>200)log=log.slice(0,200);
-  try{localStorage.setItem('lhca_audit',JSON.stringify(log));}catch(e){}
+  try{_store.setItem('lhca_audit',JSON.stringify(log));}catch(e){}
   // Persist to the DB. This is the HIPAA §164.312(b) record, so a failure must be visible, including when
   // the token has expired.
   _postAuditRecord({event_type:'audit',client_name:clientName,action:action,who:who});
@@ -5800,8 +5816,8 @@ function _renderAuditPaneLocal(pane){
 }
 
 //  TASKS / TODOS
-function getTodos(){try{return JSON.parse(localStorage.getItem('lhca_todos')||'[]');}catch(e){return[];}}
-function saveTodos(t){localStorage.setItem('lhca_todos',JSON.stringify(t));}
+function getTodos(){try{return JSON.parse(_store.getItem('lhca_todos')||'[]');}catch(e){return[];}}
+function saveTodos(t){_store.setItem('lhca_todos',JSON.stringify(t));}
 function todoId(){return 'td_'+Date.now()+'_'+Math.random().toString(36).slice(2,6);}
 function addTodo(){
   var text=document.getElementById('todoText').value.trim();if(!text)return;
@@ -6442,7 +6458,7 @@ function exportReportExcel(){
   XLSX.writeFile(wb,'liberty_invoices_'+_localYmd()+'.xlsx');
 }
 
-//  PROFILES (localStorage + SharePoint)
+//  PROFILES (memory store + Azure SQL)
 // S8: SSN is kept in memory only, never in localStorage, and repopulated from the API on load.
 // saveProfilesLS strips it; getProfiles overlays it. Saves send ssn only when present.
 // Windows opened this session that display PHI, tracked so the idle/sign-out wipe can close them.
@@ -6464,7 +6480,7 @@ var _profilesCache=null;
 function getProfiles(){
   if(_profilesCache) return _profilesCache;
   try{
-    var p=JSON.parse(localStorage.getItem('lhca_profiles')||'{}');
+    var p=JSON.parse(_store.getItem('lhca_profiles')||'{}');
     for(var name in p){ if(p[name]){
       if(_ssnMem[name]!==undefined) p[name].ssn=_ssnMem[name];
       if(_clientSyncedMem[name]!==undefined) p[name]._clientSynced=_clientSyncedMem[name];
@@ -6482,21 +6498,13 @@ function saveProfilesLS(p){
     if(prof && typeof prof==='object'){
       if(prof.ssn) _ssnMem[name]=prof.ssn;               // keep the in-memory copy current
       if(prof._clientSynced!==undefined) _clientSyncedMem[name]=prof._clientSynced; // memory-only (embeds ssn)
-      // strip ssn AND _clientSynced from disk — both hold SSN and must never persist
+      // ssn and _clientSynced stay in their own maps, cleared separately on sign-out
       var clone={}; for(var k in prof){ if(k!=='ssn' && k!=='_clientSynced') clone[k]=prof[k]; }
       out[name]=clone;
     } else { out[name]=prof; }
   }
-  try{
-    localStorage.setItem('lhca_profiles',JSON.stringify(out));
-    return true;
-  }catch(e){
-    // Quota exceeded (invoice data blobs + signatures accumulate here). This used to throw straight
-    // out of the save, so the caller's API write never ran and the user saw nothing at all.
-    console.error('saveProfilesLS failed:',e);
-    if(typeof _showSaveStatus==='function')_showSaveStatus('failed','Local storage is full — your change was NOT saved locally. Export a backup and use Settings → Clear Drafts, then try again.');
-    return false;
-  }
+  _store.setItem('lhca_profiles',JSON.stringify(out));   // memory, so it can't run out of room
+  return true;
 }
 // Perf: debounce the list filter inputs so typing doesn't re-parse the whole dataset and
 // rebuild the entire table on every keystroke (~150ms after the last keystroke instead).
@@ -7455,7 +7463,7 @@ function _doSaveInvoiceToClient(bp,forClient){
   }
   saveProfilesLS(p);saveProfileSP(forClient,p[forClient]);
   logActivity('invoice','Invoice '+bp+' saved for '+forClient);
-  try{localStorage.removeItem('lhca_draft_'+forClient);}catch(e){}
+  try{_store.removeItem('lhca_draft_'+forClient);}catch(e){}
   var btn=document.getElementById('saveInvoiceBtn');btn.textContent='Saved';setTimeout(function(){btn.textContent='Save Invoice';},1800);
   document.getElementById('dupWarning').style.display='none';
   updateStats();
@@ -8364,11 +8372,11 @@ async function loadInvoiceForCapture(clientName,inv,period){
 
 // EMAIL AUDIT LOG — HIPAA accounting of disclosures: one entry per PHI-bearing email, in localStorage and
 // App Insights, downloadable as CSV from Settings > Email Audit Log.
-function getEmailAuditLog(){try{return JSON.parse(localStorage.getItem('lhca_email_audit')||'[]');}catch(e){return[];}}
+function getEmailAuditLog(){try{return JSON.parse(_store.getItem('lhca_email_audit')||'[]');}catch(e){return[];}}
 function saveEmailAuditLog(arr){
   // Cap at 1000 entries to avoid unbounded growth
   if(arr.length>1000)arr=arr.slice(-1000);
-  try{localStorage.setItem('lhca_email_audit',JSON.stringify(arr));}catch(e){console.error('Audit log save failed:',e);}
+  try{_store.setItem('lhca_email_audit',JSON.stringify(arr));}catch(e){console.error('Audit log save failed:',e);}
 }
 function renderEmailAuditTable(){
   var wrap=document.getElementById('emailAuditTableWrap');if(!wrap)return;
@@ -9203,6 +9211,7 @@ function clearPHIFromStorage() {
   // Remove ALL PHI/PII from localStorage (HIPAA idle-wipe / sign-out). Pending note saves are
   // flushed FIRST so a note typed just before the wipe still reaches the backend.
   var KEEP = /(_col_widths|_page_size)$|^lhca_state_rate$|^lhca_pdf_mode$|^lhca_last_onedrive_backup$|^lhca_agency$/;
+  _store.clear();
   Object.keys(localStorage)
     .filter(function(k){ return k.indexOf('lhca_') === 0 && !KEEP.test(k); })
     .forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} });
@@ -9426,16 +9435,10 @@ function loadProfilesAPI() {
       // A save may have started during this fetch: skip the full-store replace rather than revert its local
       // writes. A later revalidate refreshes.
       if (_loadStale(_t)) { syncEnd(); return; }
-      // Merge, not replace, so a failed client save left only in LS isn't reverted. Server wins for clean
-      // synced clients; unsynced local changes are kept; deletes still propagate.
-      var _stored = saveProfilesLS(_mergeProfilesLoad(profiles, getProfiles()));
-      localStorage.setItem('lhca_id_map', JSON.stringify(idMap));
-      if (!_stored) {
-        // The data arrived but this browser could not keep it (saveProfilesLS already said so), so don't
-        // claim a sync.
-        syncEnd();
-        return;
-      }
+      // Merge, not replace, so a client save that failed isn't reverted. Server wins for clean synced
+      // clients; unsynced changes are kept; deletes still propagate.
+      saveProfilesLS(_mergeProfilesLoad(profiles, getProfiles()));
+      _store.setItem('lhca_id_map', JSON.stringify(idMap));
       _profilesLoadOk++;
       hideDbError(); // fresh data arrived — clear any stale connection-error banner
       var now = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now);
@@ -9590,7 +9593,7 @@ function saveProfileSP(name, data, quiet) {
           // Re-read the map rather than writing back the call-time snapshot: a restore saves every client in one
           // pass, and each resolver would clobber its siblings' ids.
           var idMap2 = getIdMap();
-          idMap2[name] = result.id; localStorage.setItem('lhca_id_map', JSON.stringify(idMap2));
+          idMap2[name] = result.id; _store.setItem('lhca_id_map', JSON.stringify(idMap2));
           var p = getProfiles(); if (p[name]) { p[name]._dbId = result.id; saveProfilesLS(p); }
         }
         // Refresh the concurrency token so the NEXT save carries the current one (both in
@@ -9658,7 +9661,7 @@ function _askAboutDeletedClient(name){
 }
 function _dropDeletedClient(name){
   var p=getProfiles(); if(p[name]){ delete p[name]; saveProfilesLS(p); }
-  var m=getIdMap(); if(m[name]!=null){ delete m[name]; localStorage.setItem('lhca_id_map',JSON.stringify(m)); }
+  var m=getIdMap(); if(m[name]!=null){ delete m[name]; _store.setItem('lhca_id_map',JSON.stringify(m)); }
   if(typeof activeProfileName!=='undefined'&&activeProfileName===name&&typeof navHome==='function'){ activeProfileName=null; navHome(); }
 }
 // Signature of an invoice's PERSISTED fields (what syncNewInvoices sends): period, status, note and data,
@@ -9984,7 +9987,7 @@ function deleteClientOnServer(name) {
   var dbId = getIdMap()[name];
   if (!dbId) return Promise.resolve({ ok: true, status: 200, data: null });   // never reached the server
   return apiRequest('DELETE', '/homecare-clients/' + encodeURIComponent(dbId)).then(function(r){
-    if (r.ok) { var m = getIdMap(); delete m[name]; localStorage.setItem('lhca_id_map', JSON.stringify(m)); }
+    if (r.ok) { var m = getIdMap(); delete m[name]; _store.setItem('lhca_id_map', JSON.stringify(m)); }
     return r;
   });
 }
@@ -10324,8 +10327,8 @@ function deleteTaskAPI(dbId) {
 
 //  CASEWORKERS
 // Source of truth is Azure SQL via /api/caseworkers; localStorage is only a UI cache refilled on sign-in.
-function getCaseworkers(){try{return JSON.parse(localStorage.getItem('lhca_caseworkers')||'[]');}catch(e){return[];}}
-function saveCaseworkersLS(arr){localStorage.setItem('lhca_caseworkers',JSON.stringify(arr));}
+function getCaseworkers(){try{return JSON.parse(_store.getItem('lhca_caseworkers')||'[]');}catch(e){return[];}}
+function saveCaseworkersLS(arr){_store.setItem('lhca_caseworkers',JSON.stringify(arr));}
 function loadCaseworkersAPI(){
   syncStart();
   var _t = _loadTicket();
@@ -10401,8 +10404,8 @@ function cwId(){return 'cw_'+Date.now()+'_'+Math.random().toString(36).slice(2,7
 
 //  SUPERVISORS — managed inline via caseworker form dropdown
 //  (no dedicated page; CC'd on monthly invoice emails when assigned)
-function getSupervisors(){try{return JSON.parse(localStorage.getItem('lhca_supervisors')||'{}');}catch(e){return{};}}
-function saveSupervisorsLS(map){localStorage.setItem('lhca_supervisors',JSON.stringify(map));}
+function getSupervisors(){try{return JSON.parse(_store.getItem('lhca_supervisors')||'{}');}catch(e){return{};}}
+function saveSupervisorsLS(map){_store.setItem('lhca_supervisors',JSON.stringify(map));}
 function supId(){return 'sup_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);}
 function loadSupervisorsAPI(){
   syncStart();
@@ -11815,8 +11818,8 @@ document.getElementById('dateSubmitted').value=T;document.getElementById('sigDat
 rebuild(31);
 // Legacy sig migration: if old single sig exists, port to new array
 try{
-  var oldSig=localStorage.getItem('lhca_sig');
-  if(oldSig){var sigs=getSigs();if(!sigs.length){sigs.push({id:sigId(),label:'Thomas Jaboro',data:oldSig});saveSigsLS(sigs);localStorage.removeItem('lhca_sig');}}
+  var oldSig=_store.getItem('lhca_sig');
+  if(oldSig){var sigs=getSigs();if(!sigs.length){sigs.push({id:sigId(),label:'Thomas Jaboro',data:oldSig});saveSigsLS(sigs);_store.removeItem('lhca_sig');}}
 }catch(e){}
 try{initMSAL();}catch(e){console.log('MSAL init:',e);}
 renderActivityFeed();
@@ -13021,7 +13024,7 @@ function doGenerateInvoices(){
 var AUTOGEN_UNDO_TTL_MS=24*60*60*1000;
 function _getAutoGenUndoStack(){
   try{
-    var arr=JSON.parse(localStorage.getItem('lhca_autogen_undo')||'[]');
+    var arr=JSON.parse(_store.getItem('lhca_autogen_undo')||'[]');
     if(!Array.isArray(arr))return [];
     var now=Date.now();
     arr=arr.filter(function(b){return b&&b.when&&(now-b.when)<AUTOGEN_UNDO_TTL_MS;});
@@ -13029,7 +13032,7 @@ function _getAutoGenUndoStack(){
   }catch(e){return [];}
 }
 function _setAutoGenUndoStack(arr){
-  try{localStorage.setItem('lhca_autogen_undo',JSON.stringify(arr||[]));}catch(e){}
+  try{_store.setItem('lhca_autogen_undo',JSON.stringify(arr||[]));}catch(e){}
 }
 function _pushAutoGenUndoBatch(batch){
   var arr=_getAutoGenUndoStack();arr.push(batch);_setAutoGenUndoStack(arr);renderUndoBanner();

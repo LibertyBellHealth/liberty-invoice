@@ -13,7 +13,7 @@ function seed404(w) {
   resetStorage(w);
   w._askAboutDeletedClient = () => Promise.resolve(true);
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 11, invoices: [] } });
-  w.localStorage.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
+  w._store.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
 }
 
 test('a 404 re-create adopts an existing row instead of duplicating the client', async () => {
@@ -31,7 +31,7 @@ test('a 404 re-create adopts an existing row instead of duplicating the client',
   await new Promise((r) => setTimeout(r, 10));
   const posts = calls.filter((c) => c.startsWith('POST'));
   assert.strictEqual(posts.length, 1, 'only the original save should POST — the re-create must adopt: ' + calls.join(' | '));
-  assert.strictEqual(JSON.parse(w.localStorage.getItem('lhca_id_map'))['Jane Doe'], 77,
+  assert.strictEqual(JSON.parse(w._store.getItem('lhca_id_map'))['Jane Doe'], 77,
     'the client must now point at the row that actually exists');
 });
 
@@ -152,7 +152,7 @@ test('a rejected save shows the server’s reason, not just the status code', as
   const w = loadApp(); resetStorage(w);
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 7, invoices: [
     { billingPeriod: '08/2026', savedAt: 'S1', status: 'draft', data: {} }] } });
-  w.localStorage.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 7 }));
+  w._store.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 7 }));
   w.fetch = () => Promise.resolve({ ok: false, status: 400,
     json: () => Promise.resolve({ error: 'invoice_note is 1240 characters; the limit is 1000' }) });
   const err = await w.syncNewInvoices('Jane Doe', w.getProfiles()['Jane Doe']).then(() => null, (e) => e);

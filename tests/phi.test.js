@@ -40,17 +40,17 @@ test('clearPHIFromStorage: keeping lhca_last_onedrive_backup (regression guard)'
   // Directly locks in the fix: the weekly-backup timestamp is a plain date, not PHI, and wiping it
   // made the "weekly" OneDrive backup re-fire every session.
   w.localStorage.setItem('lhca_last_onedrive_backup', '2026-08-01');
-  w.localStorage.setItem('lhca_profiles', '{"x":{}}');
+  w._store.setItem('lhca_profiles', '{"x":{}}');
   w.clearPHIFromStorage();
   assert.strictEqual(w.localStorage.getItem('lhca_last_onedrive_backup'), '2026-08-01', 'backup timestamp survives');
-  assert.strictEqual(w.localStorage.getItem('lhca_profiles'), null, 'PHI still wiped');
+  assert.strictEqual(w._store.getItem('lhca_profiles'), null, 'PHI still wiped');
 });
 
 test('saveProfilesLS: SSN never reaches localStorage (PHI-at-rest invariant)', () => {
   w.saveProfilesLS({
     'Jane Doe': { clientName: 'Jane Doe', medicaidId: 'M123', ssn: '123-45-6789', _clientSynced: 'sig-embedding-ssn' },
   });
-  const onDisk = JSON.parse(w.localStorage.getItem('lhca_profiles'))['Jane Doe'];
+  const onDisk = JSON.parse(w._store.getItem('lhca_profiles'))['Jane Doe'];
   assert.strictEqual(onDisk.ssn, undefined, 'ssn must NOT be written to disk');
   assert.strictEqual(onDisk._clientSynced, undefined, '_clientSynced embeds ssn and must NOT be on disk');
   assert.strictEqual(onDisk.medicaidId, 'M123', 'non-SSN fields still persist');

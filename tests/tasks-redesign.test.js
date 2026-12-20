@@ -96,7 +96,7 @@ test('auto rules: an overdue reassessment escalates the existing task, an expire
 
 test('runAutoTasks waits for a complete load', () => {
   const w = loadApp(); resetStorage(w);
-  w.localStorage.setItem('lhca_profiles', JSON.stringify({ 'Bo': { _dbId: 2, clientStatus: 'active' } }));
+  w._store.setItem('lhca_profiles', JSON.stringify({ 'Bo': { _dbId: 2, clientStatus: 'active' } }));
   w._profilesCache = null;
   w._initialLoadDone = false;
   assert.strictEqual(w.runAutoTasks(true), null);
@@ -104,7 +104,7 @@ test('runAutoTasks waits for a complete load', () => {
 
 test('a server that drops task keys does not trigger a re-create loop', async () => {
   const w = loadApp(); resetStorage(w);
-  w.localStorage.setItem('lhca_todos', JSON.stringify([{ id: '30', dbId: 30, text: 'Assign a caregiver', client: 'Bo', sourceKey: 'nocg:2', done: false }]));
+  w._store.setItem('lhca_todos', JSON.stringify([{ id: '30', dbId: 30, text: 'Assign a caregiver', client: 'Bo', sourceKey: 'nocg:2', done: false }]));
   w._savesInFlight = 0;
   w._tasksLoadedOnce = false;
   w.fetch = async () => ({ ok: true, json: async () => [{ id: 30, task_text: 'Assign a caregiver', client_name: 'Bo', done: false }] });

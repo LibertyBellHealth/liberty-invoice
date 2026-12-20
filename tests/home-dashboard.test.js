@@ -22,10 +22,10 @@ function seed(w) {
     'Fay Onboard': { clientStatus: 'inactive' },
     'Gus Lost': { clientStatus: 'lost' },
   };
-  w.localStorage.setItem('lhca_profiles', JSON.stringify(profiles));
-  w.localStorage.setItem('lhca_caregivers', JSON.stringify({ cg1: { id: 'cg1', name: 'Pat Care' } }));
-  w.localStorage.setItem('lhca_caseworkers', JSON.stringify([{ id: 'cw1', name: 'Sam Worker' }]));
-  w.localStorage.setItem('lhca_todos', JSON.stringify([
+  w._store.setItem('lhca_profiles', JSON.stringify(profiles));
+  w._store.setItem('lhca_caregivers', JSON.stringify({ cg1: { id: 'cg1', name: 'Pat Care' } }));
+  w._store.setItem('lhca_caseworkers', JSON.stringify([{ id: 'cw1', name: 'Sam Worker' }]));
+  w._store.setItem('lhca_todos', JSON.stringify([
     { id: 't1', text: 'Overdue thing', due: '2026-12-10', done: false },
     { id: 't2', text: 'Today thing', due: TODAY, done: false },
     { id: 't3', text: 'Done thing', due: '2026-12-01', done: true },

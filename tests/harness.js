@@ -69,6 +69,7 @@ function loadApp() {
 // never gets a stale {} from a previous test's read (the cache normally clears on a microtask).
 function resetStorage(win) {
   win.localStorage.clear();
+  win._store.clear();
   win._profilesCache = null;
   // loadApp() caches ONE window, so module-scope state survives between tests. The SSN overlays are
   // the dangerous ones: a value cached by an earlier test reappears through getProfiles/getCaregivers

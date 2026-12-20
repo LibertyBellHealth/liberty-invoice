@@ -22,7 +22,7 @@ const SERVER_VER = '00000000000004AB';
 
 function seedClientWithNewInvoice(w, data) {
   resetStorage(w);
-  w.localStorage.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 7 }));
+  w._store.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 7 }));
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 7,
     invoices: [{ billingPeriod: '08/2026', savedAt: 'S1', status: 'draft',
                  data: data || { svcHH: '20', svcMM: '00' } }] } });

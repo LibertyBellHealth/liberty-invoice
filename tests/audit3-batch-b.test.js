@@ -76,7 +76,7 @@ test('when one invoice 409s and another genuinely fails, the hard failure wins',
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 7, invoices: [
     { billingPeriod: '07/2026', savedAt: 'S1', status: 'draft', data: {} },
     { billingPeriod: '08/2026', savedAt: 'S2', status: 'draft', data: {} }] } });
-  w.localStorage.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 7 }));
+  w._store.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 7 }));
   let n = 0;
   w.fetch = () => {
     n++;
