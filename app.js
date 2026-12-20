@@ -2252,7 +2252,7 @@ function saveClientInfo(){
   rec.hourlyRate=document.getElementById('ei-rate').value;
   var dlEl=document.getElementById('ei-dl');if(dlEl)rec.driversLicense=dlEl.value;
   // Empty means "not loaded" (lists carry only the last 4), so it never blanks the stored SSN.
-  var ssnEl=document.getElementById('ei-ssn');if(ssnEl&&ssnEl.value.trim())rec.ssn=ssnEl.value;
+  var ssnEl=document.getElementById('ei-ssn'),_ts=_typedSecret(ssnEl);if(_ts)rec.ssn=_ts;
   rec.phone=document.getElementById('ei-phone').value;rec.clientEmail=document.getElementById('ei-cemail').value;
   rec.homePhone=(document.getElementById('ei-home-phone')||{}).value||'';
   rec.street=document.getElementById('ei-street').value;
@@ -4447,7 +4447,7 @@ function saveCaregiver(){
     status:document.getElementById('cg-status').value,phone:document.getElementById('cg-phone').value,
     email:document.getElementById('cg-email').value,
     driversLicense:(document.getElementById('cg-dl')||{}).value||'',
-    ssn:(document.getElementById('cg-ssn')||{}).value||'',
+    ssn:_typedSecret(document.getElementById('cg-ssn')),
     street:document.getElementById('cg-street').value,
     city:document.getElementById('cg-city').value,
     state:document.getElementById('cg-state').value,
@@ -4459,7 +4459,7 @@ function saveCaregiver(){
     payRate:document.getElementById('cg-pay').value,
     champsId:(document.getElementById('cg-champs')||{}).value||'',
     miloginUsername:(document.getElementById('cg-milogin-user')||{}).value||'',
-    miloginPassword:(document.getElementById('cg-milogin-pass')||{}).value||'',
+    miloginPassword:_typedSecret(document.getElementById('cg-milogin-pass')),
     gender:(document.getElementById('cg-gender')||{}).value||'',
     notes:document.getElementById('cg-notes').value};
   saveCaregiversLS(cgs);saveCaregiverAPI(id, cgs[id]);hideCgForm();updateStats();
@@ -5064,7 +5064,7 @@ function saveCgInfoPane(){
   var cgiDl=document.getElementById('cgi-dl');if(cgiDl)cg.driversLicense=cgiDl.value;
   // Only take the SSN when the field holds one: the roster lacks it, so an untouched field is empty and
   // would blank the stored value. saveCaregiverAPI omits an empty ssn.
-  var cgiSsn=document.getElementById('cgi-ssn');if(cgiSsn&&cgiSsn.value.trim())cg.ssn=cgiSsn.value;
+  var cgiSsn=_typedSecret(document.getElementById('cgi-ssn'));if(cgiSsn)cg.ssn=cgiSsn;
   cg.street=document.getElementById('cgi-street').value;cg.city=document.getElementById('cgi-city').value;
   cg.state=document.getElementById('cgi-state').value;cg.zip=document.getElementById('cgi-zip').value;cg.county=document.getElementById('cgi-county').value;
   var cgiDob=document.getElementById('cgi-dob');if(cgiDob)cg.dob=cgiDob.value;
@@ -5075,7 +5075,7 @@ function saveCgInfoPane(){
   var cgiChamps=document.getElementById('cgi-champs');if(cgiChamps)cg.champsId=cgiChamps.value;
   var cgiMiu=document.getElementById('cgi-milogin-user');if(cgiMiu)cg.miloginUsername=cgiMiu.value;
   // Empty means "not loaded", not "cleared": the field fills only on focus. Same guard as the SSN above.
-  var cgiMip=document.getElementById('cgi-milogin-pass');if(cgiMip&&cgiMip.value.trim())cg.miloginPassword=cgiMip.value;
+  var cgiMip=_typedSecret(document.getElementById('cgi-milogin-pass'));if(cgiMip)cg.miloginPassword=cgiMip;
   saveCaregiversLS(cgs);saveCaregiverAPI(activeCgId,cg);
   document.getElementById('cgDetailName').textContent=cg.name;
   var st=cg.status||'active';
@@ -5289,19 +5289,26 @@ function _maskSecretSoon(inp,ms){ if(!inp)return; if(inp._maskTimeout)clearTimeo
 // MI Login password and SSN: fetch on FOCUS (never preloaded or cached), then reveal. The roster carries
 // only the SSN's last 4, so an unfetched field shows a placeholder; the read is audited server-side.
 // Empty on save is safe: the backend keeps the stored value.
+// A secret field holds either what reveal fetched (data-fetched) or what the user typed. Only a typed
+// value is saved, so opening a record and saving never re-sends its SSN or password.
+function _typedSecret(el){
+  if(!el)return '';
+  var v=String(el.value||'').trim(), f=String((el.dataset&&el.dataset.fetched)||'').trim();
+  return v&&v!==f?v:'';
+}
+function _showFetched(inp,v){ inp.value=v; inp.dataset.fetched=v; }
 function _revealCgSsnField(inp,id){
   if(!inp)return;
   _revealSecret(inp);
   if(inp.value||!id)return;                 // already fetched, or the user is typing a new one
   if(inp.dataset.fetching==='1')return;
   inp.dataset.fetching='1';
+  var gen=_authGen;
   fetch(API_BASE+'/caregivers/'+encodeURIComponent(id)+'/ssn',{headers:apiHeaders()})
     .then(function(r){return r.ok?r.json():null;})
     .then(function(d){
-      if(d&&typeof d.ssn==='string'&&!inp.value){
-        inp.value=d.ssn;
-        try{ var cgs=getCaregivers(); if(cgs[id]){ cgs[id].ssn=d.ssn; saveCaregiversLS(cgs); } }catch(e){}
-      }
+      if(gen!==_authGen)return;   // answered after sign-out
+      if(d&&typeof d.ssn==='string'&&!inp.value) _showFetched(inp,d.ssn);
     })
     .catch(function(){})
     .then(function(){ inp.dataset.fetching=''; });
@@ -5315,10 +5322,11 @@ function _revealClientSsnField(inp,name){
   var prof=getProfiles()[name]||{}, id=prof._dbId||getIdMap()[name];
   if(!id||!prof.ssnLast4||inp.dataset.fetching==='1')return;
   inp.dataset.fetching='1';
+  var gen=_authGen;
   fetch(API_BASE+'/homecare-clients/'+encodeURIComponent(id)+'/ssn',{headers:apiHeaders()})
     .then(function(r){return r.ok?r.json():null;})
-    // Only into the same field, still on the page: a different client re-renders a new input.
-    .then(function(d){ if(d&&typeof d.ssn==='string'&&!inp.value&&inp.isConnected) inp.value=d.ssn; })
+    // Only into the same field, still on the page, and still signed in.
+    .then(function(d){ if(gen===_authGen&&d&&typeof d.ssn==='string'&&!inp.value&&inp.isConnected) _showFetched(inp,d.ssn); })
     .catch(function(){})
     .then(function(){ inp.dataset.fetching=''; });
 }
@@ -5376,11 +5384,12 @@ function _revealMiloginField(inp,id){
   if(!inp)return;
   _revealSecret(inp);
   if(inp.value||!id)return;                 // already fetched / user typed one / new caregiver
+  var gen=_authGen;
   fetch(API_BASE+'/caregivers/'+encodeURIComponent(id)+'/milogin',{headers:apiHeaders()})
     .then(function(r){return r.ok?r.json():null;})
     .then(function(d){
-      if(!_miloginStillCurrent(id))return;   // the owner moved to another caregiver mid-fetch
-      if(d&&typeof d.milogin_password==='string'&&!inp.value)inp.value=d.milogin_password;
+      if(gen!==_authGen||!_miloginStillCurrent(id))return;   // signed out, or moved to another caregiver
+      if(d&&typeof d.milogin_password==='string'&&!inp.value)_showFetched(inp,d.milogin_password);
     })
     .catch(function(){});
 }
@@ -5412,12 +5421,13 @@ function revealMilogin(inputId,btn,cgIdArg){
   var id=cgIdArg||(idEl&&idEl.value)||activeCgId||'';
   if(!id){toggleMask(inputId,btn);return;} // new caregiver — nothing stored yet
   var orig=btn?btn.textContent:'';if(btn)btn.textContent='…';
+  var gen=_authGen;
   fetch(API_BASE+'/caregivers/'+encodeURIComponent(id)+'/milogin',{headers:apiHeaders()})
     .then(function(r){return r.ok?r.json():null;})
     .then(function(d){
       if(btn)btn.textContent=orig||'Show';
-      if(!_miloginStillCurrent(id))return;   // do not write A's password into B's form
-      if(d&&typeof d.milogin_password==='string')inp.value=d.milogin_password;
+      if(gen!==_authGen||!_miloginStillCurrent(id))return;   // signed out, or A's password into B's form
+      if(d&&typeof d.milogin_password==='string')_showFetched(inp,d.milogin_password);
       toggleMask(inputId,btn);
     })
     .catch(function(){if(btn)btn.textContent=orig||'Show';});
@@ -5964,7 +5974,7 @@ function deleteTodo(id){
     var _live=_now.filter(function(x){return idsToRemove[String(x.id)];});
     var remaining=_now.filter(function(x){return !idsToRemove[String(x.id)];});
     saveTodos(remaining);
-    _live.forEach(function(t){ if(t.dbId)deleteTaskAPI(t.dbId); });
+    _live.forEach(function(t){ if(t.dbId)deleteTaskAPI(t.dbId, _taskVersion(t)); });
     renderTodos();updateTaskBadge();
   },{title:'Remove Task',okText:'Remove'});
 }
@@ -5975,7 +5985,7 @@ function clearDoneTasks(){
     var keep=all.filter(function(t){return !t.done;});
     saveTodos(keep);
     // Also delete each completed task from the backend so they don't reappear on next load
-    done.forEach(function(t){if(t.dbId)deleteTaskAPI(t.dbId);});
+    done.forEach(function(t){if(t.dbId)deleteTaskAPI(t.dbId, _taskVersion(t));});
     renderTodos();updateTaskBadge();
   },{title:'Clear Completed Tasks',okText:'Remove All'});
 }
@@ -9639,6 +9649,15 @@ function saveProfileSP(name, data, quiet) {
         data._clientSynced = _clientSigNow; data._base = _baseNow;
         var pcs = getProfiles(); if (pcs[name]) { pcs[name]._clientSynced = _clientSigNow; pcs[name]._base = _baseNow; saveProfilesLS(pcs); }
         if (result._rebased && typeof loadProfilesAPI === 'function') loadProfilesAPI();   // pick up the other edit
+        // The server now holds this SSN: drop it from memory so later saves don't send it again.
+        if (body.ssn) {
+          var pss = getProfiles();
+          if (pss[name] && pss[name].ssn === body.ssn) {
+            delete _ssnMem[name]; delete pss[name].ssn; delete data.ssn;
+            _clientSigNow = _clientSig(pss[name]); pss[name]._clientSynced = data._clientSynced = _clientSigNow;
+            saveProfilesLS(pss);
+          }
+        }
         aiTrack('ClientInfoUpdated',{clientName:name,clientStatus:body.client_status});
         var now = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now);
         var lsl = document.getElementById('lastSyncedLabel'); if (lsl) lsl.textContent = 'Last synced: ' + now;
@@ -10227,6 +10246,8 @@ function saveCaregiverAPI(id, cg, quiet) {
         cg._rowVersion = result.row_version;
         var cgs = getCaregivers(); if (cgs[id]) { cgs[id]._rowVersion = result.row_version; saveCaregiversLS(cgs); }
       }
+      // The server now holds this SSN: drop it from memory so later saves don't send it again.
+      if (body.ssn && _cgSsnMem[id] === body.ssn) { delete _cgSsnMem[id]; delete cg.ssn; }
       return result;
     });
   };
@@ -10373,12 +10394,22 @@ function _taskParentDbId(todo){
 // One create in flight per task: dbId exists only after the first POST resolves, so a quick second save
 // would INSERT a duplicate.
 var _taskCreateInFlight = Object.create(null);
-function deleteTaskAPI(dbId) {
+function deleteTaskAPI(dbId, version) {
   if (!dbId) return;
+  // Sends the version it read, so a task someone else changed meanwhile isn't deleted (409). A 404 means
+  // it is already gone.
+  var url = API_BASE + '/tasks/' + encodeURIComponent(dbId) + (version ? '?expected_version=' + encodeURIComponent(version) : '');
   // D10: surface a failure/retry so a "deleted" task can't reappear on next sync.
   var doDel=function(){return surfaceSaveFailure(
-    fetch(API_BASE + '/tasks/' + dbId, { method: 'DELETE', headers: apiHeaders() })
-      .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r;}),
+    fetch(url, { method: 'DELETE', headers: apiHeaders() })
+      .then(function(r){
+        if(r.status===404)return r;
+        if(r.status===409){
+          showToast('A task was changed by someone else, so it was not removed. It is back on the list.',6000);
+          if(typeof loadTasksAPI==='function')loadTasksAPI();
+          return r;
+        }
+        if(!r.ok)throw new Error('HTTP '+r.status);return r;}),
     'Delete task',doDel);};
   doDel();
 }
