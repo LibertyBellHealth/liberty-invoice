@@ -327,3 +327,22 @@ client missing from the name view because another client has its name as hidden,
 page follows `_activeKey` before its name; with no key it adopts the key of its name. `_mergeProfilesLoad`
 stays as a names-in/names-out wrapper for older callers and tests.
 
+## restore-by-id
+
+Release 7.9, 2026-12. A restore never decides that two records are one person because the names
+match. The server matches by id only: `target_id` (the owner's answer), else `client.id`. The browser
+sends a backup's ids only when the backup's `_apiBase` is this database; older backups have no marker,
+and ids from another database would name someone else. A backup client that matches no id but shares a
+name with a client here comes back as 409 `same_name` with the candidates (date of birth, Medicaid ID,
+city), nothing written, and the owner is asked per client. A masked SSN is filled only from the client
+with the same id. `create_new` exists on the server for when names may repeat (7.15); the browser does
+not offer it while the one-client-per-name index is on.
+
+## audit-name-rows
+
+Release 7.9, 2026-12. Audit rows written before the client id was recorded carry only a name. A client's
+history shows such a row only if exactly one client has that name now and the row is not older than the
+client (a day's slack for a client created in the browser before its first save). That keeps a deleted
+client's or a namesake's history off someone else's page; the rows stay in the log. Caregiver,
+caseworker and Health histories are unchanged. Home Care document rows now record the id, and the older
+ones were linked by the `[homecare:N]` id in their own text, never by name.

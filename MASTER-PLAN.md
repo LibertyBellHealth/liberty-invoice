@@ -125,13 +125,18 @@ migration is verified; it is a temporary limit, not a business rule.
     linked only by name would show for both. Owner chose to convert the rest first (2026-12-21).
 - Full conversion, one area per PR, each tested like 7.4–7.7. The duplicate-name block stays on until
   7.15, after the whole conversion is verified independently:
-  - 7.8 foundation. Built: `getClients()` / `saveClients()` keyed by store key, sharing record objects
+  - 7.8 foundation ✅ LIVE 2026-12-21 (invoice#223). Built: `getClients()` / `saveClients()` keyed by store key, sharing record objects
     with the name view; the server load and its merge go by database id (`_mergeClientsLoad`), so two
     same-name clients load as two; saving the name view never drops a client it couldn't show; the
     id map takes ids from the records; the open page follows its key first.
   - 7.9 backend restore and audit: restore by id; old backups with no ids handled explicitly (never
     matched to an existing client by name alone); audit rows linked only by name shown only when
-    exactly one client has that name.
+    exactly one client has that name. Built: the server restores into a client by id only
+    (the owner's choice, or the backup's id for a backup of this database, which new backups mark);
+    a same-name client it can't match by id comes back as candidates and the owner is asked, one at
+    a time, "same person?" (yes fills by id, no skips). Name-only audit rows also must not predate
+    the client. Home Care document audit rows carry the id; migrate-release7-9.sql links the older
+    ones by the id in their own text (owner runs it on prod).
   - 7.10 client page: every tab, saving, archive/delete, SSN reveal, by key.
   - 7.11 lists: dashboard, search, reports, exports, caregiver/caseworker pages, sidebar.
   - 7.12 invoices and billing: invoice page, history, auto-generate, monthly send, forms.

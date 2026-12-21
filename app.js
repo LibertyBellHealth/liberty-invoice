@@ -7298,6 +7298,8 @@ function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId,ssnByClient)
     _exportedBy:currentUserEmail(),   // window.signedInEmail was never assigned — every backup said "unknown"
     _includesFullSSN:!!includeFullSSN,
     _appVersion:'liberty-homecare-v13',
+    // The database these client ids belong to. A restore uses them only against the same one.
+    _apiBase:API_BASE,
     caregivers:cgCopy,
     caseworkers:getCaseworkers(),
     // Supervisors were in NO backup and no restore branch — a wiped device lost every supervisor
@@ -7514,7 +7516,8 @@ function _parseBackupFile(raw){
     return { clients:imp.clients, caregivers:imp.caregivers||null, caseworkers:imp.caseworkers||null,
              supervisors:imp.supervisors||null,
              signatures:imp.signatures||null,
-             meta:{ exportedAt:imp._exportedAt||'', exportedBy:imp._exportedBy||'', includesFullSSN:!!imp._includesFullSSN } };
+             meta:{ exportedAt:imp._exportedAt||'', exportedBy:imp._exportedBy||'', includesFullSSN:!!imp._includesFullSSN,
+                    apiBase:imp._apiBase||'' } };
   }
   // Flat export. Drop any underscore-prefixed metadata defensively so it can never become a client.
   var clients={}; Object.keys(imp).forEach(function(k){ if(k.charAt(0)!=='_')clients[k]=imp[k]; });
@@ -7543,10 +7546,17 @@ function _importProfilesRaw(raw,ev){
     try{
       var parsed=_parseBackupFile(raw);
       var imp=parsed.clients,ex=getProfiles(),keys=Object.keys(imp);
+      // A backup's client ids are used only if it was taken from this database. An older backup has no
+      // marker: its clients are matched by name never, and a same-name client is put to the owner.
+      // see DECISIONS.md#restore-by-id
+      var trustIds=!!(parsed.meta&&parsed.meta.apiBase&&parsed.meta.apiBase===API_BASE);
+      var backupId=function(name){ var r=imp[name]; var v=trustIds&&r?parseInt(r._dbId,10):NaN; return v>0?v:null; };
+      var cl=getClients();
       if(!keys.length){showConfirm('No clients found in that file.',function(){},{title:'Nothing to Import',okText:'OK',danger:false});return;}
       // For each imported record: if SSN looks masked (***-**-****), preserve any existing real SSN
       keys.forEach(function(name){
-        var incoming=imp[name],existing=ex[name];
+        // The real SSN is taken only from the same client (by id), never from a namesake.
+        var incoming=imp[name],bid=backupId(name),existing=bid?cl['c'+bid]:null;
         if(incoming&&incoming.ssn&&/^\*\*\*-\*\*-/.test(incoming.ssn)){
           // Masked SSN — keep existing real value if we have one, otherwise drop the masked placeholder
           if(existing&&existing.ssn&&!/^\*\*\*-\*\*-/.test(existing.ssn)){
@@ -7619,11 +7629,13 @@ function _importProfilesRaw(raw,ev){
         }catch(e){ console.error('roster restore failed',e); }
         // Each client goes to the server, which compares it with the real record: missing clients are created,
         // existing ones only get empty fields and missing months. One at a time, in file order.
-        var invSkipped=[], chain=Promise.resolve();
+        var invSkipped=[], sameName=[], chain=Promise.resolve();
+        var _afterRestore=function(name,r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(name+' '+x.period); });
+          return _restoreClientNotes(r&&r.id, imp[name]); };
         keys.forEach(function(name){
-          var p=chain.then(function(){ return restoreClientOnServer(name, imp[name]); })
-            .then(function(r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(name+' '+x.period); });
-              return _restoreClientNotes(r&&r.id, imp[name]); });
+          var p=chain.then(function(){ return restoreClientOnServer(name, imp[name], {id:backupId(name)}); })
+            .then(function(r){ if(r&&r.sameName){ sameName.push({name:name,cands:r.sameName}); return; }
+              return _afterRestore(name,r); });
           chain=p.catch(function(){});
           _track('client '+name, p);
         });
@@ -7645,6 +7657,11 @@ function _importProfilesRaw(raw,ev){
         showToast('Restoring '+writes.length+' record'+(writes.length===1?'':'s')+' to the database…',4000);
         // allSettled, not all: one failed record must not hide the fate of the other 200.
         Promise.allSettled(writes.map(function(x){return x.p;})).then(function(results){
+          // Clients the server could not match by id but that share a name with one here: the owner
+          // decides, one at a time. Skipped ones are listed.
+          return _resolveSameNameRestores(sameName, imp, _afterRestore).then(function(sn){ return {results:results,sn:sn}; });
+        }).then(function(all){
+          var results=all.results, sn=all.sn;
           var failed=[];
           results.forEach(function(r,i){
             if(r.status==='rejected'){
@@ -7652,14 +7669,19 @@ function _importProfilesRaw(raw,ev){
               console.error('restore write failed ['+writes[i].label+']:', r.reason);
             }
           });
-          var okCount=results.length-failed.length;
+          var okCount=results.length-failed.length-sn.skipped.length;
           // Recorded on the server so the owner's dashboard shows an incomplete restore from any computer.
           _pushSettings({restore_last:{at:new Date().toISOString(),total:results.length,failed:failed.slice(0,50)}}).catch(function(){});
           if(typeof loadProfilesAPI==='function') loadProfilesAPI();   // show what the server now has
           if(invSkipped.length) _summary+='\n\nOnly the owner can restore sent or paid invoices, so these were left out: '+invSkipped.join(', ')+'.';
+          if(sn.skipped.length){
+            _summary=_summary.replace(/^Imported \d+ clients?/,'Imported '+(keys.length-sn.skipped.length)+' of '+keys.length+' client'+(keys.length>1?'s':''));
+            _summary+='\n\nNot restored, because you said they are not the same person as the client here with that name: '+sn.skipped.join(', ')+'.';
+          }
+          sn.failed.forEach(function(f){ failed.push(f); });
           if(!failed.length){
             logActivity('import','Restore complete — '+okCount+' record(s) written to the database');
-            showConfirm(_summary+'\n\nAll '+okCount+' record'+(okCount===1?'':'s')+' confirmed saved to the database.',
+            showConfirm(_summary+(okCount?'\n\nAll '+okCount+' record'+(okCount===1?'':'s')+' confirmed saved to the database.':'\n\nNothing was written to the database.'),
               function(){},{title:'Import Complete',okText:'OK',danger:false});
             return;
           }
@@ -7678,7 +7700,8 @@ function _importProfilesRaw(raw,ev){
       if(conf.length){
         showConfirm(conf.length+' client'+(conf.length>1?'s are':' is')+' already here: '+conf.join(', ')+'.\n\n'+
           'Their current details and invoices are kept. The backup only fills in empty fields and missing months, '+
-          'so an old backup can never undo newer work. Clients not here yet are restored in full.',
+          'so an old backup can never undo newer work. Clients not here yet are restored in full.'+
+          (trustIds?'':'\n\nThis backup is from an older version, so for each client here with the same name you will be asked whether it is the same person.'),
           doImport,{title:'Restore from backup',okText:'Restore'});
       } else {
         doImport();
@@ -10478,17 +10501,69 @@ function syncNewInvoices(name, data) {
 // Deletes a client on the server and resolves the server's answer (apiRequest's shape). The caller removes
 // the local copy only on ok, so a refused delete never makes a client vanish until the next reload.
 // Resolves with the server's answer; rejects (with its message) when the client was not restored.
-function restoreClientOnServer(name, rec){
-  rec=rec||{};
-  var client=_clientBody(name, rec);
+// opts.id: the backup's id for this client, passed only for a backup of this database. opts.targetId:
+// the client the owner chose. A same-name client the server can't match by id comes back as
+// {sameName:[candidates]}, with nothing written.
+function restoreClientOnServer(name, rec, opts){
+  rec=rec||{}; opts=opts||{};
+  var client=_clientBody(name, rec, opts.id||undefined);
   if(!/^\d{3}-?\d{2}-?\d{4}$/.test(String(rec.ssn||'').trim())) delete client.ssn;
   var invoices=(Array.isArray(rec.invoices)?rec.invoices:[]).map(function(iv){
     return { billing_period: iv.billingPeriod||'', status: iv.status||'draft', invoice_note: iv.invoiceNote||'',
       invoice_data: iv.data?JSON.stringify(iv.data):null };
   });
-  return apiRequest('POST','/homecare-clients/restore',{client:client,invoices:invoices}).then(function(r){
+  var body={client:client,invoices:invoices};
+  if(opts.targetId) body.target_id=opts.targetId;
+  return apiRequest('POST','/homecare-clients/restore',body).then(function(r){
+    if(r.status===409&&r.data&&r.data.code==='same_name') return {sameName:r.data.candidates||[]};
     if(!r.ok) throw new Error(r.error||('HTTP '+r.status));
     return r.data||{};
+  });
+}
+// Asks, for each backup client that shares a name with a client here, whether they are the same person.
+// "Same person" restores into that client (by its id); anything else skips it. One question at a time.
+function _resolveSameNameRestores(list, imp, after){
+  var out={restored:[],skipped:[],failed:[]}, chain=Promise.resolve();
+  (list||[]).forEach(function(item){
+    chain=chain.then(function(){
+      var rec=imp[item.name]||{}, cands=item.cands||[], i=0;
+      var next=function(){
+        if(i>=cands.length){ out.skipped.push(item.name); return; }
+        var c=cands[i++];
+        return _askSameRestore(item.name, rec, c).then(function(same){
+          if(!same) return next();
+          return restoreClientOnServer(item.name, rec, {targetId:c.id})
+            .then(function(r){ out.restored.push(item.name); return after(item.name, r||{}); })
+            .catch(function(e){ console.error('restore failed ['+item.name+']:', e); out.failed.push('client '+item.name); });
+        });
+      };
+      return next();
+    });
+  });
+  return chain.then(function(){ return out; });
+}
+function _askSameRestore(name, rec, cand){
+  return new Promise(function(resolve){
+    // Settles however the dialog closes (Escape included), or the restore never finishes.
+    var done=false, modal=document.getElementById('confirmModal'), mo=null;
+    var res=function(v){ if(done)return; done=true; if(mo)mo.disconnect(); resolve(v); };
+    var line=function(dob,mid,city){
+      var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(dob||'')); if(m)dob=m[2]+'/'+m[3]+'/'+m[1];
+      var parts=[]; if(dob)parts.push('Date of birth '+dob); if(mid)parts.push('Medicaid '+mid); if(city)parts.push(city);
+      return parts.length?parts.join(' \u00b7 '):'(no date of birth, Medicaid ID or city on file)';
+    };
+    showConfirm('The backup has a client named “'+name+'”, and a client with that name is already here. '+
+      'The backup can\u2019t show they are the same person.\n\n'+
+      'In the backup: '+line(rec.dob,rec.medicaidId,rec.city)+'\n'+
+      'Here now: '+line(cand.dob,cand.medicaid_id,cand.city)+'\n\n'+
+      'If they are the same person, the backup fills in only this client\u2019s empty fields and missing months. '+
+      'Otherwise this backup client is skipped.',
+      function(){res(true);},{title:'Same name \u2014 same person?',okText:'Same person',danger:false,
+        cancelText:'Not the same \u2014 skip',onCancel:function(){res(false);}});
+    if(modal&&typeof MutationObserver==='function'){
+      mo=new MutationObserver(function(){ if(!modal.classList.contains('open'))setTimeout(function(){res(false);},0); });
+      mo.observe(modal,{attributes:true,attributeFilter:['class']});
+    }
   });
 }
 function deleteClientOnServer(name) {
