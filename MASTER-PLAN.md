@@ -115,11 +115,31 @@ migration is verified; it is a temporary limit, not a business rule.
     conflict prompts, and new invoice ids written back after a save. Invoice saves use the record's own
     id. List and billing buttons carry the key; a client that's gone shows a message. Invoice math,
     billing rules and the monthly email send are unchanged (the send already works by invoice id).
-  - 7.7 tasks and documents. Built: a task linked to a client stays with that id (the name is a
+  - 7.7 ✅ live 2026-12-21, tasks and documents: a task linked to a client stays with that id (the name is a
     label), so someone taking the old name can't pick it up. Task dialogs and the Tasks quick-add list
     clients by key and save the id with the name. The client page's task list and overview match by
     id. Deleting a client detaches its tasks by id. Documents use the open client's id via its key.
-    Next: 7.8, remove the duplicate-name block after a full end-to-end check.
+  - 7.8 check (2026-12-21): not yet safe to lift the block. Screens still read a name-keyed view
+    (getProfiles, ~160 callers), which shows one of two same-name clients and could drop the other; the
+    server load and the name→id map collapse by name; backend restore matches by name; audit rows
+    linked only by name would show for both. Owner chose to convert the rest first (2026-12-21).
+- Full conversion, one area per PR, each tested like 7.4–7.7. The duplicate-name block stays on until
+  7.15, after the whole conversion is verified independently:
+  - 7.8 foundation. Built: `getClients()` / `saveClients()` keyed by store key, sharing record objects
+    with the name view; the server load and its merge go by database id (`_mergeClientsLoad`), so two
+    same-name clients load as two; saving the name view never drops a client it couldn't show; the
+    id map takes ids from the records; the open page follows its key first.
+  - 7.9 backend restore and audit: restore by id; old backups with no ids handled explicitly (never
+    matched to an existing client by name alone); audit rows linked only by name shown only when
+    exactly one client has that name.
+  - 7.10 client page: every tab, saving, archive/delete, SSN reveal, by key.
+  - 7.11 lists: dashboard, search, reports, exports, caregiver/caseworker pages, sidebar.
+  - 7.12 invoices and billing: invoice page, history, auto-generate, monthly send, forms.
+  - 7.13 tasks, documents, assistant, workflows, backup export/import.
+  - 7.14 retire the name view and the name→id map; end-to-end identical-name tests across every
+    area (block bypassed only in tests and dev); independent review.
+  - 7.15 lift the block: migration drops UX_HC_Name, front and back checks removed. Owner approves
+    and runs the migration.
 - 7.8 remove the duplicate-name block, after the migration is verified.
 - Later, after stability: multiple caregivers and coverage history.
 
