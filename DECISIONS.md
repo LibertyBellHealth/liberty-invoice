@@ -269,3 +269,11 @@ showed when it opened and saves only the fields this person changed; a field ano
 meanwhile keeps their value. When a reload finds a client under a new name with the same id, the open
 page, any unsaved edits and the client's tasks follow the new name, with a message.
 
+## client-ids-in-history
+
+Release 7.2, 2026-12. Audit rows and tasks about a client carry the client's database id; the name is
+kept too, as what the client was called at the time. Old rows were linked only when the match was
+certain (see migrate-release7-2.sql); the rest stay unlinked and are still found by the client's current
+name, as before. AuditLog's column is `homecare_client_id`, not `client_id`, because the table also holds
+caregiver and caseworker rows.
+

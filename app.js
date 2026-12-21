@@ -2354,13 +2354,18 @@ function saveClientInfo(){
     try{
       var _td=getTodos(), _tdMoved=0;
       _td.forEach(function(t){ if(t&&t.client===activeProfileName){ t.client=newName; _tdMoved++; } });
-      if(_tdMoved){ saveTodos(_td); _td.forEach(function(t){ if(t&&t.client===newName&&typeof saveTaskAPI==='function')saveTaskAPI(t); }); }
+      // Tasks linked by id follow the rename on every browser; only unlinked ones need the server's name changed.
+      if(_tdMoved){ saveTodos(_td); _td.forEach(function(t){ if(t&&t.client===newName&&!(t.recordType==='client'&&t.recordId)&&typeof saveTaskAPI==='function')saveTaskAPI(t); }); }
     }catch(e){}
-    // The audit trail is keyed by client NAME and must never be rewritten, so link the two names
-    // from both sides: whoever opens either record can follow the rename to the other.
+    // Audit rows carry the client's id, so one entry covers it. Without an id, link the two names from
+    // both sides so either record leads to the other.
     try{
-      addAuditEntry(activeProfileName,'Client renamed to "'+newName+'" — earlier entries stay under this name');
-      addAuditEntry(newName,'Client renamed from "'+activeProfileName+'" — earlier entries are under that name');
+      var _rnId=_clientIdFor(newName);
+      if(_rnId) addAuditEntry(newName,'Client renamed from "'+activeProfileName+'" to "'+newName+'"',_rnId);
+      else{
+        addAuditEntry(activeProfileName,'Client renamed to "'+newName+'" — earlier entries stay under this name');
+        addAuditEntry(newName,'Client renamed from "'+activeProfileName+'" — earlier entries are under that name');
+      }
     }catch(e){}
     // Memory-only overlays are keyed by name too. Left behind, the old key keeps a client signature
     // (which embeds the SSN) alive in memory under a name that no longer exists.
@@ -5175,7 +5180,7 @@ function saveCgInfoPane(){
   var st=cg.status||'active';
   document.getElementById('cgDetailMeta').innerHTML=esc(cg.emptype||'')+(cg.payRate?' · $'+esc(cg.payRate)+'/hr':'')+' &nbsp;<span class="cs-badge cs-'+cssToken(st)+'">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+'</span>';
   var btn=document.getElementById('cgSaveInfoBtn');if(btn){btn.textContent='Saved ✓';setTimeout(function(){btn.textContent='Save Changes';},1800);}
-  addAuditEntry(cg.name,'Caregiver profile updated');
+  addAuditEntry(cg.name,'Caregiver profile updated','staff');
   cgUnsavedChanges=false;
   renderCaregiverGrid();
 }
@@ -5852,15 +5857,33 @@ function applyInvoiceAdminVisibility(){
   ['genInvoicesBtn','sb-billing','sendEmailInvBtn'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display=admin?'':'none';});
 }
 function getAuditLog(){try{return JSON.parse(_store.getItem('lhca_audit')||'[]');}catch(e){return[];}}
-function addAuditEntry(clientName,action){
+// A client's database id from its current name, and back.
+function _clientIdFor(name){
+  if(!name)return null;
+  var p=getProfiles()[name], id=p&&p._dbId;
+  if(!id){ try{ id=getIdMap()[name]; }catch(e){} }
+  return id?Number(id):null;
+}
+function _clientNameById(id){
+  if(id===null||id===undefined||id==='')return null;
+  var all=getProfiles();
+  for(var k in all){ if(all[k]&&String(all[k]._dbId)===String(id))return k; }
+  return null;
+}
+// who: a client's name, or a caregiver's/caseworker's with opt 'staff'. A client's row also carries the
+// client's id (opt may give it), so the history stays together through a rename.
+function addAuditEntry(clientName,action,opt){
   var who=currentUserEmail();
   var log=getAuditLog();
   log.unshift({client:clientName,action:action,who:who,ts:new Date().toLocaleString()});
   if(log.length>200)log=log.slice(0,200);
   try{_store.setItem('lhca_audit',JSON.stringify(log));}catch(e){}
+  var cid=opt==='staff'?null:(typeof opt==='number'?opt:_clientIdFor(clientName));
   // Persist to the DB. This is the HIPAA §164.312(b) record, so a failure must be visible, including when
   // the token has expired.
-  _postAuditRecord({event_type:'audit',client_name:clientName,action:action,who:who});
+  var body={event_type:'audit',client_name:clientName,action:action,who:who};
+  if(cid)body.client_id=cid;
+  _postAuditRecord(body);
 }
 // Shared writer for both audit paths. Surfaces a failure through the save-status toast rather than
 // swallowing it, and says plainly when the record could not be written at all.
@@ -5886,7 +5909,7 @@ function renderAuditPane(){
   var pane=document.getElementById('dpane-audit');pane.innerHTML='';
   if(spToken){
     pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading audit history…</div>';
-    fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:activeProfileName,limit:100})})
+    fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:activeProfileName,client_id:_clientIdFor(activeProfileName)||undefined,limit:100})})
       .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
       .then(function(rows){
         pane.innerHTML='';
@@ -9555,6 +9578,7 @@ function loadProfilesAPI() {
       Object.keys(_renames).forEach(function (o) { if (idMap[o] === idMap[_renames[o]]) delete idMap[o]; });
       _store.setItem('lhca_id_map', JSON.stringify(idMap));
       _followRenames(_renames);
+      _relabelTasksById();
       _profilesLoadOk++;
       hideDbError(); // fresh data arrived — clear any stale connection-error banner
       var now = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now);
@@ -10432,7 +10456,8 @@ function loadTasksAPI() {
         // lookup silently fails.
         return {
           id: String(t.id), dbId: t.id, text: t.task_text, done: !!t.done, doneAt: t.done_at || null,
-          due: t.due_date ? t.due_date.split('T')[0] : '', client: t.client_name || '',
+          due: t.due_date ? t.due_date.split('T')[0] : '',
+          client: (t.record_type === 'client' && _clientNameById(t.record_id)) || t.client_name || '',
           priority: t.priority || 'normal', note: t.note || '',
           parentId: t.parent_id ? String(t.parent_id) : null,
           status: t.status || 'open', waitingOn: t.waiting_on || '', assignee: t.assigned_to || '',
@@ -10458,7 +10483,33 @@ function loadTasksAPI() {
       }
     }).catch(function (e) { console.error('Load tasks error:', e); showDbError('tasks'); });
 }
+// A task about a client carries the client's id, so it follows a rename. The name the person sees and
+// picked wins; a name no longer in the list (renamed elsewhere) is taken from the id.
+function _linkTaskClient(t){
+  if(!t||(t.recordType&&t.recordType!=='client'))return false;
+  var before=(t.recordType||'')+'|'+(t.recordId||'')+'|'+(t.client||'');
+  if(!t.client){ t.recordType=''; t.recordId=''; }
+  else{
+    var id=_clientIdFor(t.client);
+    if(id){ t.recordType='client'; t.recordId=String(id); }
+    else if(t.recordType==='client'&&t.recordId){ var n=_clientNameById(t.recordId); if(n)t.client=n; }
+  }
+  return before!==(t.recordType||'')+'|'+(t.recordId||'')+'|'+(t.client||'');
+}
+// After the client list loads: tasks linked by id show the client's current name.
+function _relabelTasksById(){
+  var td=getTodos(), ch=false;
+  td.forEach(function(t){
+    if(t&&t.recordType==='client'&&t.recordId){ var n=_clientNameById(t.recordId); if(n&&n!==t.client){ t.client=n; ch=true; } }
+  });
+  if(ch)saveTodos(td);
+  return ch;
+}
 function saveTaskAPI(todo) {
+  if (_linkTaskClient(todo)) {
+    var _all = getTodos(), _i = _all.findIndex(function (x) { return x && x.id === todo.id; });
+    if (_i >= 0) { _all[_i].recordType = todo.recordType; _all[_i].recordId = todo.recordId; _all[_i].client = todo.client; saveTodos(_all); }
+  }
   // If this task has no server row yet and a create is already in flight for it, wait for that one
   // to assign the id and then save AGAINST it — instead of racing it into a second INSERT.
   if (todo && !todo.dbId && _taskCreateInFlight[todo.id]) {
@@ -11808,7 +11859,7 @@ function saveCwInfoPane(){
   document.getElementById('cwDetailName').textContent=(cw.title?cw.title+' ':'')+cw.name;
   document.getElementById('cwDetailMeta').innerHTML=esc(cw.agency||'')+(cw.phone?' · '+esc(cw.phone):'')+(cw.org?' &nbsp;'+_cwOrgBadge(cw):'');
   var btn=document.getElementById('cwSaveInfoBtn');if(btn){btn.textContent='Saved ✓';setTimeout(function(){btn.textContent='Save Changes';},1800);}
-  addAuditEntry(cw.name,'Caseworker profile updated');
+  addAuditEntry(cw.name,'Caseworker profile updated','staff');
   cwUnsavedChanges=false;
   renderCaseworkerList();
 }

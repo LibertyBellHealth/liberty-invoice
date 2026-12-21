@@ -64,7 +64,7 @@ Status legend: ⬜ not started · 🔨 in progress · ✅ live in production
 - **Migration:** create key and normalized-name unique index (preflight: duplicate-name query must
   return 0); column for the day-grid pattern.
 
-## Release 6: reliable automation 🔨
+## Release 6: reliable automation ✅
 
 - 6.1 ✅ live 2026-12-21, birthdays:
   - recheck the person before claiming
@@ -75,7 +75,7 @@ Status legend: ⬜ not started · 🔨 in progress · ✅ live in production
   fragment (legacy lookup removed after 14 days); idempotent uploads. Built: DHS-1210 reassessment
   tasks are keyed too. Follow-up once every `?t=` link has expired (14 days after 6.2 ships): drop
   `?t=` from sign.html and the GET `?token=` lookup from the backend.
-- 6.3 owner "Needs attention" rows on the dashboard: uncertain invoice sends, failed or stuck
+- 6.3 ✅ live 2026-12-21, owner "Needs attention" rows on the dashboard: uncertain invoice sends, failed or stuck
   birthdays, backup failures, restore failures. Built: the weekly OneDrive backup and restores now record
   their result on the server (they were kept only in the browser that ran them), so the rows show
   from any computer. A backup that never ran is not flagged; one 14+ days old is.
@@ -88,11 +88,14 @@ Owner decision 2026-12-21: do the full client-id migration now, in small indepen
 after measuring it (~400 name-keyed references in app.js). Keep the duplicate-name block until the whole
 migration is verified; it is a temporary limit, not a business rule.
 
-- 7.1 rename safety (front end): a save sends the name only when it changed; the edit form saves only
+- 7.1 ✅ live 2026-12-21, rename safety (front end): a save sends the name only when it changed; the edit form saves only
   the fields this person changed; a reload follows a rename made elsewhere (open page, unsaved edits,
   tasks). Tested with two browsers on dev.
 - 7.2 audit history and tasks linked by client id (backend columns + migration that links old rows only
-  when the match is certain; ambiguous rows are left unlinked and reported).
+  when the match is certain; ambiguous rows are left unlinked and reported). Built: AuditLog gets
+  `homecare_client_id`; a client's Audit tab finds rows by id plus unlinked rows under the current name;
+  tasks carry the client id and show the current name; a rename writes one audit entry and re-saves
+  only unlinked tasks. **Migration:** `migrate-release7-2.sql`, before the backend deploy.
 - 7.3 dated client notes: append-only entries with author and time; existing notes kept as the first
   entry.
 - 7.4–7.7 front end keyed by client id, one area at a time: store, lists/detail, invoices/billing,
