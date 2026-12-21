@@ -41,7 +41,7 @@ test('the list offers a real status control, not a label', () => {
 test('marking Paid from the list asks first, then applies to that exact invoice', () => {
   const w = app();
   w.openAllInvoicesModal('outstanding');
-  const s = selects(w).find((x) => x.getAttribute('data-client') === 'Jane Doe');
+  const s = selects(w).find((x) => x.getAttribute('data-client') === w.getProfiles()['Jane Doe']._key);
   s.value = 'paid';
   w.changeInvStatusFromList(s);
   assert.ok(w.pending, 'marking Paid must still be confirmed');
@@ -63,18 +63,18 @@ test('a paid invoice drops out of the outstanding list once marked', () => {
   const w = app();
   w.openAllInvoicesModal('outstanding');
   assert.strictEqual(selects(w).length, 2);
-  const s = selects(w).find((x) => x.getAttribute('data-client') === 'Jane Doe');
+  const s = selects(w).find((x) => x.getAttribute('data-client') === w.getProfiles()['Jane Doe']._key);
   s.value = 'paid';
   w.changeInvStatusFromList(s);
   w.pending.ok();
   assert.strictEqual(selects(w).length, 1, 'the list should refresh and drop the paid invoice');
-  assert.strictEqual(selects(w)[0].getAttribute('data-client'), 'Bob Roe');
+  assert.strictEqual(selects(w)[0].getAttribute('data-client'), w.getProfiles()['Bob Roe']._key);
 });
 
 test('cancelling changes nothing', () => {
   const w = app();
   w.openAllInvoicesModal('outstanding');
-  const s = selects(w).find((x) => x.getAttribute('data-client') === 'Jane Doe');
+  const s = selects(w).find((x) => x.getAttribute('data-client') === w.getProfiles()['Jane Doe']._key);
   s.value = 'paid';
   w.changeInvStatusFromList(s);
   w.pending.opts.onCancel();

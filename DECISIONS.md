@@ -301,3 +301,11 @@ moves `activeProfileName` when that key's name changes, so every caller that sti
 `getProfiles()[activeProfileName]` gets the same person after a rename. Lists open with `openClient(key)`,
 which looks the name up at click time. "Recently viewed" lives in localStorage, so it holds only `c<id>`.
 
+## invoice-actions-by-key
+
+Release 7.6, 2026-12. Billing code that captures a client and acts later (after a confirm, or when the
+server answers) captures `_clientRef(name)` and resolves it with `_nameNow(ref)` at that moment. A rename
+in between lands the change on the same person; a client deleted in between means nothing is written.
+`syncNewInvoices` sends the record's own `_dbId`, not the name-keyed id map. The monthly send was left
+alone: it reserves and records invoices by invoice id and works from one snapshot.
+
