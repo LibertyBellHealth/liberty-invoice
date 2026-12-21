@@ -22,7 +22,7 @@ function seed(w) {
     'Fay Onboard': { clientStatus: 'inactive' },
     'Gus Lost': { clientStatus: 'lost' },
   };
-  w._store.setItem('lhca_profiles', JSON.stringify(profiles));
+  w.saveProfilesLS((profiles));
   w._store.setItem('lhca_caregivers', JSON.stringify({ cg1: { id: 'cg1', name: 'Pat Care' } }));
   w._store.setItem('lhca_caseworkers', JSON.stringify([{ id: 'cw1', name: 'Sam Worker' }]));
   w._store.setItem('lhca_todos', JSON.stringify([

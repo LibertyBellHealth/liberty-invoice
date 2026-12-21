@@ -57,7 +57,7 @@ test('the durable flag never carries PHI onto disk', () => {
   const w = loadApp(); resetStorage(w);
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', ssn: '123-45-6789',
                                    _clientSynced: w._clientSig({ ssn: '123-45-6789' }), _unsaved: true } });
-  const onDisk = w._store.getItem('lhca_profiles');
+  const onDisk = w._store.getItem('lhca_clients');
   assert.ok(!/123-45-6789/.test(onDisk), 'no SSN on disk — the reason _clientSynced is memory-only');
   assert.ok(!/_clientSynced/.test(onDisk), 'and its signature is stripped too');
   assert.ok(/_unsaved/.test(onDisk), 'while the PHI-free flag does persist, which is the point');

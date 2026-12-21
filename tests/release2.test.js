@@ -39,7 +39,7 @@ test('a load that answers after sign-out writes nothing back', async () => {
   w.clearPHIFromStorage();
   release();
   await p; await settle();
-  assert.strictEqual(w._store.getItem('lhca_profiles'), null, 'client data came back after sign-out');
+  assert.strictEqual(w._store.getItem('lhca_clients'), null, 'client data came back after sign-out');
   assert.strictEqual(w.localStorage.getItem('lhca_last_synced'), null);
 });
 

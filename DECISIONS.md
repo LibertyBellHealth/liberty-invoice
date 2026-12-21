@@ -285,3 +285,12 @@ client's first entry, labelled "Earlier notes", and its column is left in place.
 is deleted, like documents. Typing in the box is a draft until Add note, so a half-written note is never
 saved by itself.
 
+## client-store-by-key
+
+Release 7.4, 2026-12. The browser's client store (`lhca_clients`) is keyed by a fixed key per client:
+`c<database id>`, or `n<random>` for a client the server hasn't confirmed yet; the key never changes, even
+when the id arrives. `getProfiles()` builds the name-keyed view the screens still use, and
+`saveProfilesLS()` maps it back by key, then id, then name. The memory-only SSN and sync signature are
+kept by the same key, so they can't follow a name to the wrong person. The duplicate-name block is still
+needed until the screens read by id (7.5–7.7).
+

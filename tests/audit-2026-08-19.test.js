@@ -12,7 +12,7 @@ test('open_email: a 4676 with NO recipient is refused rather than defaulted', as
   const w = loadApp(); resetStorage(w);
   w._store.setItem('lhca_caregivers', JSON.stringify({ cg1: { name: 'Casey Giver', email: 'caregiver@example.com' } }));
   w._store.setItem('lhca_caseworkers', JSON.stringify([{ id: 'cw1', name: 'Case Worker', email: 'worker@michigan.gov' }]));
-  w._store.setItem('lhca_profiles', JSON.stringify({ 'Jane Doe': { clientName: 'Jane Doe', caregiverId: 'cg1', caseworkerId: 'cw1' } }));
+  w.saveProfilesLS(({ 'Jane Doe': { clientName: 'Jane Doe', caregiverId: 'cg1', caseworkerId: 'cw1' } }));
   w._profilesCache = null;
   // This test used to pin "no recipient -> caregiver". That default was the bug: the model's own tool
   // description said an empty recipient routes to the CASEWORKER, so the model omitted it believing
@@ -26,7 +26,7 @@ test('open_email: an EXPLICIT caregiver 4676 is still step 1 and resolves to the
   const w = loadApp(); resetStorage(w);
   w._store.setItem('lhca_caregivers', JSON.stringify({ cg1: { name: 'Casey Giver', email: '' } }));
   w._store.setItem('lhca_caseworkers', JSON.stringify([{ id: 'cw1', name: 'Case Worker', email: 'worker@michigan.gov' }]));
-  w._store.setItem('lhca_profiles', JSON.stringify({ 'Jane Doe': { clientName: 'Jane Doe', caregiverId: 'cg1', caseworkerId: 'cw1' } }));
+  w.saveProfilesLS(({ 'Jane Doe': { clientName: 'Jane Doe', caregiverId: 'cg1', caseworkerId: 'cw1' } }));
   w._profilesCache = null;
   // No caregiver email on file, so it errors ABOUT the caregiver — proof of which branch ran.
   const r = await w._asstOpenEmail({ client_name: 'Jane Doe', attach_form: 'msa4676', recipient: 'caregiver' });
@@ -37,7 +37,7 @@ test('open_email: an explicit caseworker recipient still routes there', async ()
   const w = loadApp(); resetStorage(w);
   w._store.setItem('lhca_caregivers', JSON.stringify({ cg1: { name: 'Casey Giver', email: 'caregiver@example.com' } }));
   w._store.setItem('lhca_caseworkers', JSON.stringify([{ id: 'cw1', name: 'Case Worker', email: 'worker@michigan.gov' }]));
-  w._store.setItem('lhca_profiles', JSON.stringify({ 'Jane Doe': { clientName: 'Jane Doe', caregiverId: 'cg1', caseworkerId: 'cw1' } }));
+  w.saveProfilesLS(({ 'Jane Doe': { clientName: 'Jane Doe', caregiverId: 'cg1', caseworkerId: 'cw1' } }));
   w._profilesCache = null;
   const r = await w._asstOpenEmail({ client_name: 'Jane Doe', recipient: 'caseworker', subject: 's', body: 'b' });
   assert.strictEqual(r.to, 'worker@michigan.gov');
@@ -46,7 +46,7 @@ test('open_email: an explicit caseworker recipient still routes there', async ()
 test('open_email: a non-4676 email with no recipient still defaults to the caregiver', async () => {
   const w = loadApp(); resetStorage(w);
   w._store.setItem('lhca_caregivers', JSON.stringify({ cg1: { name: 'Casey Giver', email: 'caregiver@example.com' } }));
-  w._store.setItem('lhca_profiles', JSON.stringify({ 'Jane Doe': { clientName: 'Jane Doe', caregiverId: 'cg1' } }));
+  w.saveProfilesLS(({ 'Jane Doe': { clientName: 'Jane Doe', caregiverId: 'cg1' } }));
   w._profilesCache = null;
   const r = await w._asstOpenEmail({ client_name: 'Jane Doe', subject: 'hi', body: 'hello' });
   assert.strictEqual(r.to, 'caregiver@example.com');
@@ -67,7 +67,7 @@ test('query_billing unbilled: defaults to the previous month, not the current on
   const prev = w._asstPrevPeriod();
   const t = w.today().split('/'); const cur = t[0] + '/' + t[2];
   // Active client, started long ago, WITH the previous month's invoice already on file.
-  w._store.setItem('lhca_profiles', JSON.stringify({
+  w.saveProfilesLS(({
     'Jane Doe': { clientName: 'Jane Doe', startDate: '2020-01-01', clientStatus: 'active',
                   invoices: [{ billingPeriod: prev, status: 'draft' }] },
   }));
@@ -83,7 +83,7 @@ test('query_roster: no_cap returns every matched row (exports must not silently 
   const w = loadApp(); resetStorage(w);
   const profs = {};
   for (let i = 0; i < 120; i++) profs['Client ' + i] = { clientName: 'Client ' + i, clientStatus: 'active' };
-  w._store.setItem('lhca_profiles', JSON.stringify(profs));
+  w.saveProfilesLS((profs));
   w._profilesCache = null;
   const capped = w._asstQueryRoster({ action: 'list', filters: [] });
   assert.strictEqual(capped.clients.length, 80, 'the model-facing result stays capped');
@@ -123,7 +123,7 @@ test('hasBillableAuthorization: an effective date alone is not billable', () => 
 
 test('findClientsEligibleForAutoGen: skips a client whose authorization has no hours', () => {
   const w = loadApp(); resetStorage(w);
-  w._store.setItem('lhca_profiles', JSON.stringify({
+  w.saveProfilesLS(({
     'No Hours': { clientName: 'No Hours', startDate: '2020-01-01', clientStatus: 'active',
                   authorization: { effectiveDate: '01/01/2020', tasks: [] }, invoices: [] },
     'Has Hours': { clientName: 'Has Hours', startDate: '2020-01-01', clientStatus: 'active',
