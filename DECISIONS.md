@@ -230,3 +230,25 @@ server requires that version on every update and refuses a stale one (409). On a
 the current record: if the other person changed none of the same fields, it re-sends its fields once
 on their version and reloads to show their change; otherwise it asks the user to reload. A save that
 includes an SSN is never re-sent automatically, since the stored SSN can't be compared.
+
+## renewal-task-keys
+
+Release 6.2, 2026-12. A renewal task (carrier authorization ending, DHS-1210 reassessment) is found by
+`renew-carrier:<client id>` / `renew-dhs:<client id>`, not by client name and wording, so a rename
+never makes a second one. The server keeps one open task per key. A task made before keys existed is
+matched by name and wording once and given the key. A completed reassessment for the same date is left
+alone; a new date gets a new task.
+
+## signing-links
+
+Release 6.2, 2026-12. The code in a signing link goes after `#` (never sent to any server) and the page
+removes it from the address bar. A resend is one database transaction: it refuses if the document is
+already signed, creates the new link and revokes every other open link sent to that person for that
+document. The page allows one resend at a time per request.
+
+## upload-retries
+
+Release 6.2, 2026-12. Each file keeps an upload id until the server confirms it. The stored name comes
+from that id and the server never overwrites, so a retry after a lost answer is recognized
+(`existing: true`) instead of stored twice.
+

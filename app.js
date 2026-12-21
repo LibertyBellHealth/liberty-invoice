@@ -1976,19 +1976,39 @@ function _clearAuth(){
     if(forClient===activeProfileName)renderAuthPane(false);
   },{title:'Remove Authorization',okText:'Remove'});
 }
+// Renewal tasks are found by a key made from the client's id, so a renamed client or a reworded task
+// never gets a second one. The server keeps one open task per key. Older tasks without a key are
+// matched by client name and wording once, then given the key.
+var _RENEW_TEXT={dhs:/^DHS-1210 reassessment/,carrier:/^Carrier authorization ends /};
+function _renewKeys(kind,clientName){
+  var prof=getProfiles()[clientName], cid=_autoClientKey(clientName,prof);
+  return {key:'renew-'+kind+':'+cid, alt:'renew-'+kind+':'+clientName, cid:cid};
+}
+function _findRenewalTask(todos,kind,clientName,open){
+  var k=_renewKeys(kind,clientName), rx=_RENEW_TEXT[kind];
+  var t=todos.find(function(x){return x&&(!open||!x.done)&&(x.sourceKey===k.key||x.sourceKey===k.alt);})
+    ||todos.find(function(x){return x&&(!open||!x.done)&&!x.sourceKey&&x.client===clientName&&rx.test(x.text||'');});
+  if(t&&t.sourceKey!==k.key&&!t.done){t.sourceKey=k.key;t.recordType='client';t.recordId=k.cid;t._keyed=true;}
+  return t||null;
+}
 // Keep a single "reassessment due" task per client in sync with the authorization date.
 function _syncReassessTask(clientName, reassessMdy){
   if(!reassessMdy)return; // don't auto-delete existing tasks if the date is cleared
   var todos=getTodos();
-  var existing=todos.find(function(t){return t.client===clientName && /^DHS-1210 reassessment/.test(t.text||'');});
   var dueYmd=_mdyToYmd(reassessMdy);
   var text='DHS-1210 reassessment due ('+reassessMdy+')';
+  var existing=_findRenewalTask(todos,'dhs',clientName,true);
   if(existing){
-    if(existing.done)return; // leave a completed one alone
+    var keyed=existing._keyed; delete existing._keyed;
+    if(!keyed&&existing.text===text&&existing.due===dueYmd)return;
     existing.due=dueYmd; existing.text=text; saveTodos(todos);
     if(typeof saveTaskAPI==='function')saveTaskAPI(existing);
   } else {
-    var nt={id:todoId(),text:text,client:clientName,due:dueYmd,note:'Auto-added from the DHS-1210 authorization. Review services with the client + provider.',done:false,kind:'dhs-reassess',created:new Date().toLocaleString()};
+    // Already completed for this date: leave it. A new date gets a new task.
+    if(todos.some(function(x){return x&&x.done&&x.text===text&&(x.client===clientName||x.sourceKey===_renewKeys('dhs',clientName).key);}))return;
+    var k=_renewKeys('dhs',clientName);
+    var nt={id:todoId(),text:text,client:clientName,due:dueYmd,note:'Auto-added from the DHS-1210 authorization. Review services with the client + provider.',done:false,kind:'dhs-reassess',
+      category:'authorization',recordType:'client',recordId:k.cid,sourceKey:k.key,created:new Date().toLocaleString()};
     todos.unshift(nt); saveTodos(todos);
     if(typeof saveTaskAPI==='function')saveTaskAPI(nt);
   }
@@ -2198,13 +2218,16 @@ function _syncCarrierAuthEndTask(clientName, carrier, endYmd){
   var due=new Date(end.getTime()); due.setUTCDate(due.getUTCDate()-30);
   var text='Carrier authorization ends '+_caYmdToMdy(endYmd)+(carrier?' ('+carrier+')':'')+' — get it renewed';
   var todos=getTodos();
-  var existing=todos.find(function(t){return t.client===clientName && !t.done && /^Carrier authorization ends /.test(t.text||'');});
+  var existing=_findRenewalTask(todos,'carrier',clientName,true);
   if(existing){
-    if(existing.text===text && existing.due===_caUTCToYmd(due))return;
+    var keyed=existing._keyed; delete existing._keyed;
+    if(!keyed && existing.text===text && existing.due===_caUTCToYmd(due))return;
     existing.due=_caUTCToYmd(due); existing.text=text; saveTodos(todos);
     if(typeof saveTaskAPI==='function')saveTaskAPI(existing);
   } else {
-    var nt={id:todoId(),text:text,client:clientName,due:_caUTCToYmd(due),note:'Auto-added from the carrier authorization schedule.',done:false,created:new Date().toLocaleString()};
+    var k=_renewKeys('carrier',clientName);
+    var nt={id:todoId(),text:text,client:clientName,due:_caUTCToYmd(due),note:'Auto-added from the carrier authorization schedule.',done:false,
+      category:'authorization',recordType:'client',recordId:k.cid,sourceKey:k.key,created:new Date().toLocaleString()};
     todos.unshift(nt); saveTodos(todos);
     if(typeof saveTaskAPI==='function')saveTaskAPI(nt);
   }
@@ -3062,11 +3085,12 @@ function _applyDhsImport(file,res,opts){
     var fd=new FormData();
     fd.append('clientType','homecare'); fd.append('clientId',cid); fd.append('category','Authorization');
     fd.append('file',new File([file],'Authorization__'+file.name,{type:file.type||'application/pdf'}));
+    var _uk=_addUploadId(fd,'auth:'+cid,file);
     // Authorization DATA is already persisted above; the PDF file is a separate best-effort upload.
     // The toast must reflect what actually happened — never claim "PDF filed" before the POST resolves.
     showToast('✓ Authorization saved for '+name+' — filing PDF…');
     fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-      .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); if(name===activeProfileName&&document.getElementById('hcDocList'))loadHcDocs(cid); showToast('✓ Authorization PDF filed for '+name); })
+      .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); _uploadIdDone(_uk); if(name===activeProfileName&&document.getElementById('hcDocList'))loadHcDocs(cid); showToast('✓ Authorization PDF filed for '+name); })
       .catch(function(e){ console.error('DHS PDF upload failed',e);
         showAlert('The authorization was saved, but the PDF could not be filed ('+((e&&e.message)||'connection error')+'). Your data is safe — re-upload the PDF from the Documents tab'+(/\b401\b/.test(String((e&&e.message)||''))?' after signing in again.':'.')); });
   } else {
@@ -3900,6 +3924,15 @@ function renderHcDocList(clientId,docs){
 // Documents go up one per request. When some fail, the ones that made it are remembered, so pressing
 // Upload again with the same selection sends only the failures instead of duplicating the rest.
 function _docFileKey(ctx,f){ return ctx+'|'+f.name+'|'+f.size+'|'+(f.lastModified||0); }
+// Each file keeps one upload id until it is confirmed. If an upload reached the server but the answer
+// was lost, sending it again with the same id is recognized there instead of storing a second copy.
+var _docUploadIds=Object.create(null);
+function _addUploadId(fd,ctx,f){
+  var k=_docFileKey(ctx,f);
+  fd.append('uploadId',_docUploadIds[k]||(_docUploadIds[k]=Date.now().toString(36)+Math.random().toString(36).slice(2,12)));
+  return k;
+}
+function _uploadIdDone(k){ delete _docUploadIds[k]; }
 async function _uploadDocsOneByOne(fields, files, wrap){
   var ctx=fields.clientType+':'+fields.clientId, res={ok:[],skipped:[],failed:[],error:null}, keys=[];
   for(var i=0;i<files.length;i++){
@@ -3908,10 +3941,11 @@ async function _uploadDocsOneByOne(fields, files, wrap){
     var fd=new FormData();
     Object.keys(fields).forEach(function(k){ fd.append(k,fields[k]); });
     fd.append('file', wrap?wrap(f):f);
+    _addUploadId(fd,ctx,f);
     try{
       var r=await fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd});
       if(!r.ok)throw new Error('Upload failed ('+r.status+')');
-      _docUploadedOnce[key]=true; res.ok.push(f.name);
+      _docUploadedOnce[key]=true; _uploadIdDone(key); res.ok.push(f.name);
     }catch(e){ res.failed.push(f.name); res.error=e; }
   }
   // All in: forget them, so choosing the same file again later is a deliberate new upload.
@@ -3950,8 +3984,9 @@ function handleDocScan(input){
   var f=input.files[0];
   var prefixedFile=new File([f],cat+'__'+f.name,{type:f.type});
   fd.append('file',prefixedFile);
+  var _uk=_addUploadId(fd,'scan:'+fd.get('clientType')+':'+fd.get('clientId'),f);
   fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-  .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');return r;})
+  .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');_uploadIdDone(_uk);return r;})
   .then(function(){
     aiTrack('DocumentUploaded',{clientType:'homecare',clientId:clientId,category:cat,files:f.name,source:'scan'});
     if(status)status.textContent='';input.value='';loadHcDocs(clientId);
@@ -4675,12 +4710,17 @@ function buildSigningEmail(o){
     +'</td></tr></table>';
   return {subject:subject, html:html};
 }
+// One resend per request at a time: a double-click would email two links, the first already dead.
+var _resendInFlight=Object.create(null);
 async function resendSigningRequest(id){
   if(!spToken){showAlert('Sign in with Microsoft first to send the email.');return;}
+  if(_resendInFlight[id])return;
+  _resendInFlight[id]=true;
   try{
     var cg=getCaregivers()[activeCgId]||{};
     var resp=await fetch(API_BASE+'/signing/'+id+'/resend',{method:'POST',headers:apiHeaders()});
     var data=await resp.json();
+    if(resp.status===409&&data&&data.alreadySigned){showAlert(data.error);loadCgSigningRequests();return;}
     if(!resp.ok)throw new Error(data.error||'HTTP '+resp.status);
     var _mail=buildSigningEmail({name:data.recipientName||cg.name,docName:data.templateName||data.documentName||'',signUrl:data.signUrl,expiresAt:data.expiresAt,isReminder:true});
     var subject=_mail.subject;
@@ -4693,6 +4733,7 @@ async function resendSigningRequest(id){
     logActivity('signing','Resent signing request to '+data.recipientName);
     loadCgSigningRequests();
   }catch(e){showAlert('Resend failed: '+(e.message||e));}
+  finally{delete _resendInFlight[id];}
 }
 async function viewSigningAudit(id){
   try{
@@ -5154,8 +5195,9 @@ function handleCgDocScan(input){
   var f=input.files[0];
   var prefixedFile=new File([f],cat+'__'+f.name,{type:f.type});
   fd.append('file',prefixedFile);
+  var _uk=_addUploadId(fd,'scan:'+fd.get('clientType')+':'+fd.get('clientId'),f);
   fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-  .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');return r;})
+  .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');_uploadIdDone(_uk);return r;})
   .then(function(){if(status)status.textContent='';input.value='';loadCgDocsAzure(activeCgId);})
   .catch(function(e){if(status)status.textContent='Upload failed: '+e;});
 }
@@ -6175,8 +6217,9 @@ function autoTaskPlan(profiles,cgs,cws,todos,today){
     });
     if(!active)return;
     // Renewal escalation: reuse the renewal task the DHS-1210 import or carrier schedule already made.
-    var rx=carrier?/^Carrier authorization ends /:/^DHS-1210 reassessment/;
-    var openRenewal=(todos||[]).find(function(t){return t.client===name&&!t.done&&rx.test(t.text||'');});
+    var rk='renew-'+(carrier?'carrier':'dhs')+':', rx=_RENEW_TEXT[carrier?'carrier':'dhs'];
+    var openRenewal=(todos||[]).find(function(t){return t&&!t.done&&(t.sourceKey===rk+cid||t.sourceKey===rk+name);})
+      ||(todos||[]).find(function(t){return t&&!t.done&&!t.sourceKey&&t.client===name&&rx.test(t.text||'');});
     var date=carrier?String((c.carrierAuth||{}).endDate||''):_mdyToYmd((c.authorization||{}).reassessDate||'');
     if(!date||!openRenewal)return;
     if(date<today&&openRenewal.priority!=='high')plan.escalate.push({task:openRenewal,why:carrier?'Carrier authorization has expired':'MDHHS reassessment date has passed'});
@@ -10776,8 +10819,9 @@ function handleSupDocScan(input){
   if(status)status.textContent='Uploading scanned image…';
   var fd=new FormData();fd.append('clientType','supervisor');fd.append('clientId',supId);fd.append('category',(document.getElementById('supDocCategory')||{}).value||'Other');
   fd.append('file',input.files[0]);
+  var _uk=_addUploadId(fd,'scan:'+fd.get('clientType')+':'+fd.get('clientId'),input.files[0]);
   fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-    .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');return r;})
+    .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');_uploadIdDone(_uk);return r;})
     .then(function(){if(!stillOn('supervisor',supId))return;if(status)status.textContent='';input.value='';renderSupDocsPane();})
     .catch(function(e){if(!stillOn('supervisor',supId))return;if(status)status.textContent='Upload failed: '+e;});
 }
@@ -11754,8 +11798,9 @@ function handleCwDocScan(input){
   if(status)status.textContent='Uploading scanned image…';
   var fd=new FormData();fd.append('clientType','caseworker');fd.append('clientId',activeCwId);fd.append('category',(document.getElementById('cwDocCategory')||{}).value||'Other');
   fd.append('file',input.files[0]);
+  var _uk=_addUploadId(fd,'scan:'+fd.get('clientType')+':'+fd.get('clientId'),input.files[0]);
   fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-    .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');return r;})
+    .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');_uploadIdDone(_uk);return r;})
     .then(function(){if(status)status.textContent='';input.value='';renderCwDocsPane();})
     .catch(function(e){if(status)status.textContent='Upload failed: '+e;});
 }

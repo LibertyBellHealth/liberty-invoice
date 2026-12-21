@@ -46,35 +46,39 @@ Status legend: ⬜ not started · 🔨 in progress · ✅ live in production
 - **Migration:** `migrate-release4.sql`: invoice send-tracking columns, foreign key → NO ACTION,
   preflight report of stored status values.
 
-## Release 5: data foundation (small PRs, riskiest release) ⬜
+## Release 5: data foundation (small PRs, riskiest release) ✅ live 2026-12-20
 
 - 5.1 ✅ live: idempotent create; duplicate-name block; SSN present/unreadable flags. No separate
   PATCH endpoint: the existing save already writes only the fields sent. "Version required" moves to
   5.4, after restore stopped sending unversioned full records.
 - 5.2 ✅ live: restore through the server (insert missing, fill empty fields only, never overwrite);
   the browser no longer merges backups itself (this also covers most of 5.6).
-- 5.3 front end: in-memory store behind the existing get/save functions; preferences stay in
+- 5.3 ✅ live, front end: in-memory store behind the existing get/save functions; preferences stay in
   `localStorage`. 5.3b: invoice day-grid pattern saved to the server (new column).
-- 5.4 front end: forms capture their version on open and send only changed fields; the browser copy
+- 5.4 ✅ live, front end: forms capture their version on open and send only changed fields; the browser copy
   is updated from the server response.
-- 5.5 front end: SSN sent only when typed; secret caches cleared on version change; sign-out checks on
+- 5.5 ✅ live, front end: SSN sent only when typed; secret caches cleared on version change; sign-out checks on
   late responses; task delete sends its version.
-- 5.6 front end: restore uses the server endpoint; failed restores can be retried.
+- 5.6 ✅ shipped inside 5.2.
+- Not yet: caregivers, caseworkers and supervisors still save whole records (5.4 covered clients).
 - **Migration:** create key and normalized-name unique index (preflight: duplicate-name query must
   return 0); column for the day-grid pattern.
 
-## Release 6: reliable automation ⬜
+## Release 6: reliable automation 🔨
 
-- 6.1 birthdays:
+- 6.1 ✅ live 2026-12-21, birthdays:
   - recheck the person before claiming
   - no name in the subject
   - retry only confirmed failures; stuck/uncertain flagged
   - emails stay off until this ships
 - 6.2 carrier renewal tasks keyed by id; signing resend in one transaction; signing token in the URL
-  fragment (legacy lookup removed after 14 days); idempotent uploads.
+  fragment (legacy lookup removed after 14 days); idempotent uploads. Built: DHS-1210 reassessment
+  tasks are keyed too. Follow-up once every `?t=` link has expired (14 days after 6.2 ships): drop
+  `?t=` from sign.html and the GET `?token=` lookup from the backend.
 - 6.3 owner "Needs attention" rows on the dashboard: uncertain invoice sends, failed or stuck
   birthdays, backup failures, restore failures.
-- **Migration:** one-pending-request-per-signing-chain index.
+- **Migration:** none needed. The planned one-open-link-per-chain index was replaced by the resend
+  transaction, which locks the chain's first request and revokes every other open link in it.
 
 ## Release 7: ids and data model ⬜
 
