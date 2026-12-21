@@ -153,5 +153,6 @@ test('the backup file carries each client\'s notes', async () => {
 test('notes load with the client list, and a restore adds each client\'s notes', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app.js'), 'utf8');
   assert.match(src, /loadTasksAPI\(\);\n\s+if \(typeof loadClientNotesAPI === 'function'\) loadClientNotesAPI\(\);/);
-  assert.match(src, /restoreClientOnServer\(name, imp\[name\]\); \}\)[\s\S]{0,200}return _restoreClientNotes\(r&&r\.id, imp\[name\]\);/);
+  assert.match(src, /var _afterRestore=function\(name,r\)\{[\s\S]{0,200}return _restoreClientNotes\(r&&r\.id, imp\[name\]\); \};/);
+  assert.match(src, /restoreClientOnServer\(name, imp\[name\], \{id:backupId\(name\)\}\); \}\)[\s\S]{0,200}return _afterRestore\(name,r\);/);
 });
