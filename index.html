@@ -289,7 +289,11 @@ function aiTrack(name, props){
     <div class="detail-pane" id="dpane-history"><div id="invHistoryContent"></div></div>
     <div class="detail-pane" id="dpane-notes">
       <div class="notes-label">General Notes <span class="saved-flash" id="notesSavedFlash">Saved</span></div>
-      <textarea class="notes-ta" id="clientNotesArea" placeholder="Authorizations, contacts, care preferences, anything…"></textarea>
+      <textarea class="notes-ta" id="clientNotesArea" style="min-height:70px;" maxlength="20000" placeholder="Add a note: authorizations, contacts, care preferences, anything…"></textarea>
+      <div style="max-width:620px;display:flex;justify-content:flex-end;margin-top:6px;">
+        <button class="btn btn-primary btn-sm" id="clientNoteAddBtn" onclick="addClientNote()">Add note</button>
+      </div>
+      <div id="clientNotesList" style="max-width:620px;margin-top:8px;"></div>
       <div style="margin-top:18px;padding-top:14px;border-top:1px solid #E8E8E8;">
         <div class="notes-label" style="margin-bottom:10px;">Notes by Invoice</div>
         <div id="invNotesContent"></div>

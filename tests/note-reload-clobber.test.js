@@ -139,33 +139,7 @@ test('a roster reload inside the autosave window does not revert a typed casewor
   assert.strictEqual(posts[posts.length - 1], 'new', 'the old note was sent back: ' + JSON.stringify(posts));
 });
 
-// Client notes are mostly covered already: _clientSig includes clientNotes, so once a session has a
-// baseline a typed note reads as unsynced and the merge keeps it. But that baseline is memory-only
-// and absent until the first load of a session lands — and the merge deliberately lets the server
-// win when there is no baseline. So a note typed during that first load was still exposed.
-function clientPane(w) {
-  if (!w.document.getElementById('clientNotesArea')) {
-    w.document.body.insertAdjacentHTML('beforeend',
-      '<textarea id="clientNotesArea"></textarea><div id="invNotesContent"></div><span id="notesSavedFlash"></span>');
-  }
-}
-
-test('a client note typed before the first load has a baseline survives that load', async () => {
-  const w = app();
-  clientPane(w);
-  w.saveProfilesLS({ Alice: { clientName: 'Alice', clientNotes: 'old', _dbId: 7, invoices: [] } });
-  w.eval('if (typeof _clientSyncedMem === "object") { for (var k in _clientSyncedMem) delete _clientSyncedMem[k]; }');
-  w.fetch = () => ok({});
-  w.activeProfileName = 'Alice';
-  w.renderNotesPane();
-  const ta = w.document.getElementById('clientNotesArea');
-  ta.value = 'new'; ta.dispatchEvent(new w.Event('input'));
-
-  // The first load of the session lands, with the server still holding the old note.
-  const server = { Alice: { clientName: 'Alice', clientNotes: 'old', _dbId: 7, invoices: [] } };
-  const merged = w._mergeProfilesLoad(server, w.getProfiles());
-  assert.strictEqual(merged.Alice.clientNotes, 'new', 'the first load put the old client note back');
-});
+// Client notes became dated entries in Release 7.3 (release7-3.test.js covers typed text surviving reloads).
 
 test('caseworker: typing more while a save is in flight is not exposed to the next reload', async () => {
   const w = app();
@@ -195,31 +169,4 @@ test('caseworker: typing more while a save is in flight is not exposed to the ne
   await settle();
   assert.strictEqual(w.getCaseworkers().find((c) => c.id === 'cw_A').notes, 'ab',
     'the save of "a" cleared the flag while "ab" was unsaved, so the reload reverted it');
-});
-
-test('client: a save that finishes while newer text is pending leaves it flagged', async () => {
-  const w = app();
-  clientPane(w);
-  w.saveProfilesLS({ Alice: { clientName: 'Alice', clientNotes: '', _dbId: 7, invoices: [] } });
-  let release = null, hold = true;
-  w.fetch = (url, opt) => {
-    const m = (opt && opt.method) || 'GET';
-    if (m === 'POST' && /homecare-clients/.test(String(url))) {
-      if (hold) return new Promise((res) => { release = () => res(ok({ id: 7, row_version: 'bbbbbbbbbbbbbbbb' })); });
-      return ok({ id: 7, row_version: 'bbbbbbbbbbbbbbbb' });
-    }
-    return ok([]);
-  };
-  w.activeProfileName = 'Alice';
-  w.renderNotesPane();
-  const ta = w.document.getElementById('clientNotesArea');
-  ta.value = 'a'; ta.dispatchEvent(new w.Event('input'));
-  w._flushPendingNoteSaves();
-  await settle();
-  ta.value = 'ab'; ta.dispatchEvent(new w.Event('input'));
-  hold = false; if (release) release();
-  await settle();
-  assert.strictEqual(w.getProfiles().Alice._unsaved, true,
-    'the save of "a" cleared the flag while "ab" was unsaved — the next load would revert it');
-  assert.strictEqual(w.getProfiles().Alice.clientNotes, 'ab');
 });

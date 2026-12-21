@@ -1504,7 +1504,8 @@ function renderOverviewPane(){
   var paid=invoices.filter(function(i){return i.status==='paid';}).length;
   var submitted=invoices.filter(function(i){return i.status==='submitted';}).length;
   var draft=invoices.filter(function(i){return !i.status||i.status==='draft';}).length;
-  var notesPreview=prof.clientNotes?prof.clientNotes.slice(0,200):'No notes yet.';
+  var _lastNote=_notesFor(activeProfileName)[0];
+  var notesPreview=_lastNote?_lastNote.body.slice(0,200):(prof.clientNotes?prof.clientNotes.slice(0,200):'No notes yet.');
   var cwRec=getCaseworkers().find(function(c){return c.id===prof.caseworkerId||c.name===prof.worker;})||null;
   var cwName=cwRec?cwRec.name:(prof.worker||'');
   var addrStr=(prof.street||'')+( prof.city?', '+prof.city:'')+(prof.state?' '+prof.state:'')+(prof.zip?' '+prof.zip:'');
@@ -2629,35 +2630,124 @@ async function downloadInvoice(idx){
   }
 }
 
-//  NOTES
+//  NOTES (Release 7.3): dated entries, newest first, append-only; a correction is a new note. The old
+// notes box became each client's first entry. Notes and unsent drafts live in _store, which sign-out clears.
+function getClientNotesMap(){try{return JSON.parse(_store.getItem('lhca_client_notes')||'{}');}catch(e){return {};}}
+function saveClientNotesMap(m){_store.setItem('lhca_client_notes',JSON.stringify(m));}
+function _getNoteDrafts(){try{return JSON.parse(_store.getItem('lhca_note_drafts')||'{}');}catch(e){return {};}}
+function _saveNoteDrafts(d){_store.setItem('lhca_note_drafts',JSON.stringify(d));}
+function _noteDraftKey(name){ var id=_clientIdFor(name); return id?String(id):'n:'+name; }
+function _hasNoteDraft(){ var d=_getNoteDrafts(); return Object.keys(d).some(function(k){ return d[k]&&(d[k].text||'').trim(); }); }
+function _notesFor(name){ var id=_clientIdFor(name); return id?(getClientNotesMap()[String(id)]||[]):[]; }
+function loadClientNotesAPI(){
+  var _a=_authGen;
+  return fetch(API_BASE+'/homecare-client-notes',{headers:apiHeaders()})
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(rows){
+      if(_a!==_authGen)return;   // signed out meanwhile
+      var m={};
+      (Array.isArray(rows)?rows:[]).forEach(function(n){ var k=String(n.client_id); (m[k]=m[k]||[]).push(n); });
+      // A note added here while this load was under way may be missing from it: keep it.
+      var old=getClientNotesMap();
+      Object.keys(old).forEach(function(k){ (old[k]||[]).forEach(function(n){
+        if(n&&n._local&&!(m[k]||[]).some(function(x){return x.id===n.id;})) (m[k]=m[k]||[]).unshift(n);
+      }); });
+      saveClientNotesMap(m);
+      if(activeProfileName)renderNotesList();
+    })
+    .catch(function(e){ console.error('Client notes load failed:',e); });
+}
+function renderNotesList(){
+  var box=document.getElementById('clientNotesList'); if(!box||!activeProfileName)return;
+  var notes=_notesFor(activeProfileName);
+  if(!notes.length){ box.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:4px 0;">No notes yet.</div>'; return; }
+  box.innerHTML=notes.map(function(n){
+    var who=n.source==='legacy'?'Earlier notes (before dated entries)':(n.author||'');
+    var when=(n.source!=='legacy'&&n.created_at)?new Date(n.created_at).toLocaleString():'';
+    return '<div class="audit-row note-row"><div style="flex:1;min-width:0;"><div class="note-body">'+esc(n.body)+'</div>'+
+      '<div class="audit-who">'+esc(who)+(when?' · '+esc(when):'')+'</div></div></div>';
+  }).join('');
+}
+// Spreadsheet export: the newest notes, dated, up to 500 characters.
+function _notesExportText(name,p){
+  var notes=_notesFor(name);
+  if(!notes.length)return (p.clientNotes||'').replace(/\s+/g,' ').slice(0,500);
+  return notes.map(function(n){
+    var d=(n.source!=='legacy'&&n.created_at)?new Date(n.created_at).toLocaleDateString()+': ':'';
+    return d+String(n.body||'').replace(/\s+/g,' ');
+  }).join(' | ').slice(0,500);
+}
+// Restore: a backup's notes are added back to the client, each saying who wrote it and when. A note the
+// client already has is skipped, and the key keeps a repeated restore from adding them twice. A backup
+// from before dated notes has the old notes box instead.
+function _hash36(str){ var h=2166136261; for(var i=0;i<str.length;i++){ h^=str.charCodeAt(i); h=Math.imul(h,16777619)>>>0; } return h.toString(36); }
+function _restoreClientNotes(cid, rec){
+  if(!cid||!rec)return Promise.resolve();
+  var src=Array.isArray(rec.notesLog)?rec.notesLog.slice().reverse()
+    :(String(rec.clientNotes||'').trim()?[{body:rec.clientNotes,source:'legacy'}]:[]);
+  var have=(getClientNotesMap()[String(cid)]||[]).map(function(n){return String(n.body||'').trim();});
+  var chain=Promise.resolve();
+  src.forEach(function(n){
+    var body=String(n.body||'').trim(); if(!body)return;
+    var head=n.source==='legacy'?'Restored from backup (earlier notes):'
+      :'Restored from backup. Written by '+(n.author||'unknown')+(n.created_at?' on '+new Date(n.created_at).toLocaleString():'')+':';
+    var full=head+'\n'+body;
+    if(have.indexOf(body)>=0||have.indexOf(full)>=0)return;
+    var key='rs'+_hash36(cid+'|'+(n.created_at||'')+'|'+body);
+    chain=chain.then(function(){
+      return fetch(API_BASE+'/homecare-client-notes',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client_id:cid,body:full,note_key:key})})
+        .then(function(r){ if(!r.ok)throw new Error('note: HTTP '+r.status); });
+    });
+  });
+  return chain;
+}
+var _noteAdding=false;
+function addClientNote(){
+  if(_noteAdding)return Promise.resolve();
+  var name=activeProfileName, ta=document.getElementById('clientNotesArea');
+  if(!name||!ta)return Promise.resolve();
+  var text=ta.value.trim(); if(!text)return Promise.resolve();
+  var cid=_clientIdFor(name);
+  if(!cid){ showAlert('This client hasn’t reached the database yet. Wait for it to save, then add the note.'); return Promise.resolve(); }
+  // The key makes a retry of the same text return the first note instead of adding it twice. Changed
+  // text gets a new key.
+  var dk=String(cid), all=_getNoteDrafts(), d=all[dk]||{};
+  d.text=ta.value; if(!d.key||d.keyText!==text){ d.key='n'+Date.now().toString(36)+Math.random().toString(36).slice(2,10); d.keyText=text; }
+  all[dk]=d; _saveNoteDrafts(all);
+  var key=d.key, btn=document.getElementById('clientNoteAddBtn');
+  _noteAdding=true; if(btn)btn.disabled=true;
+  return fetch(API_BASE+'/homecare-client-notes',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client_id:cid,body:text,note_key:key})})
+    .then(function(r){ return r.json().catch(function(){return {};}).then(function(j){ if(!r.ok)throw new Error(j.error||('HTTP '+r.status)); return j; }); })
+    .then(function(n){
+      var m=getClientNotesMap(), list=m[dk]||[];
+      if(!list.some(function(x){return x.id===n.id;})){ n._local=true; list.unshift(n); }
+      m[dk]=list; saveClientNotesMap(m);
+      // Clear the box only if it still holds what was sent; anything typed since stays.
+      var all2=_getNoteDrafts();
+      if(all2[dk]&&(all2[dk].text||'').trim()===text) delete all2[dk];
+      _saveNoteDrafts(all2);
+      if(activeProfileName===name){ var t2=document.getElementById('clientNotesArea'); if(t2&&t2.value.trim()===text)t2.value=''; renderNotesList(); _flashSaved('notesSavedFlash'); }
+    })
+    .catch(function(e){
+      if(typeof _showSaveStatus==='function')_showSaveStatus('failed','Note not added ('+((e&&e.message)||'no answer')+'). It is still in the box: press Add note to try again.');
+    })
+    .then(function(){ _noteAdding=false; var b=document.getElementById('clientNoteAddBtn'); if(b)b.disabled=false; });
+}
+function _flashSaved(id){ var f=document.getElementById(id); if(!f)return; f.textContent='· Saved ✓'; f.style.color='#166534'; f.style.display='inline'; setTimeout(function(){f.style.display='none';},2000); }
 function renderNotesPane(){
   if(!activeProfileName)return;
   var prof=getProfiles()[activeProfileName],ta=document.getElementById('clientNotesArea');
-  ta.value=(prof&&prof.clientNotes)?prof.clientNotes:'';
+  // The box is a draft until Add note; it is kept per client, so switching clients doesn't lose it.
+  var d=_getNoteDrafts()[_noteDraftKey(activeProfileName)]||{};
+  ta.value=d.text||'';
   if(ta._nl)ta.removeEventListener('input',ta._nl);
   ta._nl=function(){
-    // Capture the client and text now, and write LS synchronously so a tab close or client switch inside
-    // the 600ms debounce can't lose the note. Only the backend save is debounced.
-    var clientName=activeProfileName, val=ta.value;
-    var pNow=getProfiles();
-    // Flag it newer than the server's: before a session's first load there is no baseline to compare
-    // against, so the merge lets the server win unless this is set. See renderCgNotesPane.
-    if(pNow[clientName]){ pNow[clientName].clientNotes=val; pNow[clientName]._unsaved=true; saveProfilesLS(pNow); }
-    // Debounce the backend save, but register it so a tab-close can flush it (F4).
-    _scheduleNoteSave('client:'+clientName, function(){
-      var p2=getProfiles(); if(!p2[clientName])return;
-      // D8: only claim "Saved ✓" once the API resolves. Decide the flash target inside doSave: it is also the
-      // retry handler and can run later from a different client's pane.
-      var doSave=function(){
-        var pAt=getProfiles();
-        if(!pAt[clientName])return Promise.resolve();
-        var flash=stillOn('client',clientName)?'notesSavedFlash':null;
-        return flashQuietSave(saveProfileSP(clientName,pAt[clientName],true),flash,'Client note ('+clientName+')',doSave);
-      };
-      doSave();
-    });
+    var k=_noteDraftKey(activeProfileName), all=_getNoteDrafts(), cur=all[k]||{};
+    cur.text=ta.value; if(!ta.value.trim())delete all[k]; else all[k]=cur;
+    _saveNoteDrafts(all);
   };
   ta.addEventListener('input',ta._nl);
+  renderNotesList();
   var c=document.getElementById('invNotesContent'),invoices=(prof&&prof.invoices)?prof.invoices:[];
   if(!invoices.length){c.innerHTML='<div style="color:#5B5B5B;font-size:13px;">No saved invoices yet.</div>';return;}
   c.innerHTML='';
@@ -7120,6 +7210,8 @@ function _doExportProfiles(includeFullSSN,_cs,_logged,password){
     var prof=copy[name]; if(!prof)return;
     if(includeFullSSN){ if(_cs.ssns[name]) prof.ssn=_cs.ssns[name]; }
     else _maskClientSsn(prof);
+    var _nl=_notesFor(name);
+    if(_nl.length) prof.notesLog=_nl.map(function(n){ return {body:n.body,author:n.author,created_at:n.created_at,source:n.source||null}; });
   });
   if(includeFullSSN&&_cs.failed.length)
     showAlert('Could not read the SSN of '+_cs.failed.join(', ')+'. The file is written without them.',{title:'Export is not complete',danger:true});
@@ -7174,7 +7266,7 @@ function exportClientsXLSX(){
       'Caseworker Email':cw.email||'',
       'Bill To (Agency)':cw.agency||cw.county||'',
       'Invoice Count':(p.invoices||[]).length,
-      'Notes':(p.clientNotes||'').replace(/\s+/g,' ').slice(0,500)
+      'Notes':_notesExportText(name,p)
     };
   });
   // Sheet 2: Invoices (one row per invoice)
@@ -7406,7 +7498,8 @@ function _importProfilesRaw(raw,ev){
         var invSkipped=[], chain=Promise.resolve();
         keys.forEach(function(name){
           var p=chain.then(function(){ return restoreClientOnServer(name, imp[name]); })
-            .then(function(r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(name+' '+x.period); }); });
+            .then(function(r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(name+' '+x.period); });
+              return _restoreClientNotes(r&&r.id, imp[name]); });
           chain=p.catch(function(){});
           _track('client '+name, p);
         });
@@ -9490,6 +9583,7 @@ function loadProfilesAPI() {
   if (typeof loadSupervisorsAPI === 'function') loadSupervisorsAPI();
   if (typeof loadSettingsAPI === 'function') loadSettingsAPI();   // state rate + agency, synced across devices
   if (typeof loadTasksAPI === 'function') loadTasksAPI();
+  if (typeof loadClientNotesAPI === 'function') loadClientNotesAPI();
   if (typeof loadSignaturesAPI === 'function') loadSignaturesAPI();
   var _t = _loadTicket();
   // Return the promise so callers (e.g. OneDrive backup) can await freshness
@@ -12070,7 +12164,8 @@ window.addEventListener('beforeunload',function(e){
   // Warn on any in-progress edit — client, caregiver, OR caseworker panes.
   var dirty=unsavedChanges||
     (typeof cgUnsavedChanges!=='undefined'&&cgUnsavedChanges)||
-    (typeof cwUnsavedChanges!=='undefined'&&cwUnsavedChanges);
+    (typeof cwUnsavedChanges!=='undefined'&&cwUnsavedChanges)||
+    (typeof _hasNoteDraft==='function'&&_hasNoteDraft());   // a typed note not yet added
   if(dirty){e.preventDefault();e.returnValue='';}
 });
 // HIPAA: wipe cached PHI (lhca_* and in-memory SSN/signature caches) on a real unload, so the roster

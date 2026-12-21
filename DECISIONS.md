@@ -277,3 +277,11 @@ certain (see migrate-release7-2.sql); the rest stay unlinked and are still found
 name, as before. AuditLog's column is `homecare_client_id`, not `client_id`, because the table also holds
 caregiver and caseworker rows.
 
+## client-notes
+
+Release 7.3, 2026-12. Client notes are separate entries with the author (from the sign-in) and the time,
+newest first. They can't be edited or deleted; a correction is a new note. The old notes box became each
+client's first entry, labelled "Earlier notes", and its column is left in place. Notes stay when a client
+is deleted, like documents. Typing in the box is a draft until Add note, so a half-written note is never
+saved by itself.
+
