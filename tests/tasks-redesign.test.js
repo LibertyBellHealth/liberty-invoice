@@ -96,7 +96,7 @@ test('auto rules: an overdue reassessment escalates the existing task, an expire
 
 test('runAutoTasks waits for a complete load', () => {
   const w = loadApp(); resetStorage(w);
-  w._store.setItem('lhca_profiles', JSON.stringify({ 'Bo': { _dbId: 2, clientStatus: 'active' } }));
+  w.saveProfilesLS(({ 'Bo': { _dbId: 2, clientStatus: 'active' } }));
   w._profilesCache = null;
   w._initialLoadDone = false;
   assert.strictEqual(w.runAutoTasks(true), null);

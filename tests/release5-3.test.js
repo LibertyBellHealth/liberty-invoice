@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const { loadApp, resetStorage } = require('./harness');
 
-const BIZ = ['lhca_profiles', 'lhca_caregivers', 'lhca_caseworkers', 'lhca_supervisors', 'lhca_signatures',
+const BIZ = ['lhca_profiles', 'lhca_clients', 'lhca_client_notes', 'lhca_note_drafts', 'lhca_caregivers', 'lhca_caseworkers', 'lhca_supervisors', 'lhca_signatures',
   'lhca_todos', 'lhca_id_map', 'lhca_activity', 'lhca_audit', 'lhca_email_audit', 'lhca_autogen_undo'];
 
 test('saving and logging business data never writes it to browser storage', () => {

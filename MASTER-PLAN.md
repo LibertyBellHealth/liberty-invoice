@@ -96,13 +96,16 @@ migration is verified; it is a temporary limit, not a business rule.
   `homecare_client_id`; a client's Audit tab finds rows by id plus unlinked rows under the current name;
   tasks carry the client id and show the current name; a rename writes one audit entry and re-saves
   only unlinked tasks. **Migration:** `migrate-release7-2.sql`, before the backend deploy.
-- 7.3 dated client notes: append-only entries with author and time; existing notes kept as the first
+- 7.3 ✅ live 2026-12-21, dated client notes: append-only entries with author and time; existing notes kept as the first
   entry. Built: `ClientNotes` table; the notes box is a draft until Add note (kept per client, warns on
   leaving the page); a retry never adds a note twice; notes are in the backup file and come back on
   restore with who wrote them; they stay when a client is deleted. **Migration:** `migrate-release7-3.sql`
   before the backend deploy, and once more after the front end is live.
 - 7.4–7.7 front end keyed by client id, one area at a time: store, lists/detail, invoices/billing,
   tasks/documents.
+  - 7.4 store. Built: clients are stored under a fixed key (`c<id>`, or `n<random>` before the server
+    has them); `getProfiles()` still gives the name view, so no screen changes. A rename no longer moves
+    the SSN or the sync signature, and `getClientById` is there for the next steps.
 - 7.8 remove the duplicate-name block, after the migration is verified.
 - Later, after stability: multiple caregivers and coverage history.
 

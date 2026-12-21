@@ -28,7 +28,7 @@ test('profiles: empty or corrupt storage returns {} instead of throwing', () => 
   // Corrupt JSON. getProfiles() has a tick-scoped read-cache; the first call above cached {},
   // so we must clear it to force a REAL parse of the corrupt string — otherwise this test would
   // pass even if the try/catch guard were deleted (it's what an independent audit caught).
-  w._store.setItem('lhca_profiles', 'not valid json{');
+  w._store.setItem('lhca_clients', 'not valid json{');
   w._profilesCache = null;
   assert.strictEqual(Object.keys(w.getProfiles()).length, 0, 'corrupt -> {}, no crash');
 });

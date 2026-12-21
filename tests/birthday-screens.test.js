@@ -27,7 +27,7 @@ function quiet(w) {
   if (!w.Element.prototype.scrollIntoView) w.Element.prototype.scrollIntoView = function () {};
 }
 function people(w, profiles, cgs) {
-  w._store.setItem('lhca_profiles', JSON.stringify(profiles || {}));
+  w.saveProfilesLS((profiles || {}));
   w._store.setItem('lhca_caregivers', JSON.stringify(cgs || {}));
   w._profilesCache = null;
 }

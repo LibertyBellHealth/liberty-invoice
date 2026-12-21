@@ -145,7 +145,7 @@ function _onApiAuthFail(){
 // Business data (clients, invoices, rosters, tasks, logs) lives only in this page's memory; the server
 // is the real copy. Same calls as localStorage, so every reader still gets its own parsed copy.
 // Preferences (column widths, page sizes, state rate) stay in localStorage. see DECISIONS.md#memory-store
-var BIZ_KEY = /^lhca_(profiles|caregivers|caseworkers|supervisors|signatures|sig|todos|id_map|activity|audit|email_audit|autogen_undo|draft_.*)$/;
+var BIZ_KEY = /^lhca_(profiles|clients|client_notes|note_drafts|caregivers|caseworkers|supervisors|signatures|sig|todos|id_map|activity|audit|email_audit|autogen_undo|draft_.*)$/;
 var _store = (function () {
   var m = Object.create(null);
   return {
@@ -2370,8 +2370,7 @@ function saveClientInfo(){
     }catch(e){}
     // Memory-only overlays are keyed by name too. Left behind, the old key keeps a client signature
     // (which embeds the SSN) alive in memory under a name that no longer exists.
-    try{ if(typeof _clientSyncedMem==='object'&&_clientSyncedMem){ delete _clientSyncedMem[activeProfileName]; } }catch(e){}
-    try{ if(typeof _ssnMem==='object'&&_ssnMem&&_ssnMem[activeProfileName]!==undefined){ _ssnMem[newName]=_ssnMem[activeProfileName]; delete _ssnMem[activeProfileName]; } }catch(e){}
+
     activeProfileName=newName;
   }
   saveProfilesLS(p);saveProfileSP(activeProfileName,p[activeProfileName]);
@@ -2413,12 +2412,8 @@ function archiveClient(name){
 }
 // Removes what the browser keeps for a client, after the server confirmed the delete.
 function _forgetDeletedClient(name){
-  var p=getProfiles(); delete p[name];
+  var p=getProfiles(); delete p[name];   // saveProfilesLS also drops the client's memory-only SSN
   try{_store.removeItem('lhca_draft_'+name);}catch(e){}
-  // PHI: these overlays are keyed by NAME, so remove them with the client, or a later same-named client
-  // inherits the deleted person's SSN.
-  try{ delete _ssnMem[name]; }catch(e){}
-  try{ delete _clientSyncedMem[name]; }catch(e){}
   // Tasks are name-keyed too. Left pointing at a deleted client they vanish from every view and
   // are silently adopted by the next client created with that name — detach them instead.
   try{
@@ -6690,41 +6685,68 @@ function _openPhiWindow(url, target){
   try { if (w) _phiWindows.push(w); } catch (e) {}
   return w;
 }
+// Clients are stored by a fixed key (Release 7.4): 'c<id>' once the server has the client, 'n<random>'
+// before that. The key never changes, so a rename touches only the name. getProfiles() still gives the
+// name-keyed view the rest of the app uses; areas move to ids one at a time (MASTER-PLAN Release 7).
+// _ssnMem and _clientSyncedMem are memory-only overlays, by the same key: the SSN and the signature that
+// embeds it never go into the store.
 var _ssnMem = Object.create(null);
-// _clientSynced embeds the plaintext SSN (see _clientSig), so keep it in memory only, like _ssnMem.
 var _clientSyncedMem = Object.create(null);
-// Perf: getProfiles() parses the whole store, several times per navigation. _profilesCache collapses those
-// within one synchronous pass and clears on the next microtask, so it never serves stale data.
-var _profilesCache=null;
+var _profilesCache=null;   // collapses repeated reads within one synchronous pass; cleared on the next microtask
+function _readClientStore(){ try{ return JSON.parse(_store.getItem('lhca_clients')||'{}')||{}; }catch(e){ return {}; } }
+function _newClientKey(prof){ return (prof&&prof._dbId)?'c'+prof._dbId:'n'+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
+// The store key of the client shown under `name` (or with this id), or null.
+function _clientKeyFor(name){ var p=getProfiles()[name]; return (p&&p._key)||null; }
+function _clientKeyById(id){
+  if(id===null||id===undefined||id==='')return null;
+  var st=_readClientStore();
+  for(var k in st){ if(st[k]&&String(st[k]._dbId)===String(id))return k; }
+  return null;
+}
 function getProfiles(){
   if(_profilesCache) return _profilesCache;
-  try{
-    var p=JSON.parse(_store.getItem('lhca_profiles')||'{}');
-    for(var name in p){ if(p[name]){
-      if(_ssnMem[name]!==undefined) p[name].ssn=_ssnMem[name];
-      if(_clientSyncedMem[name]!==undefined) p[name]._clientSynced=_clientSyncedMem[name];
-    } }
-    _profilesCache=p;
-    Promise.resolve().then(function(){_profilesCache=null;});   // clear at end of this sync pass
-    return p;
-  }catch(e){return{};}
-}
-function saveProfilesLS(p){
-  _profilesCache=null;   // a write invalidates the read cache immediately
-  var out={};
-  for(var name in p){
-    var prof=p[name];
-    if(prof && typeof prof==='object'){
-      if(prof.ssn) _ssnMem[name]=prof.ssn;               // keep the in-memory copy current
-      if(prof._clientSynced!==undefined) _clientSyncedMem[name]=prof._clientSynced; // memory-only (embeds ssn)
-      // ssn and _clientSynced stay in their own maps, cleared separately on sign-out
-      var clone={}; for(var k in prof){ if(k!=='ssn' && k!=='_clientSynced') clone[k]=prof[k]; }
-      out[name]=clone;
-    } else { out[name]=prof; }
+  var st=_readClientStore(), view={};
+  for(var key in st){
+    var prof=st[key]; if(!prof||typeof prof!=='object')continue;
+    var name=prof._name||prof.clientName||key; delete prof._name;
+    prof._key=key;
+    if(_ssnMem[key]!==undefined) prof.ssn=_ssnMem[key];
+    if(_clientSyncedMem[key]!==undefined) prof._clientSynced=_clientSyncedMem[key];
+    view[name]=prof;
   }
-  _store.setItem('lhca_profiles',JSON.stringify(out));   // memory, so it can't run out of room
+  _profilesCache=view;
+  Promise.resolve().then(function(){_profilesCache=null;});
+  return view;
+}
+// Takes the name-keyed view back. Each client keeps its key: by _key, else by id, else by name, else a
+// new one. A client missing from the view is removed, as before.
+function saveProfilesLS(p){
+  _profilesCache=null;
+  var old=_readClientStore(), byId={}, byName={}, used={}, out={};
+  for(var k0 in old){ var o=old[k0]; if(!o)continue; if(o._dbId)byId[String(o._dbId)]=k0; byName[o._name||o.clientName||k0]=k0; }
+  for(var name in p){
+    var prof=p[name]; if(!prof||typeof prof!=='object')continue;
+    var key=prof._key;
+    if(!key||used[key]) key=(prof._dbId&&byId[String(prof._dbId)])||null;
+    if(!key||used[key]) key=byName[name]||null;
+    if(!key||used[key]||(old[key]&&old[key]._dbId&&prof._dbId&&String(old[key]._dbId)!==String(prof._dbId))) key=_newClientKey(prof);
+    while(used[key]) key=_newClientKey({});
+    used[key]=1;
+    if(prof.ssn) _ssnMem[key]=prof.ssn;
+    if(prof._clientSynced!==undefined) _clientSyncedMem[key]=prof._clientSynced;
+    var clone={}; for(var f in prof){ if(f!=='ssn'&&f!=='_clientSynced'&&f!=='_key') clone[f]=prof[f]; }
+    clone._name=name;
+    out[key]=clone;
+    try{ prof._key=key; }catch(e){}
+  }
+  // Memory overlays of clients no longer in the store go too.
+  Object.keys(_ssnMem).forEach(function(k){ if(!out[k]) delete _ssnMem[k]; });
+  Object.keys(_clientSyncedMem).forEach(function(k){ if(!out[k]) delete _clientSyncedMem[k]; });
+  _store.setItem('lhca_clients',JSON.stringify(out));
   return true;
 }
+// Clients by database id, for code that has moved to ids.
+function getClientById(id){ var k=_clientKeyById(id); if(!k)return null; var v=getProfiles(); for(var n in v){ if(v[n]&&v[n]._key===k)return v[n]; } return null; }
 // Perf: debounce the list filter inputs so typing doesn't re-parse the whole dataset and
 // rebuild the entire table on every keystroke (~150ms after the last keystroke instead).
 function _debounce(fn, ms){ var t; return function(){ var a=arguments, c=this; clearTimeout(t); t=setTimeout(function(){ fn.apply(c,a); }, ms||150); }; }
@@ -7140,7 +7162,7 @@ async function _oneDrivePut(path,content,bytes){
 // Strip the dirty-tracking baseline from anything leaving the app: _clientSig embeds the raw SSN, so
 // masking prof.ssn alone isn't enough.
 function _stripInternalPHI(copy){
-  Object.keys(copy).forEach(function(name){ if(copy[name]){ delete copy[name]._clientSynced; delete copy[name]._base; } });
+  Object.keys(copy).forEach(function(name){ if(copy[name]){ delete copy[name]._clientSynced; delete copy[name]._base; delete copy[name]._key; } });
   return copy;
 }
 function _maskSsnValue(v){
@@ -9703,12 +9725,7 @@ function _reloadWhenSaved(){
 // Someone else renamed a client: memory keyed by the old name, its tasks' labels and the open page
 // follow the new name. Nothing is saved: the server already has it.
 function _followRenames(renames){
-  var olds = Object.keys(renames||{}); if(!olds.length) return;
-  olds.forEach(function(o){
-    var n = renames[o];
-    if(typeof _ssnMem==='object' && _ssnMem && _ssnMem[o]!==undefined){ _ssnMem[n]=_ssnMem[o]; delete _ssnMem[o]; }
-    if(typeof _clientSyncedMem==='object' && _clientSyncedMem) delete _clientSyncedMem[o];
-  });
+  if(!Object.keys(renames||{}).length) return;
   var td=getTodos(), moved=false;
   td.forEach(function(t){ if(t && renames[t.client]){ t.client=renames[t.client]; moved=true; } });
   if(moved) saveTodos(td);
@@ -9906,7 +9923,7 @@ function saveProfileSP(name, data, quiet) {
         if (body.ssn) {
           var pss = getProfiles();
           if (pss[name] && pss[name].ssn === body.ssn) {
-            delete _ssnMem[name]; delete pss[name].ssn; delete data.ssn;
+            if (pss[name]._key) delete _ssnMem[pss[name]._key]; delete pss[name].ssn; delete data.ssn;
             _clientSigNow = _clientSig(pss[name]); pss[name]._clientSynced = data._clientSynced = _clientSigNow;
             saveProfilesLS(pss);
           }
