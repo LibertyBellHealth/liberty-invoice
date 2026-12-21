@@ -317,3 +317,13 @@ a task's client goes through `_taskClientFields(key)`, which sets name and id to
 `_forgetDeletedClient` clears the id with the name and does so before removing the record, or the save
 would relink the task to the client being deleted.
 
+## load-by-id
+
+Release 7.8, 2026-12. The store has two views over one set of record objects built once per tick:
+`getClients()` by store key (every client) and `getProfiles()` by name (the first client of each name).
+The server load builds its copy under `c<id>` and `_mergeClientsLoad` matches local records by `_dbId`,
+so a same-name pair never collapses and a rename elsewhere keeps the local key. `saveProfilesLS` treats a
+client missing from the name view because another client has its name as hidden, not removed. The open
+page follows `_activeKey` before its name; with no key it adopts the key of its name. `_mergeProfilesLoad`
+stays as a names-in/names-out wrapper for older callers and tests.
+
