@@ -543,7 +543,7 @@ function navHome(){showPage('home');bc([{l:'Clients'}]);document.getElementById(
 // #/client/<id>, #/caregiver/<id>, #/caseworker/<id>, #/forms, #/tasks, #/caregivers, #/caseworkers,
 // #/settings. Clients route by dbId so the patient NAME never lands in the URL (name only before a save).
 function buildClientUrl(name){
-  var id=(getIdMap()||{})[name];
+  var _p=getProfiles()[name], id=(_p&&_p._dbId)||(getIdMap()||{})[name];
   return '#/client/'+encodeURIComponent(id!=null&&id!==''?id:name);
 }
 function buildCaregiverUrl(id){return '#/caregiver/'+encodeURIComponent(id);}
@@ -561,8 +561,9 @@ function routeFromHash(){
       // seg is an opaque dbId (all digits) → resolve back to the client name. A non-numeric
       // seg is a legacy #/client/<name> link (old bookmark / open tab) — use it as-is.
       if(/^\d+$/.test(seg)){
-        var idMap=getIdMap()||{}; nm=null;
-        for(var k in idMap){ if(String(idMap[k])===seg){ nm=k; break; } }
+        nm=null; var _pv=getProfiles();
+        for(var k in _pv){ if(_pv[k]&&String(_pv[k]._dbId)===seg){ nm=k; break; } }
+        if(!nm){ var idMap=getIdMap()||{}; for(var k2 in idMap){ if(String(idMap[k2])===seg){ nm=k2; break; } } }
         if(!nm){ if(typeof navHome==='function')navHome(); return; }
       }
       activeProfileName=nm;
@@ -667,7 +668,8 @@ function navNewClient(){
 function navDetail(name,tab){
   aiTrack('ClientRecordOpened',{client:name,tab:tab||'info'});
   activeProfileName=name;var prof=getProfiles()[name];if(!prof)return;
-  _dashRemember('client',name);
+  _activeKey=prof._key||null;
+  if(prof._dbId)_dashRemember('client','c'+prof._dbId);   // the id, never the name (this list is on disk)
   showPage('detail');
   var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
   document.getElementById('detailAvatar').textContent=ini;
@@ -810,7 +812,7 @@ function renderSidebarClients(){
   if(!items.length){list.innerHTML='<div class="sb-empty">Records you open show up here.</div>';return;}
   list.innerHTML=items.map(function(r){
     var ini=String(r.label).split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
-    var act=(r.kind==='Client'&&r.label===activeProfileName)?' active':'';
+    var act=(r.kind==='Client'&&r.key&&r.key===_activeKey)?' active':'';
     return '<a class="sb-client-row'+act+'" href="'+esc(r.href)+'"><div class="sb-avatar">'+esc(ini)+'</div>'+
       '<div class="sb-client-info"><div class="sb-client-name">'+esc(r.label)+'</div><div class="sb-client-meta">'+esc(r.kind)+'</div></div></a>';
   }).join('');
@@ -967,7 +969,10 @@ function _dashRecent(){
   var out=[], p=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers()||[];
   var list=[]; try{list=JSON.parse(localStorage.getItem('lhca_recent')||'[]');}catch(e){}
   list.forEach(function(x){
-    if(x.t==='client'&&p[x.id])out.push({label:x.id,kind:'Client',href:buildClientUrl(x.id)});
+    if(x.t==='client'){
+      var c=null, cn=null; for(var n in p){ if(p[n]&&p[n]._key===x.id){ c=p[n]; cn=n; break; } }
+      if(c)out.push({label:cn,kind:'Client',key:x.id,href:'#/client/'+encodeURIComponent(c._dbId)});
+    }
     else if(x.t==='caregiver'&&cgs[x.id])out.push({label:cgs[x.id].name||'Caregiver',kind:'Caregiver',href:buildCaregiverUrl(x.id)});
     else if(x.t==='caseworker'){var c=cws.find(function(w){return w.id===x.id;});if(c)out.push({label:c.name||'Caseworker',kind:'Caseworker',href:buildCaseworkerUrl(x.id)});}
   });
@@ -1110,7 +1115,7 @@ function gsResults(q){
   var hit=function(){for(var i=0;i<arguments.length;i++){var v=arguments[i];if(v&&String(v).toLowerCase().indexOf(q)>=0)return true;}return false;};
   Object.keys(p).forEach(function(n){var c=p[n];
     if(hit(n,c.nickname,c.medicaidId,c.clientEmail)||_phoneMatch(c.phone,q)||_phoneMatch(c.homePhone,q))
-      out.push({kind:'Clients',label:n,meta:c.medicaidId||'',go:function(){navDetail(n);}});});
+      out.push({kind:'Clients',label:n,meta:c.medicaidId||'',go:function(){openClient(c._key||n);}});});
   Object.keys(cgs).forEach(function(id){var g=cgs[id];
     if(hit(g.name,g.email)||_phoneMatch(g.phone,q))out.push({kind:'Caregivers',label:g.name||'Caregiver',meta:fmtPhone(g.phone||''),go:function(){openCgDetail(id);}});});
   cws.forEach(function(w){
@@ -1371,7 +1376,7 @@ function renderClientTable(forceStatus){
       '<td style="font-size:12px;color:var(--text-muted);">'+esc(lastInv)+'</td>';
     tr.addEventListener('click',function(e){
       if(e.target.closest('a')||e.target.tagName==='BUTTON'||e.target.tagName==='INPUT')return;
-      navDetail(name);
+      openClient(prof._key||name);
     });
     tbody.appendChild(tr);
   });
@@ -1636,7 +1641,7 @@ function openAllInvoicesModal(filter){
             return '<option value="'+o2+'"'+(o2===st?' selected':'')+'>'+o2.charAt(0).toUpperCase()+o2.slice(1)+'</option>';
           }).join('')+
         '</select>'+
-        '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();navDetail(\''+escJsAttr(r.client)+'\')">Profile</button>'+
+        '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();openClient(\''+escJsAttr(_clientKeyFor(r.client)||r.client)+'\')">Profile</button>'+
         '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();openInvFromModal(\''+escJsAttr(r.client)+'\','+r.idx+')">Open Invoice →</button>'+
       '</div>';
     list.appendChild(row);
@@ -5291,7 +5296,7 @@ function renderCgClientsPane(){
       '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
     row.addEventListener('mouseenter',function(){this.style.borderColor='#DDDDDD';});
     row.addEventListener('mouseleave',function(){this.style.borderColor='#DDDDDD';});
-    row.addEventListener('click',function(){navDetail(name);});
+    row.addEventListener('click',function(){openClient(prof._key||name);});
     c.appendChild(row);
   });
 }
@@ -6278,7 +6283,7 @@ function _taskRow(t,today,filterClient){
       '<div class="tk-title">'+esc(t.text)+chips+'</div>'+
       (t.note?'<div class="tk-note">'+esc(t.note)+'</div>':'')+
       '<div class="tk-meta">'+
-        (!filterClient&&t.client?'<span class="todo-link" onclick="navDetail(\''+escJsAttr(t.client)+'\')">'+esc(t.client)+'</span>':'')+
+        (!filterClient&&t.client?'<span class="todo-link" onclick="openClient(\''+escJsAttr((t.recordType==='client'&&t.recordId&&_clientKeyById(t.recordId))||t.client)+'\')">'+esc(t.client)+'</span>':'')+
         (t.done?(t.doneAt?'<span>Completed '+esc(t.doneAt)+'</span>':''):'<span>'+esc(_taskWho(t.assignee))+'</span>')+
       '</div>'+
     '</div>'+
@@ -6585,7 +6590,7 @@ function renderReports(){
   s2.innerHTML='<h3>Per-Client Invoice Breakdown</h3>'+
     (clientRows.length?'<table class="report-table"><thead><tr><th>Client</th><th>Total</th><th>Paid</th><th>Open</th></tr></thead><tbody>'+
     clientRows.map(function(r){
-      return '<tr><td style="cursor:pointer;color:#55232C;" onclick="navDetail(\''+escJsAttr(r.name)+'\')">'+esc(r.name)+'</td><td>'+r.total+'</td>'+
+      return '<tr><td style="cursor:pointer;color:#55232C;" onclick="openClient(\''+escJsAttr(_clientKeyFor(r.name)||r.name)+'\')">'+esc(r.name)+'</td><td>'+r.total+'</td>'+
         '<td style="color:#166534;font-weight:600;">'+r.paid+'</td><td style="color:'+(r.open?'#92400E':'#767676')+';font-weight:600;">'+r.open+'</td></tr>';
     }).join('')+'</tbody></table>':'<div style="color:#5B5B5B;font-size:13px;">No client data yet.</div>');
   c.appendChild(s2);
@@ -6646,7 +6651,7 @@ function updateMissingReport(useCustom){
   list.innerHTML='<div style="font-size:12px;color:#92400E;font-weight:600;margin-bottom:8px;">'+missing.length+' client'+(missing.length>1?'s':'')+' missing invoice for '+esc(period)+':</div>'+
     missing.map(function(name){
       return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #F3F3F3;">'+
-        '<span style="cursor:pointer;color:#55232C;font-size:13px;" onclick="navDetail(\''+escJsAttr(name)+'\')">'+esc(name)+'</span>'+
+        '<span style="cursor:pointer;color:#55232C;font-size:13px;" onclick="openClient(\''+escJsAttr(_clientKeyFor(name)||name)+'\')">'+esc(name)+'</span>'+
         '<button class="btn btn-primary btn-sm" style="font-size:11px;" onclick="activeProfileName=\''+escJsAttr(name)+'\';navInvoice()">+ Create Invoice</button>'+
       '</div>';
     }).join('');
@@ -6739,11 +6744,34 @@ function saveProfilesLS(p){
     out[key]=clone;
     try{ prof._key=key; }catch(e){}
   }
+  // The open client is followed by key: renamed (here or elsewhere), the page moves to the new name.
+  if(typeof activeProfileName!=='undefined'&&activeProfileName){
+    var _ak=p[activeProfileName]&&p[activeProfileName]._key;
+    if(_ak&&out[_ak]) _activeKey=_ak;
+    else if(_activeKey&&out[_activeKey]) activeProfileName=out[_activeKey]._name;
+  }
   // Memory overlays of clients no longer in the store go too.
   Object.keys(_ssnMem).forEach(function(k){ if(!out[k]) delete _ssnMem[k]; });
   Object.keys(_clientSyncedMem).forEach(function(k){ if(!out[k]) delete _clientSyncedMem[k]; });
   _store.setItem('lhca_clients',JSON.stringify(out));
   return true;
+}
+var _activeKey=null;   // store key of the open client; activeProfileName is its current name
+// The open client's record, found by key so a rename can't point it at someone else.
+function curClient(){
+  if(!activeProfileName)return null;
+  var v=getProfiles(), p=v[activeProfileName];
+  if(p&&(!_activeKey||p._key===_activeKey))return p;
+  for(var n in v){ if(v[n]&&v[n]._key===_activeKey)return v[n]; }
+  return p||null;
+}
+// Opens a client by store key (or, for older callers, by name).
+function openClient(ref,tab){
+  var v=getProfiles(), name=null;
+  for(var n in v){ if(v[n]&&v[n]._key===ref){ name=n; break; } }
+  if(!name&&v[ref]) name=ref;
+  if(!name){ if(typeof showToast==='function')showToast('That client is no longer in the list.',3000); return; }
+  navDetail(name,tab);
 }
 // Clients by database id, for code that has moved to ids.
 function getClientById(id){ var k=_clientKeyById(id); if(!k)return null; var v=getProfiles(); for(var n in v){ if(v[n]&&v[n]._key===k)return v[n]; } return null; }
@@ -9729,8 +9757,13 @@ function _followRenames(renames){
   var td=getTodos(), moved=false;
   td.forEach(function(t){ if(t && renames[t.client]){ t.client=renames[t.client]; moved=true; } });
   if(moved) saveTodos(td);
-  if(typeof activeProfileName!=='undefined' && activeProfileName && renames[activeProfileName]){
-    var was=activeProfileName; activeProfileName=renames[was];
+  // The save already moved the page by key; without a key yet, move it here.
+  var was=null;
+  if(typeof activeProfileName!=='undefined' && activeProfileName){
+    if(renames[activeProfileName]){ was=activeProfileName; activeProfileName=renames[was]; }
+    else for(var o in renames){ if(renames[o]===activeProfileName) was=o; }
+  }
+  if(was){
     var dn=document.getElementById('detailName');
     if(dn){ var r=getProfiles()[activeProfileName]||{}; dn.textContent=activeProfileName+(r.nickname?' ('+r.nickname+')':''); }
     if(typeof showToast==='function') showToast('“'+was+'” was renamed to “'+activeProfileName+'” by someone else.',6000);
@@ -11030,7 +11063,7 @@ function renderSupClientsPane(){
       '</div>'+
       '<span class="cs-badge cs-'+esc(st)+'">'+esc(clientStatusLabel(st))+'</span>'+
       '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
-    row.addEventListener('click',function(){navDetail(r.name);});
+    row.addEventListener('click',function(){openClient((r.prof&&r.prof._key)||r.name);});
     c.appendChild(row);
   });
 }
@@ -11854,7 +11887,7 @@ function renderCwOverviewPane(){
         var p=profiles[name]||{};
         var st=p.clientStatus||'active';
         var stColor=st==='active'?'#166534':st==='inactive'?'#888':'#a83232';
-        return '<div onclick="navDetail(\''+escJsAttr(name)+'\')" style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:#FDFDEF;border:1px solid #DDDDDD;border-radius:5px;cursor:pointer;font-size:12px;" onmouseover="this.style.borderColor=\'#DDDDDD\'" onmouseout="this.style.borderColor=\'#DDDDDD\'">'+
+        return '<div onclick="openClient(\''+escJsAttr(p._key||name)+'\')" style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:#FDFDEF;border:1px solid #DDDDDD;border-radius:5px;cursor:pointer;font-size:12px;" onmouseover="this.style.borderColor=\'#DDDDDD\'" onmouseout="this.style.borderColor=\'#DDDDDD\'">'+
           '<span style="flex:1;color:#55232C;font-weight:500;">'+esc(name)+'</span>'+
           (p.medicaidId?'<span style="color:#5B5B5B;">'+esc(p.medicaidId)+'</span>':'')+
           '<span style="color:'+stColor+';font-size:10px;font-weight:600;text-transform:uppercase;">'+(st==='inactive'?'In Progress':st)+'</span>'+
@@ -11998,7 +12031,7 @@ function renderCwClientsPane(){
       '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
     row.addEventListener('mouseenter',function(){this.style.borderColor='#DDDDDD';});
     row.addEventListener('mouseleave',function(){this.style.borderColor='#DDDDDD';});
-    row.addEventListener('click',function(){navDetail(name);});
+    row.addEventListener('click',function(){openClient(prof._key||name);});
     c.appendChild(row);
   });
 }

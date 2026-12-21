@@ -89,12 +89,14 @@ test('dashboard renders, and a card opens the client list narrowed to its client
 
 test('recently viewed keeps ids only, newest first, no duplicates', () => {
   const w = loadApp(); seed(w);
-  w._dashRemember('client', 'Ann Champs');
+  const key = w.getProfiles()['Ann Champs']._key;
+  w._dashRemember('client', key);
   w._dashRemember('caregiver', 'cg1');
-  w._dashRemember('client', 'Ann Champs');
+  w._dashRemember('client', key);
   const raw = JSON.parse(w.localStorage.getItem('lhca_recent'));
   assert.strictEqual(raw.length, 2);
-  assert.strictEqual(raw[0].id, 'Ann Champs');
+  assert.strictEqual(raw[0].id, key);
+  assert.ok(!/Ann/.test(w.localStorage.getItem('lhca_recent')), 'no client name in browser storage');
   const shown = w._dashRecent();
   assert.strictEqual(shown.map(r => r.kind + ':' + r.label).join('|'), 'Client:Ann Champs|Caregiver:Pat Care');
 });

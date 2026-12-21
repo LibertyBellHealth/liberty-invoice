@@ -103,9 +103,13 @@ migration is verified; it is a temporary limit, not a business rule.
   before the backend deploy, and once more after the front end is live.
 - 7.4–7.7 front end keyed by client id, one area at a time: store, lists/detail, invoices/billing,
   tasks/documents.
-  - 7.4 store. Built: clients are stored under a fixed key (`c<id>`, or `n<random>` before the server
+  - 7.4 ✅ live 2026-12-21, store: clients are stored under a fixed key (`c<id>`, or `n<random>` before the server
     has them); `getProfiles()` still gives the name view, so no screen changes. A rename no longer moves
     the SSN or the sync signature, and `getClientById` is there for the next steps.
+  - 7.5 lists and client page. Built: the open client is tracked by key (`_activeKey`, `curClient()`),
+    so a rename here or in another tab moves the page to the new name. List rows, search, reports and
+    task links open by key (`openClient`); a client that's gone shows a message. Links and the router
+    use the record's id, and "recently viewed" stores `c<id>` only, never a name.
 - 7.8 remove the duplicate-name block, after the migration is verified.
 - Later, after stability: multiple caregivers and coverage history.
 
