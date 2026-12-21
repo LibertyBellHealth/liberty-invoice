@@ -158,7 +158,9 @@ var API_BASE = (window.location.host.indexOf('localhost') >= 0)
   ? 'http://localhost:7071/api'
   : 'https://liberty-crm-api-cyb3dkhnd2e7a3cy.centralus-01.azurewebsites.net/api';
 
-var token = (new URLSearchParams(window.location.search)).get('t') || '';
+// New links carry the code after '#' (never sent to a server); older links used ?t=.
+var token = (new URLSearchParams(window.location.hash.slice(1))).get('t')
+  || (new URLSearchParams(window.location.search)).get('t') || '';
 // Take the token out of the address bar (history, screenshots, shoulder-surfing). It is kept for this tab
 // only, so a refresh still works.
 try {
