@@ -1102,6 +1102,8 @@ h2,h3,.section-title{color:var(--text);}
 .dash-due b.today{color:var(--status-warning);}
 .dash-av{width:30px;height:30px;border-radius:50%;background:var(--brand-cream);border:1px solid var(--card-border);color:var(--brand-burgundy);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
 .dash-att-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;}
+.dash-owner-att:not(:empty){margin-top:10px;border-top:1px solid #E6E1D6;padding-top:6px;}
+.dash-owner-row{align-items:center;gap:10px;}
 .dash-att{display:flex;align-items:center;gap:10px;text-align:left;background:#fff;border:1px solid var(--card-border);border-radius:8px;padding:10px 12px;cursor:pointer;font:inherit;color:var(--text);}
 .dash-att:hover{border-color:#A8A8A8;}
 .dash-att.dash-zero{cursor:default;opacity:.65;}

@@ -71,12 +71,14 @@ Status legend: ⬜ not started · 🔨 in progress · ✅ live in production
   - no name in the subject
   - retry only confirmed failures; stuck/uncertain flagged
   - emails stay off until this ships
-- 6.2 carrier renewal tasks keyed by id; signing resend in one transaction; signing token in the URL
+- 6.2 ✅ live 2026-12-21, carrier renewal tasks keyed by id; signing resend in one transaction; signing token in the URL
   fragment (legacy lookup removed after 14 days); idempotent uploads. Built: DHS-1210 reassessment
   tasks are keyed too. Follow-up once every `?t=` link has expired (14 days after 6.2 ships): drop
   `?t=` from sign.html and the GET `?token=` lookup from the backend.
 - 6.3 owner "Needs attention" rows on the dashboard: uncertain invoice sends, failed or stuck
-  birthdays, backup failures, restore failures.
+  birthdays, backup failures, restore failures. Built: the weekly OneDrive backup and restores now record
+  their result on the server (they were kept only in the browser that ran them), so the rows show
+  from any computer. A backup that never ran is not flagged; one 14+ days old is.
 - **Migration:** none needed. The planned one-open-link-per-chain index was replaced by the resend
   transaction, which locks the chain's first request and revokes every other open link in it.
 
