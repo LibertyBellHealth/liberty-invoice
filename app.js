@@ -1636,13 +1636,13 @@ function openAllInvoicesModal(filter){
         // the whole point of arriving. Keyed by client + period, never an array index.
         '<select class="status-select st-'+cssToken(st)+'" onclick="event.stopPropagation();" '+
           'onchange="changeInvStatusFromList(this)" '+
-          'data-client="'+esc(r.client)+'" data-period="'+esc(r.inv.billingPeriod)+'">'+
+          'data-client="'+esc(_clientRef(r.client))+'" data-period="'+esc(r.inv.billingPeriod)+'">'+
           ['draft','submitted','paid'].map(function(o2){
             return '<option value="'+o2+'"'+(o2===st?' selected':'')+'>'+o2.charAt(0).toUpperCase()+o2.slice(1)+'</option>';
           }).join('')+
         '</select>'+
         '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();openClient(\''+escJsAttr(_clientKeyFor(r.client)||r.client)+'\')">Profile</button>'+
-        '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();openInvFromModal(\''+escJsAttr(r.client)+'\','+r.idx+')">Open Invoice →</button>'+
+        '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();openInvFromModal(\''+escJsAttr(_clientRef(r.client))+'\',\''+escJsAttr(r.inv.billingPeriod||'')+'\')">Open Invoice →</button>'+
       '</div>';
     list.appendChild(row);
   });
@@ -1651,16 +1651,19 @@ function openAllInvoicesModal(filter){
 // Status change from the all-invoices list. Re-renders the list afterwards so an invoice that no
 // longer belongs in an "outstanding" view disappears from it.
 function changeInvStatusFromList(sel){
-  var client=sel.getAttribute('data-client'), period=sel.getAttribute('data-period');
+  var client=_nameNow(sel.getAttribute('data-client')), period=sel.getAttribute('data-period');
   if(!client||!period)return;
   setInvoiceStatus(client, period, sel.value, sel, function(){
     if(typeof openAllInvoicesModal==='function')openAllInvoicesModal(_allInvFilter);
   });
 }
-function openInvFromModal(clientName,idx){
+// By client key and billing period: the list can sit open while a reload re-sorts the invoices.
+function openInvFromModal(ref,period){
   document.getElementById('allInvoicesModal').classList.remove('open');
-  activeProfileName=clientName;
-  var inv=getProfiles()[clientName].invoices[idx];if(!inv)return;
+  var n=_nameNow(ref), rec=n&&getProfiles()[n];
+  var inv=rec&&(rec.invoices||[]).find(function(i){return i&&(i.billingPeriod||'')===period;});
+  if(!inv){showToast('That invoice is no longer there.',3000);return;}
+  _setActiveClient(n);
   navInvoice(inv.data);
 }
 
@@ -2491,6 +2494,7 @@ function changeInvStatus(sel){
 // Change one invoice's status from any surface. Keyed by client + billing period, both captured before
 // the confirmation. `sel` (optional) is restyled or reverted; `onDone` runs after success.
 function setInvoiceStatus(forClient, period, next, sel, onDone){
+  var ref=_clientRef(forClient);
   var p=getProfiles();
   var rec=p[forClient]; if(!rec||!rec.invoices)return;
   var inv=rec.invoices.find(function(i){return i&&i.billingPeriod===period;});
@@ -2527,6 +2531,7 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
   // Captured now: the dialog can stay open for minutes while a background load re-sorts the invoices and
   // the owner navigates away, so an index or active client read later would hit the wrong invoice.
   function applyChange(){
+    forClient=_nameNow(ref); if(!forClient)return;   // renamed while the dialog was open: same client
     if(sel)sel.className='status-select st-'+cssToken(next);
     var p2=getProfiles();
     var rec2=p2[forClient]; if(!rec2||!rec2.invoices)return;
@@ -2540,7 +2545,8 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
     Promise.resolve(saveProfileSP(forClient,rec2)).then(function(){
       logActivity('status','Invoice '+period+' for '+forClient+' marked '+next);
     },function(e){
-      var p3=getProfiles(), r3=p3[forClient];
+      forClient=_nameNow(ref)||forClient;
+      var p3=getProfiles(), r3=p3[_nameNow(ref)];
       var i3=r3&&(r3.invoices||[]).find(function(i){return i&&i.billingPeriod===period;});
       if(i3&&i3.status===next){i3.status=prev;i3._synced=_invoiceSig(i3);saveProfilesLS(p3);_markClientUnsaved(forClient,false);}
       if(sel){sel.value=prev;sel.className='status-select st-'+cssToken(prev);}
@@ -2584,12 +2590,13 @@ function deleteInv(idx){
 function doDeleteInv(idx){
   var p=getProfiles(),inv=p[activeProfileName].invoices[idx];
   if(!inv)return;
-  var clientName=activeProfileName;
+  var clientName=activeProfileName, ref=_clientRef(clientName);
   addAuditEntry(clientName,'Invoice DELETED for '+(inv.billingPeriod||'(no period)')+' by '+currentUserEmail());
   // Remove from LS by INVOICE IDENTITY (dbId, else period+savedAt) — the array index can
   // shift, and this runs later (after the server delete confirms).
   var removeLocally=function(){
-    var p2=getProfiles(); if(!p2[clientName]||!p2[clientName].invoices)return;
+    clientName=_nameNow(ref);
+    var p2=getProfiles(); if(!clientName||!p2[clientName]||!p2[clientName].invoices)return;
     var i = inv.dbId
       ? p2[clientName].invoices.findIndex(function(x){return x.dbId===inv.dbId;})
       : p2[clientName].invoices.findIndex(function(x){return !x.dbId && (x.billingPeriod||'')===(inv.billingPeriod||'') && x.savedAt===inv.savedAt;});
@@ -6652,7 +6659,7 @@ function updateMissingReport(useCustom){
     missing.map(function(name){
       return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #F3F3F3;">'+
         '<span style="cursor:pointer;color:#55232C;font-size:13px;" onclick="openClient(\''+escJsAttr(_clientKeyFor(name)||name)+'\')">'+esc(name)+'</span>'+
-        '<button class="btn btn-primary btn-sm" style="font-size:11px;" onclick="activeProfileName=\''+escJsAttr(name)+'\';navInvoice()">+ Create Invoice</button>'+
+        '<button class="btn btn-primary btn-sm" style="font-size:11px;" onclick="_setActiveClient(_nameNow(\''+escJsAttr(_clientRef(name))+'\'));navInvoice()">+ Create Invoice</button>'+
       '</div>';
     }).join('');
 }
@@ -6765,6 +6772,17 @@ function curClient(){
   for(var n in v){ if(v[n]&&v[n]._key===_activeKey)return v[n]; }
   return p||null;
 }
+// A client reference that survives a rename: the store key (a name only for a client not stored yet).
+function _clientRef(name){ return (name!=null&&_clientKeyFor(name))||name; }
+// The current name for a _clientRef value; null when that client is gone.
+function _nameNow(ref){
+  if(ref==null)return null;
+  var v=getProfiles();
+  for(var n in v){ if(v[n]&&v[n]._key===ref)return n; }
+  return v[ref]?ref:null;
+}
+// Makes `name` the open client, key included, for code that opens the invoice page directly.
+function _setActiveClient(name){ activeProfileName=name; var r=getProfiles()[name]; _activeKey=(r&&r._key)||null; }
 // Opens a client by store key (or, for older callers, by name).
 function openClient(ref,tab){
   var v=getProfiles(), name=null;
@@ -7707,15 +7725,16 @@ function saveInvoiceToClient(){
       : 'Invoice for '+bp+' already exists. Overwrite?';
     // Don't pass `ex`/`existingStatus`: they were read before the dialog, which may stay open for minutes.
     // _doSaveInvoiceToClient re-finds the invoice by billing period when it writes.
-    var forClient=activeProfileName;
+    var forClient=_clientRef(activeProfileName);
     showConfirm(msg,function(){_doSaveInvoiceToClient(bp,forClient);},{title:'Overwrite Invoice',okText:'Overwrite'});
     return;
   }
-  _doSaveInvoiceToClient(bp,activeProfileName);
+  _doSaveInvoiceToClient(bp,_clientRef(activeProfileName));
 }
 // Writes the on-screen invoice under `bp`. Located by billing period HERE, not by an index taken
 // before the dialog — a sync can replace the array meanwhile. see DECISIONS.md#current-record-across-async
-function _doSaveInvoiceToClient(bp,forClient){
+function _doSaveInvoiceToClient(bp,ref){
+  var forClient=_nameNow(ref); if(!forClient){showAlert('That client is no longer in the list, so the invoice was not saved.');return;}
   aiTrack('InvoiceSaved',{client:forClient,period:bp});
   var p=getProfiles();if(!p[forClient])return;if(!p[forClient].invoices)p[forClient].invoices=[];
   var ex=p[forClient].invoices.findIndex(function(i){return i&&i.billingPeriod===bp;});
@@ -10185,8 +10204,8 @@ function _adoptInvoiceConflict(name, period, savedAt, inv, dbId, rowVersion, syn
   };
   apply(inv);
   try {
-    var pc = getProfiles();
-    var list = (pc[name] && pc[name].invoices) || [];
+    var pc = getProfiles(); name = _nameNow(name);
+    var list = (name && pc[name] && pc[name].invoices) || [];
     var target = list.filter(function (x) { return x && x.dbId === dbId; })[0] ||
                  list.filter(function (x) { return x && !x.dbId && (x.billingPeriod || '') === (period || '') && x.savedAt === savedAt; })[0];
     if (target) { apply(target); saveProfilesLS(pc); }
@@ -10195,10 +10214,11 @@ function _adoptInvoiceConflict(name, period, savedAt, inv, dbId, rowVersion, syn
 
 // Asks once per invoice per session which copy wins. Until someone picks, the local copy is never sent.
 var _invConflictAsked = {};
-function _offerInvoiceConflict(name, periods, clientDbId) {
-  var period = (periods || []).filter(function (p) { return !_invConflictAsked[name + '|' + p]; })[0];
+function _offerInvoiceConflict(ref, periods, clientDbId) {
+  var period = (periods || []).filter(function (p) { return !_invConflictAsked[ref + '|' + p]; })[0];
   if (period == null || typeof showConfirm !== 'function') return;
-  _invConflictAsked[name + '|' + period] = true;
+  _invConflictAsked[ref + '|' + period] = true;
+  var name = _nameNow(ref); if (!name) return;
   var prof = getProfiles()[name] || {};
   var mine = (prof.invoices || []).filter(function (x) { return x && x._conflict && (x.billingPeriod || '') === period; })[0];
   if (!mine) return;
@@ -10210,7 +10230,7 @@ function _offerInvoiceConflict(name, periods, clientDbId) {
       var srv = (Array.isArray(rows) ? rows : []).filter(function (x) { return x && x.billing_period === period; })[0];
       var srvLine = srv ? cap(srv.status) + (srv.updated_at ? ', saved ' + when(srv.updated_at) : '') : 'could not be loaded';
       var resolve = function (keep) {
-        resolveInvoiceConflict(name, period, keep);
+        resolveInvoiceConflict(ref, period, keep);
         if (keep === 'server' && typeof loadProfilesAPI === 'function') loadProfilesAPI();
       };
       showConfirm('Someone else changed ' + name + '\u2019s ' + period + ' invoice after you opened it, so your changes were not saved.\n\n' +
@@ -10228,7 +10248,8 @@ function _offerInvoiceConflict(name, periods, clientDbId) {
 //   keep === 'mine'   -> adopt the server's version as the token, so the next save wins.
 //   keep === 'server' -> drop the local copy; the next load brings the server's back.
 function resolveInvoiceConflict(clientName, billingPeriod, keep) {
-  var pc = getProfiles(), prof = pc[clientName];
+  clientName = _nameNow(clientName);
+  var pc = getProfiles(), prof = clientName && pc[clientName];
   if (!prof || !prof.invoices) return false;
   var i = prof.invoices.findIndex(function (x) { return x && x._conflict && (x.billingPeriod || '') === (billingPeriod || ''); });
   if (i < 0) return false;
@@ -10246,7 +10267,9 @@ function resolveInvoiceConflict(clientName, billingPeriod, keep) {
   return true;
 }
 function syncNewInvoices(name, data) {
-  var idMap = getIdMap(); var clientDbId = idMap[name] || data._dbId;
+  // The record's own id first: the id map is by name, which another client may have taken since.
+  var idMap = getIdMap(); var clientDbId = (data && data._dbId) || idMap[name];
+  var ref = _clientRef(name);
   if (!data.invoices) return Promise.resolve();
   if (!clientDbId) {
     // Saying "Saved" here while invoice edits went nowhere is what this used to do.
@@ -10303,7 +10326,7 @@ function syncNewInvoices(name, data) {
                 String(srv.billing_period || '') === String(payload.billing_period || '') &&
                 String(srv.status || 'draft')    === String(payload.status || 'draft') &&
                 String(srv.invoice_note || '')   === String(payload.invoice_note || '');
-              _adoptInvoiceConflict(name, period, savedAt, inv, serverId,
+              _adoptInvoiceConflict(ref, period, savedAt, inv, serverId,
                                     same ? serverVer : null, same ? sig : null, !same, serverVer);
               if (!same) conflicts.push(period || '(no period)');
               return null;
@@ -10329,8 +10352,10 @@ function syncNewInvoices(name, data) {
     // One LS pass: persist new dbIds + fresh row_versions by invoice IDENTITY (dbId for
     // existing; period + savedAt for brand-new) so the next save carries the right token.
     if (writeBacks.length) {
-      var p2 = getProfiles();
-      if (p2[name] && p2[name].invoices) {
+      // By key: a rename during the save must not drop the new ids or hand them to whoever has the old
+      // name now.
+      var p2 = getProfiles(); name = _nameNow(ref);
+      if (name && p2[name] && p2[name].invoices) {
         writeBacks.forEach(function (w) {
           var cand;
           if (w.isNew) {
@@ -10360,7 +10385,7 @@ function syncNewInvoices(name, data) {
         're-apply your edit or keep the server version.');
       ce.isConflict = true;
       ce.conflictPeriods = conflicts.slice();
-      setTimeout(function () { _offerInvoiceConflict(name, conflicts.slice(), clientDbId); }, 0);
+      setTimeout(function () { _offerInvoiceConflict(ref, conflicts.slice(), clientDbId); }, 0);
       throw ce;
     }
     if (hardError) throw hardError;
@@ -12938,6 +12963,7 @@ function closeMonthlyInvModal(){
 }
 // Generate the vector PDF for one client's invoice and open in new tab
 async function previewClientInvoice(clientName,period){
+  clientName=_nameNow(clientName)||clientName;
   var prof=getProfiles()[clientName];
   if(!prof){showAlert('Client not found.');return;}
   var inv=(prof.invoices||[]).find(function(i){return i.billingPeriod===period;});
@@ -13219,10 +13245,12 @@ function _billTable(head,rows,empty){
 }
 function _billClientLink(n){return '<a class="link-plain" href="'+buildClientUrl(n)+'">'+esc(n)+'</a>';}
 function billingOpenInvoice(n,period){
+  n=_nameNow(n); if(!n){showToast('That client is no longer in the list.',3000);return;}
   var p=getProfiles()[n], inv=p&&(p.invoices||[]).find(function(i){return i&&i.billingPeriod===period;});
-  activeProfileName=n; navInvoice(inv?inv.data:undefined);
+  _setActiveClient(n); navInvoice(inv?inv.data:undefined);
 }
 function billingGenerateOne(n){
+  n=_nameNow(n);
   var e=findClientsEligibleForAutoGen(_billPeriod).filter(function(x){return x.name===n;});
   if(!e.length){renderBillingPage();return;}
   _doAutoGenerateInvoices(e,_billPeriod);
@@ -13307,9 +13335,9 @@ function renderBillingPage(fresh){
         (nGen?'<button class="btn btn-primary btn-sm" onclick="autoGenerateMonthlyInvoices(\''+escJsAttr(period)+'\')">Generate '+nGen+' draft'+(nGen>1?'s':'')+'</button>':'')+'</div>'+
       _billTable(['Client','Authorized / month','Caseworker','Prerequisites','Invoice'],rows.map(function(r){
         var a=r.prof.authorization||{}, auth=(a.hours||a.minutes)?(a.hours||0)+':'+String(a.minutes||0).padStart(2,'0'):'—';
-        var act=r.inv?'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.name)+'\',\''+escJsAttr(period)+'\')">Open</button> '+_billBadge(r.inv.status)
-          :r.canGen?'<button class="btn btn-primary btn-sm" onclick="billingGenerateOne(\''+escJsAttr(r.name)+'\')">Generate</button>'
-          :'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.name)+'\',\''+escJsAttr(period)+'\')">Create manually</button>';
+        var act=r.inv?'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(_clientRef(r.name))+'\',\''+escJsAttr(period)+'\')">Open</button> '+_billBadge(r.inv.status)
+          :r.canGen?'<button class="btn btn-primary btn-sm" onclick="billingGenerateOne(\''+escJsAttr(_clientRef(r.name))+'\')">Generate</button>'
+          :'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(_clientRef(r.name))+'\',\''+escJsAttr(period)+'\')">Create manually</button>';
         return '<tr><td>'+_billClientLink(r.name)+'</td><td>'+esc(auth)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+
           (r.blocker?_billNote(r.blocker,'warn'):_billNote('Ready','ok'))+'</td><td>'+act+'</td></tr>';
       }),'No active MDHHS clients were in service during '+period+'.');
@@ -13318,8 +13346,8 @@ function renderBillingPage(fresh){
       var iss=validateInvoiceForSend(r.name,r.prof,r.inv,r.cw||{});
       return '<tr><td>'+_billClientLink(r.name)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+_billHM(_billHours(r.inv))+'</td><td>'+_billAmount(r.inv)+'</td><td>'+
         (iss.length?iss.map(function(s){return '<div class="bill-issue">'+esc(s)+'</div>';}).join(''):_billNote('Ready to send','ok'))+'</td><td class="bill-actions">'+
-        '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(r.name)+'\',\''+escJsAttr(period)+'\')">Preview</button>'+
-        '<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.name)+'\',\''+escJsAttr(period)+'\')">Edit</button></td></tr>';
+        '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(_clientRef(r.name))+'\',\''+escJsAttr(period)+'\')">Preview</button>'+
+        '<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(_clientRef(r.name))+'\',\''+escJsAttr(period)+'\')">Edit</button></td></tr>';
     }),'No drafts for '+period+'. Generate them on the Generate tab.');
   } else if(_billTab==='send'){
     tb.innerHTML='<div class="bill-bar"><span class="bill-hint">One email per caseworker with all their clients’ invoices attached. Right before sending, each client is checked again against the latest data.</span></div><div id="billSendGroups"></div>';
@@ -13397,7 +13425,7 @@ function showMissingInvoicesModal(period){
     var prof=profiles[name];
     return '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);">'+
       '<a href="'+buildClientUrl(name)+'" class="link-plain" style="font-size:13px;font-weight:600;" onclick="closeMissingInvModal()">'+esc(name)+(prof.medicaidId?' <span style="font-weight:400;color:var(--text-muted);font-size:11px;">'+esc(prof.medicaidId)+'</span>':'')+'</a>'+
-      '<button class="btn btn-primary btn-sm" style="font-size:11px;padding:4px 10px;white-space:nowrap;" onclick="activeProfileName=\''+escJsAttr(name)+'\';closeMissingInvModal();navInvoice()">+ Invoice</button>'+
+      '<button class="btn btn-primary btn-sm" style="font-size:11px;padding:4px 10px;white-space:nowrap;" onclick="_setActiveClient(_nameNow(\''+escJsAttr(_clientRef(name))+'\'));closeMissingInvModal();navInvoice()">+ Invoice</button>'+
     '</div>';
   }).join('');
   ov.innerHTML='<div class="modal-box" style="max-width:520px;">'+
