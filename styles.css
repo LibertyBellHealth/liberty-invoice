@@ -331,6 +331,7 @@ body{font-family:inherit;font-size:13px;color:#222222;background:#FDFDEF;display
 .notes-label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;margin-bottom:7px;display:flex;align-items:center;gap:8px;}
 .notes-ta{width:100%;max-width:620px;min-height:120px;padding:10px 12px;border:1px solid #C8C8C8;border-radius:6px;font-size:13px;font-family:inherit;color:#222222;resize:vertical;line-height:1.5;outline:none;}
 .notes-ta:focus{border-color:#55232C;}
+.note-body{white-space:pre-wrap;word-break:break-word;font-size:13px;color:#222222;line-height:1.5;margin-bottom:2px;}
 .saved-flash{font-size:10px;color:#166534;display:none;font-weight:normal;text-transform:none;letter-spacing:0;}
 
 /* DOCUMENTS */

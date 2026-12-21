@@ -91,13 +91,16 @@ migration is verified; it is a temporary limit, not a business rule.
 - 7.1 ✅ live 2026-12-21, rename safety (front end): a save sends the name only when it changed; the edit form saves only
   the fields this person changed; a reload follows a rename made elsewhere (open page, unsaved edits,
   tasks). Tested with two browsers on dev.
-- 7.2 audit history and tasks linked by client id (backend columns + migration that links old rows only
+- 7.2 ✅ live 2026-12-21, audit history and tasks linked by client id (backend columns + migration that links old rows only
   when the match is certain; ambiguous rows are left unlinked and reported). Built: AuditLog gets
   `homecare_client_id`; a client's Audit tab finds rows by id plus unlinked rows under the current name;
   tasks carry the client id and show the current name; a rename writes one audit entry and re-saves
   only unlinked tasks. **Migration:** `migrate-release7-2.sql`, before the backend deploy.
 - 7.3 dated client notes: append-only entries with author and time; existing notes kept as the first
-  entry.
+  entry. Built: `ClientNotes` table; the notes box is a draft until Add note (kept per client, warns on
+  leaving the page); a retry never adds a note twice; notes are in the backup file and come back on
+  restore with who wrote them; they stay when a client is deleted. **Migration:** `migrate-release7-3.sql`
+  before the backend deploy, and once more after the front end is live.
 - 7.4–7.7 front end keyed by client id, one area at a time: store, lists/detail, invoices/billing,
   tasks/documents.
 - 7.8 remove the duplicate-name block, after the migration is verified.
