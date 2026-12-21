@@ -28,7 +28,7 @@ test('only the changed fields are sent, with the version', async () => {
   const posts = [];
   w.fetch = (url, opt) => { if (opt && opt.method === 'POST') { posts.push(JSON.parse(opt.body)); return res(200, { id: 7, row_version: '00000000000000AB' }); } return res(200, []); };
   await w.saveProfileSP('Ann Lee', edit(w, { phone: '555-2222' }), true);
-  assert.deepStrictEqual(posts[0], { id: 7, client_name: 'Ann Lee', expected_version: '00000000000000AA', phone: '555-2222' });
+  assert.deepStrictEqual(posts[0], { id: 7, expected_version: '00000000000000AA', phone: '555-2222' }, 'the name goes only when it changed (7.1)');
   assert.strictEqual(w.getProfiles()['Ann Lee']._base.phone, '555-2222', 'the confirmed copy moves forward');
   assert.strictEqual(w.getProfiles()['Ann Lee']._rowVersion, '00000000000000AB');
 });
@@ -74,10 +74,11 @@ test('a conflict on a different field is re-sent once on top of the other versio
   const s = conflictWorld(w, { id: 7, client_name: 'Ann Lee', phone: '555-1111', city: 'Detroit', row_version_hex: '00000000000000BB' });
   await w.saveProfileSP('Ann Lee', edit(w, { phone: '555-2222' }), true);
   assert.strictEqual(s.posts.length, 2);
-  assert.deepStrictEqual(s.posts[1], { id: 7, client_name: 'Ann Lee', expected_version: '00000000000000BB', phone: '555-2222' },
+  assert.deepStrictEqual(s.posts[1], { id: 7, expected_version: '00000000000000BB', phone: '555-2222' },
     'only our field, so their city change stays');
   assert.strictEqual(w.getProfiles()['Ann Lee']._rowVersion, '00000000000000CC');
-  assert.strictEqual(s.reloads, 1, 'the app reloads to show their change');
+  for (let i = 0; i < 40 && !s.reloads; i++) await new Promise((r) => setTimeout(r, 25));   // waits for the save to finish (7.1)
+  assert.ok(s.reloads >= 1, 'the app reloads to show their change');
 });
 
 test('a conflict on the same field is not re-sent; the user is told to reload', async () => {

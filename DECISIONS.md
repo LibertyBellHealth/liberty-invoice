@@ -261,3 +261,11 @@ that runs a backup or restore records the result on the server (settings keys `b
 `backup_last_fail`, `restore_last`). An incomplete restore stays listed until the owner dismisses it;
 the others clear themselves when fixed.
 
+## rename-safety
+
+Release 7.1, 2026-12. A client save sends the name only when the name changed, so a save from a page
+that still shows the old name can't undo someone else's rename. The edit form remembers what each field
+showed when it opened and saves only the fields this person changed; a field another person changed
+meanwhile keeps their value. When a reload finds a client under a new name with the same id, the open
+page, any unsaved edits and the client's tasks follow the new name, with a message.
+

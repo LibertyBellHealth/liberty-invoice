@@ -1828,6 +1828,20 @@ function renderInfoPane(){
     '</div>';
   g.appendChild(dCw);
   wireCopyableFields('infoGrid');
+  _markOpened(g);
+}
+// The form remembers what each field showed when it opened, so Save writes only the fields this person
+// changed. A field someone else changed meanwhile keeps their value instead of this form's stale one.
+function _markOpened(root){
+  if(!root||!root.querySelectorAll)return;
+  root.querySelectorAll('input,select,textarea').forEach(function(el){
+    if(el.id) el.dataset.opened = el.type==='checkbox' ? String(el.checked) : String(el.value);
+  });
+}
+function _touched(el){
+  if(!el)return false;
+  if(!el.dataset||el.dataset.opened===undefined)return true;   // no record of what it showed: treat as changed
+  return (el.type==='checkbox' ? String(el.checked) : String(el.value)) !== el.dataset.opened;
 }
 // Editable task rows for the Authorization section.
 function _renderAuthTaskRows(tasks){
@@ -2287,6 +2301,9 @@ function saveClientInfo(){
   var last=(document.getElementById('ei-last').value||'').trim();
   var nickname=(document.getElementById('ei-nickname').value||'').trim();
   var newName=((first+' '+last).trim())||activeProfileName;
+  // Name left as it opened: keep the current one (someone else may have renamed the client meanwhile).
+  var _nameTouched=['ei-first','ei-middle','ei-last'].some(function(id){return _touched(document.getElementById(id));});
+  if(!_nameTouched){ newName=activeProfileName; first=rec.firstName||first; middle=rec.middleName||''; last=rec.lastName||last; }
   // Clients are keyed by name here, so renaming onto a name in use would replace the other client.
   var _taken=newName!==activeProfileName && Object.keys(p).find(function(k){
     return k!==activeProfileName && k.trim().toLowerCase()===newName.trim().toLowerCase();});
@@ -2295,37 +2312,37 @@ function saveClientInfo(){
       'Add a middle initial or a suffix to the name, then save again.',{title:'Name already in use'});
     return;
   }
-  rec.firstName=first;rec.middleName=middle;rec.lastName=last;rec.nickname=nickname;
-  rec.clientName=newName;rec.medicaidId=document.getElementById('ei-medicaid').value;
-  rec.medicare=(document.getElementById('ei-medicare')||{}).value||'';
+  var T=function(id){return _touched(document.getElementById(id));};
+  if(_nameTouched){ rec.firstName=first;rec.middleName=middle;rec.lastName=last; }
+  if(T('ei-nickname'))rec.nickname=nickname;
+  rec.clientName=newName;
+  if(T('ei-medicaid'))rec.medicaidId=document.getElementById('ei-medicaid').value;
+  if(T('ei-medicare'))rec.medicare=(document.getElementById('ei-medicare')||{}).value||'';
   var _prevProgram=rec.program;   // capture BEFORE the select overwrites it
-  var _pgEl=document.getElementById('ei-program');if(_pgEl)rec.program=_pgEl.value;
-  var _caEl=document.getElementById('ei-carrier');if(_caEl)rec.carrier=_caEl.value;
-  var _meEl=document.getElementById('ei-member');if(_meEl)rec.memberId=_meEl.value;
+  var _pgEl=document.getElementById('ei-program');if(_pgEl&&_touched(_pgEl))rec.program=_pgEl.value;
+  var _caEl=document.getElementById('ei-carrier');if(_caEl&&_touched(_caEl))rec.carrier=_caEl.value;
+  var _meEl=document.getElementById('ei-member');if(_meEl&&_touched(_meEl))rec.memberId=_meEl.value;
   // Carrier/member # are hidden for CHAMPS: clear them on an actual switch away from carrier. Legacy
   // records have program '' (rendered as CHAMPS), so testing `!== 'carrier'` would wipe them on any save.
   if(_prevProgram==='carrier'&&rec.program!=='carrier'){ rec.carrier=''; rec.memberId=''; }
-  var dobEl=document.getElementById('ei-dob');if(dobEl)rec.dob=dobEl.value||'';
-  var genderEl=document.getElementById('ei-gender');if(genderEl)rec.gender=genderEl.value||'';
-  var langEl=document.getElementById('ei-lang');if(langEl)rec.preferredLanguage=langNormalize(langEl);
-  rec.hourlyRate=document.getElementById('ei-rate').value;
-  var dlEl=document.getElementById('ei-dl');if(dlEl)rec.driversLicense=dlEl.value;
+  var dobEl=document.getElementById('ei-dob');if(dobEl&&_touched(dobEl))rec.dob=dobEl.value||'';
+  var genderEl=document.getElementById('ei-gender');if(genderEl&&_touched(genderEl))rec.gender=genderEl.value||'';
+  var langEl=document.getElementById('ei-lang');if(langEl&&_touched(langEl))rec.preferredLanguage=langNormalize(langEl);
+  if(T('ei-rate'))rec.hourlyRate=document.getElementById('ei-rate').value;
+  var dlEl=document.getElementById('ei-dl');if(dlEl&&_touched(dlEl))rec.driversLicense=dlEl.value;
   // Empty means "not loaded" (lists carry only the last 4), so it never blanks the stored SSN.
   var ssnEl=document.getElementById('ei-ssn'),_ts=_typedSecret(ssnEl);if(_ts)rec.ssn=_ts;
-  rec.phone=document.getElementById('ei-phone').value;rec.clientEmail=document.getElementById('ei-cemail').value;
-  rec.homePhone=(document.getElementById('ei-home-phone')||{}).value||'';
-  rec.street=document.getElementById('ei-street').value;
-  rec.city=document.getElementById('ei-city').value;
-  rec.state=document.getElementById('ei-state').value;
-  rec.zip=document.getElementById('ei-zip').value;
-  rec.county=document.getElementById('ei-county').value;
-  var cgValEl=document.getElementById('ei-caregiver-val');rec.caregiverId=cgValEl?cgValEl.value:'';
-  var liveInEl=document.getElementById('ei-live-in');if(liveInEl)rec.liveIn=liveInEl.checked;
-  var noBdayEl=document.getElementById('ei-no-bday');if(noBdayEl)rec.noBirthdayEmail=noBdayEl.checked;
-  var startDateEl=document.getElementById('ei-start-date');if(startDateEl)rec.startDate=startDateEl.value||'';
+  if(T('ei-phone'))rec.phone=document.getElementById('ei-phone').value;
+  if(T('ei-cemail'))rec.clientEmail=document.getElementById('ei-cemail').value;
+  if(T('ei-home-phone'))rec.homePhone=(document.getElementById('ei-home-phone')||{}).value||'';
+  ['street','city','state','zip','county'].forEach(function(f){ if(T('ei-'+f))rec[f]=document.getElementById('ei-'+f).value; });
+  var cgValEl=document.getElementById('ei-caregiver-val');if(!cgValEl||_touched(cgValEl))rec.caregiverId=cgValEl?cgValEl.value:'';
+  var liveInEl=document.getElementById('ei-live-in');if(liveInEl&&_touched(liveInEl))rec.liveIn=liveInEl.checked;
+  var noBdayEl=document.getElementById('ei-no-bday');if(noBdayEl&&_touched(noBdayEl))rec.noBirthdayEmail=noBdayEl.checked;
+  var startDateEl=document.getElementById('ei-start-date');if(startDateEl&&_touched(startDateEl))rec.startDate=startDateEl.value||'';
   var cwValEl=document.getElementById('ei-worker-val');var cwSearchEl=document.getElementById('ei-worker-search');
-  rec.caseworkerId=cwValEl?cwValEl.value:'';rec.worker=cwSearchEl?cwSearchEl.value:'';
-  var statusEl=document.getElementById('ei-status');if(statusEl)rec.clientStatus=statusEl.value;
+  if(!cwValEl||_touched(cwValEl)||_touched(cwSearchEl)){ rec.caseworkerId=cwValEl?cwValEl.value:''; rec.worker=cwSearchEl?cwSearchEl.value:''; }
+  var statusEl=document.getElementById('ei-status');if(statusEl&&_touched(statusEl))rec.clientStatus=statusEl.value;
   // (Authorization lives in its own tab now — see renderAuthPane/saveAuthPane.)
   if(newName!==activeProfileName){
     p[newName]=rec;delete p[activeProfileName];
@@ -9533,8 +9550,11 @@ function loadProfilesAPI() {
       if (_loadStale(_t)) { syncEnd(); return; }
       // Merge, not replace, so a client save that failed isn't reverted. Server wins for clean synced
       // clients; unsynced changes are kept; deletes still propagate.
-      saveProfilesLS(_mergeProfilesLoad(profiles, getProfiles()));
+      var _renames = {};
+      saveProfilesLS(_mergeProfilesLoad(profiles, getProfiles(), _renames));
+      Object.keys(_renames).forEach(function (o) { if (idMap[o] === idMap[_renames[o]]) delete idMap[o]; });
       _store.setItem('lhca_id_map', JSON.stringify(idMap));
+      _followRenames(_renames);
       _profilesLoadOk++;
       hideDbError(); // fresh data arrived — clear any stale connection-error banner
       var now = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now);
@@ -9552,6 +9572,35 @@ function loadProfilesAPI() {
     });
 }
 
+// A load is skipped while any save is in flight (it could revert it), so a reload asked for from inside a
+// save waits for the saves to finish. Gives up after 20 s; the next routine load catches up.
+function _reloadWhenSaved(){
+  var tries=0;
+  (function go(){
+    if(typeof loadProfilesAPI!=='function')return;
+    if(_savesInFlight>0&&++tries<80){ setTimeout(go,250); return; }
+    loadProfilesAPI();
+  })();
+}
+// Someone else renamed a client: memory keyed by the old name, its tasks' labels and the open page
+// follow the new name. Nothing is saved: the server already has it.
+function _followRenames(renames){
+  var olds = Object.keys(renames||{}); if(!olds.length) return;
+  olds.forEach(function(o){
+    var n = renames[o];
+    if(typeof _ssnMem==='object' && _ssnMem && _ssnMem[o]!==undefined){ _ssnMem[n]=_ssnMem[o]; delete _ssnMem[o]; }
+    if(typeof _clientSyncedMem==='object' && _clientSyncedMem) delete _clientSyncedMem[o];
+  });
+  var td=getTodos(), moved=false;
+  td.forEach(function(t){ if(t && renames[t.client]){ t.client=renames[t.client]; moved=true; } });
+  if(moved) saveTodos(td);
+  if(typeof activeProfileName!=='undefined' && activeProfileName && renames[activeProfileName]){
+    var was=activeProfileName; activeProfileName=renames[was];
+    var dn=document.getElementById('detailName');
+    if(dn){ var r=getProfiles()[activeProfileName]||{}; dn.textContent=activeProfileName+(r.nickname?' ('+r.nickname+')':''); }
+    if(typeof showToast==='function') showToast('“'+was+'” was renamed to “'+activeProfileName+'” by someone else.',6000);
+  }
+}
 // Clients currently being RE-CREATED after a 404 (see saveProfileSP). Keyed by client name so two
 // concurrent saves can't each create a row and leave the client duplicated.
 var _rebornInFlight = {};
@@ -9621,7 +9670,9 @@ function saveProfileSP(name, data, quiet) {
   var _changed = null;   // null = send everything (a new client, or no confirmed copy to compare with)
   if (dbId && data._base) {
     _changed = _changedFields(data._base, _clientBase(name, data));
-    var _part = { id: body.id, client_name: name };
+    // The name goes only when it changed: sending it on every save would put the old name back if
+    // someone else renamed the client meanwhile.
+    var _part = { id: body.id };
     if (body.expected_version) _part.expected_version = body.expected_version;
     _changed.forEach(function (k) { _part[k] = body[k]; });
     if (body.ssn) _part.ssn = body.ssn;
@@ -9732,7 +9783,7 @@ function saveProfileSP(name, data, quiet) {
         // sent, so the NEXT save skips the client POST if nothing changes.
         data._clientSynced = _clientSigNow; data._base = _baseNow;
         var pcs = getProfiles(); if (pcs[name]) { pcs[name]._clientSynced = _clientSigNow; pcs[name]._base = _baseNow; saveProfilesLS(pcs); }
-        if (result._rebased && typeof loadProfilesAPI === 'function') loadProfilesAPI();   // pick up the other edit
+        if (result._rebased) _reloadWhenSaved();   // pick up the other person's edit (a rename, say)
         // The server now holds this SSN: drop it from memory so later saves don't send it again.
         if (body.ssn) {
           var pss = getProfiles();
@@ -9894,12 +9945,33 @@ function _profileHasUnsyncedChanges(loc){
 // Merge a loaded client store without reverting unsynced local work: server wins for clean synced
 // clients; unsynced edits and local-only adds (no _dbId) are kept; a synced client missing from the
 // server was deleted elsewhere and is dropped.
-function _mergeProfilesLoad(serverProfiles, localProfiles){
-  var out = {}, name;
-  for(name in serverProfiles) if(_rosterHas(serverProfiles,name)) out[name]=serverProfiles[name];
+// Name fields a rename changes. A copy here that still has its old name follows the server's new one.
+var _NAME_FIELDS = { client_name: 'clientName', first_name: 'firstName', middle_name: 'middleName', last_name: 'lastName' };
+function _mergeProfilesLoad(serverProfiles, localProfiles, renames){
+  var out = {}, name, byId = {};
+  for(name in serverProfiles) if(_rosterHas(serverProfiles,name)){
+    out[name]=serverProfiles[name];
+    if(serverProfiles[name] && serverProfiles[name]._dbId!=null) byId[String(serverProfiles[name]._dbId)]=name;
+  }
   for(name in localProfiles){
     if(!_rosterHas(localProfiles,name)) continue;
     var loc = localProfiles[name]; if(!loc) continue;
+    // Renamed by someone else: same id, new name. Unsaved edits here move to the new name, unless they
+    // rename it too (then the save meets a conflict and asks for a reload).
+    var newName = loc._dbId!=null && !_rosterHas(out,name) ? byId[String(loc._dbId)] : null;
+    if(newName && newName!==name){
+      if(renames) renames[name]=newName;
+      var nameEdited = loc._base && Object.keys(_NAME_FIELDS).some(function(k){
+        return _fieldVal(k, loc._base[k]) !== _fieldVal(k, _clientBase(name, loc)[k]); });
+      if(_profileHasUnsyncedChanges(loc) && !nameEdited){
+        var srv=out[newName], moved=loc;
+        Object.keys(_NAME_FIELDS).forEach(function(k){ moved[_NAME_FIELDS[k]] = srv[_NAME_FIELDS[k]]; if(moved._base) moved._base[k] = srv._base ? srv._base[k] : srv[_NAME_FIELDS[k]]; });
+        moved.clientName = newName;
+        if(!moved.ssn && srv.ssn) moved.ssn = srv.ssn;
+        out[newName] = moved;
+      }
+      continue;
+    }
     if(_rosterHas(out,name)){
       if(_profileHasUnsyncedChanges(loc)){
         // Keeping the local copy: backfill SSN from the server copy, since LS never holds it. An in-session SSN

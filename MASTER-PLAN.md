@@ -82,11 +82,22 @@ Status legend: ⬜ not started · 🔨 in progress · ✅ live in production
 - **Migration:** none needed. The planned one-open-link-per-chain index was replaced by the resend
   transaction, which locks the chain's first request and revokes every other open link in it.
 
-## Release 7: ids and data model ⬜
+## Release 7: ids and data model 🔨
 
-- 7.1–7.4 front end keyed by client id, one area at a time (store, lists/detail, invoices/billing,
-  tasks/documents). Duplicate-name block relaxed afterwards.
-- 7.5 `ClientNotes` table (append-only entries).
+Owner decision 2026-12-21: do the full client-id migration now, in small independently tested PRs,
+after measuring it (~400 name-keyed references in app.js). Keep the duplicate-name block until the whole
+migration is verified; it is a temporary limit, not a business rule.
+
+- 7.1 rename safety (front end): a save sends the name only when it changed; the edit form saves only
+  the fields this person changed; a reload follows a rename made elsewhere (open page, unsaved edits,
+  tasks). Tested with two browsers on dev.
+- 7.2 audit history and tasks linked by client id (backend columns + migration that links old rows only
+  when the match is certain; ambiguous rows are left unlinked and reported).
+- 7.3 dated client notes: append-only entries with author and time; existing notes kept as the first
+  entry.
+- 7.4–7.7 front end keyed by client id, one area at a time: store, lists/detail, invoices/billing,
+  tasks/documents.
+- 7.8 remove the duplicate-name block, after the migration is verified.
 - Later, after stability: multiple caregivers and coverage history.
 
 ## Release 8: cleanup ⬜
