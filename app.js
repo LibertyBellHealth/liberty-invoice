@@ -1057,9 +1057,45 @@ function renderDashboard(){
     '<div class="dash-panels">'+
       '<section class="dash-panel"><h2>Today’s priorities <a class="btn btn-secondary btn-sm" href="#/tasks" onclick="return navClick(event,\'#/tasks\',navTasks)">View all tasks</a></h2>'+priHtml+'</section>'+
       '<section class="dash-panel"><h2>Upcoming renewals</h2>'+renHtml+'</section>'+
-      '<section class="dash-panel dash-panel-wide"><h2>Needs attention</h2><div class="dash-att-grid">'+attHtml+'</div></section>'+
+      '<section class="dash-panel dash-panel-wide"><h2>Needs attention</h2><div class="dash-att-grid">'+attHtml+'</div>'+
+        '<div id="dashOwnerAtt" class="dash-owner-att"></div></section>'+
       '<section class="dash-panel" id="dashBirthdays"><h2>Upcoming birthdays</h2>'+bdHtml+'</section>'+
     '</div>';
+  // The dashboard repaints often; the owner rows come from memory and are re-fetched at most once a minute.
+  renderOwnerAttention();
+  if(Date.now()-_ownerAttAt>60000){_ownerAttAt=Date.now();loadOwnerAttention();}
+}
+// Owner only: things that went wrong unattended (unconfirmed emails, failed backups, incomplete restores).
+var _ownerAtt=null, _ownerAttAt=0;
+function loadOwnerAttention(){
+  if(!isInvoiceAdmin()||typeof API_BASE!=='string')return Promise.resolve();
+  // Started inside the promise, so a failure here can never break the dashboard that called it.
+  return Promise.resolve().then(function(){ return fetch(API_BASE+'/attention',{headers:apiHeaders()}); })
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(d){ _ownerAtt=(d&&d.items)||[]; renderOwnerAttention(); })
+    .catch(function(e){ _ownerAtt=null; renderOwnerAttention(e); });
+}
+function renderOwnerAttention(err){
+  var box=document.getElementById('dashOwnerAtt'); if(!box)return;
+  if(!isInvoiceAdmin()){box.innerHTML='';return;}
+  if(err){box.innerHTML='<div class="dash-empty">Couldn’t check for failed emails and backups. They’ll be checked again next time.</div>';return;}
+  var items=_ownerAtt||[];
+  box.innerHTML=items.map(function(x,i){
+    var act=x.kind==='invoice'?'<button type="button" class="btn btn-secondary btn-sm" onclick="navBilling()">Open Billing</button>'
+      :x.kind==='birthday'?'<button type="button" class="btn btn-secondary btn-sm" onclick="ownerAttOpen('+i+')">Open</button>'
+      :x.kind==='backup'?'<button type="button" class="btn btn-secondary btn-sm" onclick="doBackupToOneDrive(false)">Back up now</button>'
+      :x.kind==='restore'?'<button type="button" class="btn btn-secondary btn-sm" onclick="ownerAttDismissRestore()">Dismiss</button>':'';
+    return '<div class="dash-row dash-owner-row"><span class="dash-row-main"><span class="dash-row-t">'+esc(x.title)+'</span>'+
+      '<span class="dash-row-sub">'+esc(x.detail)+'</span></span>'+act+'</div>';
+  }).join('');
+}
+function ownerAttOpen(i){
+  var x=(_ownerAtt||[])[i]; if(!x)return;
+  if(x.personKind==='caregiver')dashOpenCaregiver(x.id);
+  else if(x.name)location.href=buildClientUrl(x.name);
+}
+function ownerAttDismissRestore(){
+  _pushSettings({restore_last:null}).then(loadOwnerAttention).catch(function(e){showAlert('Couldn’t dismiss it: '+((e&&e.message)||e));});
 }
 function dashQuick(kind){
   if(kind==='caregiver'){navCaregivers();setTimeout(function(){if(typeof showNewCaregiverForm==='function')showNewCaregiverForm();},60);}
@@ -6687,6 +6723,8 @@ async function maybeAutoBackupOneDrive(){
   try{
     await doBackupToOneDrive(false,/*silent=*/true);
     localStorage.setItem('lhca_last_onedrive_backup',new Date().toISOString());
+    // Also on the server, so the owner sees a failed or overdue backup from any computer.
+    _pushSettings({backup_last_ok:{at:new Date().toISOString()}}).catch(function(){});
     localStorage.removeItem('lhca_onedrive_backup_failed');
     localStorage.removeItem('lhca_onedrive_backup_failed_msg');
     await pruneOldOneDriveBackups();
@@ -6701,6 +6739,7 @@ async function maybeAutoBackupOneDrive(){
     }
     localStorage.setItem('lhca_onedrive_backup_failed','1');
     localStorage.setItem('lhca_onedrive_backup_failed_msg',e.message||'unknown error');
+    _pushSettings({backup_last_fail:{at:new Date().toISOString(),error:String(e.message||'unknown error').slice(0,200)}}).catch(function(){});
     renderOneDriveBackupBanner('failed');
   }finally{
     window._onedriveAutoRunning=false;
@@ -7357,6 +7396,8 @@ function _importProfilesRaw(raw,ev){
             }
           });
           var okCount=results.length-failed.length;
+          // Recorded on the server so the owner's dashboard shows an incomplete restore from any computer.
+          _pushSettings({restore_last:{at:new Date().toISOString(),total:results.length,failed:failed.slice(0,50)}}).catch(function(){});
           if(typeof loadProfilesAPI==='function') loadProfilesAPI();   // show what the server now has
           if(invSkipped.length) _summary+='\n\nOnly the owner can restore sent or paid invoices, so these were left out: '+invSkipped.join(', ')+'.';
           if(!failed.length){

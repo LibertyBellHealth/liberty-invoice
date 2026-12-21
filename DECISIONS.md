@@ -252,3 +252,12 @@ Release 6.2, 2026-12. Each file keeps an upload id until the server confirms it.
 from that id and the server never overwrites, so a retry after a lost answer is recognized
 (`existing: true`) instead of stored twice.
 
+## owner-attention
+
+Release 6.3, 2026-12. The owner's dashboard lists what went wrong unattended: invoice and birthday
+emails whose outcome is unknown, birthday emails Microsoft kept refusing, a weekly backup that failed or
+is 14+ days old, and a restore where some records failed. Staff never see or request it. The browser
+that runs a backup or restore records the result on the server (settings keys `backup_last_ok`,
+`backup_last_fail`, `restore_last`). An incomplete restore stays listed until the owner dismisses it;
+the others clear themselves when fixed.
+
