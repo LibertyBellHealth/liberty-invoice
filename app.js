@@ -160,7 +160,10 @@ var _store = (function () {
 try { Object.keys(localStorage).filter(function (k) { return BIZ_KEY.test(k); })
   .forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
 function getIdMap() {
-  try { return JSON.parse(_store.getItem('lhca_id_map') || '{}'); } catch(e) { return {}; }
+  var m; try { m = JSON.parse(_store.getItem('lhca_id_map') || '{}') || {}; } catch(e) { m = {}; }
+  // The records' own ids win: the stored map is by name and can go stale.
+  try { var c = getClients(); for (var k in c) { if (c[k] && c[k]._dbId != null) m[clientNameOf(k)] = c[k]._dbId; } } catch(e) {}
+  return m;
 }
 
 // ── Shared API request (ENGINEERING-RULES.md #14, #20) ───────────────────────
@@ -667,8 +670,7 @@ function navNewClient(){
 }
 function navDetail(name,tab){
   aiTrack('ClientRecordOpened',{client:name,tab:tab||'info'});
-  activeProfileName=name;var prof=getProfiles()[name];if(!prof)return;
-  _activeKey=prof._key||null;
+  activeProfileName=name;var prof=getProfiles()[name];_activeKey=(prof&&prof._key)||null;if(!prof)return;
   if(prof._dbId)_dashRemember('client','c'+prof._dbId);   // the id, never the name (this list is on disk)
   showPage('detail');
   var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
@@ -1464,7 +1466,7 @@ function bulkDelete(){
         else failed.push(names[i]+' ('+(r.conflict&&r.data&&r.data.hasInvoiceHistory?'has sent or paid invoices':(r.error||'no answer'))+')');
       }
       if(deleted.length)logActivity('delete','Bulk delete: '+deleted.length+' client'+(deleted.length!==1?'s':'')+' removed');
-      if(activeProfileName && !getProfiles()[activeProfileName])activeProfileName=null;
+      if(activeProfileName && !getProfiles()[activeProfileName]){activeProfileName=null;_activeKey=null;}
       clearBulkSelect();updateStats();renderSidebarClients();if(typeof renderClientTable==='function')renderClientTable();
       showAlert(deleted.length+' client'+(deleted.length!==1?'s':'')+' deleted.'+
         (failed.length?'\n\nNot deleted:\n• '+failed.join('\n• '):''),{title:failed.length?'Some clients were not deleted':'Deleted',danger:!!failed.length});
@@ -6734,20 +6736,63 @@ function _clientKeyById(id){
   for(var k in st){ if(st[k]&&String(st[k]._dbId)===String(id))return k; }
   return null;
 }
-function getProfiles(){
-  if(_profilesCache) return _profilesCache;
-  var st=_readClientStore(), view={};
+// One build of the store per tick gives both views the same record objects, so an edit made through
+// either is saved by either. _profilesCache doubles as the "built" flag.
+var _clientsCache=null, _clientNamesCache=null;
+function _buildClientCaches(){
+  var st=_readClientStore(), c={}, nm={}, view={};
   for(var key in st){
     var prof=st[key]; if(!prof||typeof prof!=='object')continue;
     var name=prof._name||prof.clientName||key; delete prof._name;
     prof._key=key;
     if(_ssnMem[key]!==undefined) prof.ssn=_ssnMem[key];
     if(_clientSyncedMem[key]!==undefined) prof._clientSynced=_clientSyncedMem[key];
-    view[name]=prof;
+    c[key]=prof; nm[key]=name;
+    // Two clients with one name: the name view shows the first; the other stays in the store and in
+    // getClients() (saveProfilesLS keeps it). see DECISIONS.md#client-store-by-key
+    if(!Object.prototype.hasOwnProperty.call(view,name)) view[name]=prof;
   }
-  _profilesCache=view;
+  _clientsCache=c; _clientNamesCache=nm; _profilesCache=view;
   Promise.resolve().then(function(){_profilesCache=null;});
-  return view;
+}
+// Clients by store key: every client, including any that share a name.
+function getClients(){ if(!_profilesCache)_buildClientCaches(); return _clientsCache; }
+// A client's current name, by store key.
+function clientNameOf(key){ if(!_profilesCache)_buildClientCaches(); return Object.prototype.hasOwnProperty.call(_clientNamesCache,key)?_clientNamesCache[key]:null; }
+// Clients by name: the view most screens still use.
+function getProfiles(){ if(!_profilesCache)_buildClientCaches(); return _profilesCache; }
+// A record ready for the store: memory-only fields go to their overlays, the name goes in _name.
+function _clientForStore(key,prof,name){
+  if(prof.ssn) _ssnMem[key]=prof.ssn;
+  if(prof._clientSynced!==undefined) _clientSyncedMem[key]=prof._clientSynced;
+  var clone={}; for(var f in prof){ if(f!=='ssn'&&f!=='_clientSynced'&&f!=='_key'&&f!=='_name') clone[f]=prof[f]; }
+  clone._name=name;
+  try{ prof._key=key; }catch(e){}
+  return clone;
+}
+function _writeClients(out){
+  _profilesCache=null;
+  // The open client follows its key: renamed here or elsewhere, the page moves to the new name. With no
+  // key yet (an older path set only the name), it adopts the key of that name.
+  if(typeof activeProfileName!=='undefined'&&activeProfileName){
+    if(_activeKey){ if(out[_activeKey]) activeProfileName=out[_activeKey]._name; }
+    else { for(var k in out){ if(out[k]&&out[k]._name===activeProfileName){ _activeKey=k; break; } } }
+  }
+  // Memory overlays of clients no longer in the store go too.
+  Object.keys(_ssnMem).forEach(function(k){ if(!out[k]) delete _ssnMem[k]; });
+  Object.keys(_clientSyncedMem).forEach(function(k){ if(!out[k]) delete _clientSyncedMem[k]; });
+  _store.setItem('lhca_clients',JSON.stringify(out));
+  return true;
+}
+// Takes the key-keyed view back. A record's name is its _name if set, else the stored one.
+function saveClients(c){
+  var old=_readClientStore(), out={};
+  for(var key in c){
+    var prof=c[key]; if(!prof||typeof prof!=='object')continue;
+    var name=prof._name||(old[key]&&old[key]._name)||prof.clientName||key;
+    out[key]=_clientForStore(key,prof,name);
+  }
+  return _writeClients(out);
 }
 // Takes the name-keyed view back. Each client keeps its key: by _key, else by id, else by name, else a
 // new one. A client missing from the view is removed, as before.
@@ -6763,24 +6808,16 @@ function saveProfilesLS(p){
     if(!key||used[key]||(old[key]&&old[key]._dbId&&prof._dbId&&String(old[key]._dbId)!==String(prof._dbId))) key=_newClientKey(prof);
     while(used[key]) key=_newClientKey({});
     used[key]=1;
-    if(prof.ssn) _ssnMem[key]=prof.ssn;
-    if(prof._clientSynced!==undefined) _clientSyncedMem[key]=prof._clientSynced;
-    var clone={}; for(var f in prof){ if(f!=='ssn'&&f!=='_clientSynced'&&f!=='_key') clone[f]=prof[f]; }
-    clone._name=name;
-    out[key]=clone;
-    try{ prof._key=key; }catch(e){}
+    out[key]=_clientForStore(key,prof,name);
   }
-  // The open client is followed by key: renamed (here or elsewhere), the page moves to the new name.
-  if(typeof activeProfileName!=='undefined'&&activeProfileName){
-    var _ak=p[activeProfileName]&&p[activeProfileName]._key;
-    if(_ak&&out[_ak]) _activeKey=_ak;
-    else if(_activeKey&&out[_activeKey]) activeProfileName=out[_activeKey]._name;
+  // A client the name view couldn't show (another client has its name) was never in `p`; that is not a
+  // removal, so it stays.
+  for(var k1 in old){
+    if(out[k1]||!old[k1])continue;
+    var n1=old[k1]._name||old[k1].clientName||k1;
+    if(Object.prototype.hasOwnProperty.call(p,n1)&&p[n1]&&p[n1]._key&&p[n1]._key!==k1) out[k1]=old[k1];
   }
-  // Memory overlays of clients no longer in the store go too.
-  Object.keys(_ssnMem).forEach(function(k){ if(!out[k]) delete _ssnMem[k]; });
-  Object.keys(_clientSyncedMem).forEach(function(k){ if(!out[k]) delete _clientSyncedMem[k]; });
-  _store.setItem('lhca_clients',JSON.stringify(out));
-  return true;
+  return _writeClients(out);
 }
 var _activeKey=null;   // store key of the open client; activeProfileName is its current name
 // The open client's record, found by key so a rename can't point it at someone else.
@@ -9683,9 +9720,9 @@ function loadProfilesAPI() {
     .then(function (clients) {
       if (!Array.isArray(clients)) throw new Error('Bulk fetch returned non-array');
       var idMap = getIdMap();
-      var profiles = {};
+      var profiles = {};   // by c<id>, so two clients with one name are two entries
       clients.forEach(function (c) {
-        var name = c.client_name;
+        var name = c.client_name, pk = 'c' + c.id;
         idMap[name] = c.id;
         // Dedupe invoices by billing_period — keep the newest, schedule old duplicates for DB delete
         var invs = (c.invoices || []).slice().sort(function (a, b) {
@@ -9723,8 +9760,8 @@ function loadProfilesAPI() {
           m._synced = _invoiceSig(m);
           return m;
         });
-        profiles[name] = {
-          clientName: name, firstName: c.first_name || '', lastName: c.last_name || '',
+        profiles[pk] = {
+          _name: name, clientName: name, firstName: c.first_name || '', lastName: c.last_name || '',
           middleName: c.middle_name || '', nickname: c.nickname || '',
           medicaidId: c.medicaid_id || '', medicare: c.medicare || '', hourlyRate: c.hourly_rate || '',
           program: c.program || '', carrier: c.carrier || '', memberId: c.member_id || '',
@@ -9747,8 +9784,8 @@ function loadProfilesAPI() {
         };
         // Client-record dirty-tracking baseline (server-confirmed state) — mirror of the
         // per-invoice _synced above. saveProfileSP skips the client POST while this matches.
-        profiles[name]._clientSynced = _clientSig(profiles[name]);
-        profiles[name]._base = _clientBase(name, profiles[name]);
+        profiles[pk]._clientSynced = _clientSig(profiles[pk]);
+        profiles[pk]._base = _clientBase(name, profiles[pk]);
       });
       // A save may have started during this fetch: skip the full-store replace rather than revert its local
       // writes. A later revalidate refreshes.
@@ -9756,7 +9793,8 @@ function loadProfilesAPI() {
       // Merge, not replace, so a client save that failed isn't reverted. Server wins for clean synced
       // clients; unsynced changes are kept; deletes still propagate.
       var _renames = {};
-      saveProfilesLS(_mergeProfilesLoad(profiles, getProfiles(), _renames));
+      var _loc = getClients(), _ln = {}; for (var _k in _loc) _ln[_k] = clientNameOf(_k);
+      saveClients(_mergeClientsLoad(profiles, _loc, _renames, _ln));
       Object.keys(_renames).forEach(function (o) { if (idMap[o] === idMap[_renames[o]]) delete idMap[o]; });
       _store.setItem('lhca_id_map', JSON.stringify(idMap));
       _followRenames(_renames);
@@ -10153,50 +10191,75 @@ function _profileHasUnsyncedChanges(loc){
 // server was deleted elsewhere and is dropped.
 // Name fields a rename changes. A copy here that still has its old name follows the server's new one.
 var _NAME_FIELDS = { client_name: 'clientName', first_name: 'firstName', middle_name: 'middleName', last_name: 'lastName' };
-function _mergeProfilesLoad(serverProfiles, localProfiles, renames){
-  var out = {}, name, byId = {};
-  for(name in serverProfiles) if(_rosterHas(serverProfiles,name)){
-    out[name]=serverProfiles[name];
-    if(serverProfiles[name] && serverProfiles[name]._dbId!=null) byId[String(serverProfiles[name]._dbId)]=name;
+// Merges a fresh server list into the local store, both keyed by store key; matching is by database id,
+// never by name, so two clients with one name stay two. `localNames` gives each local key's name. Server
+// wins for clean synced clients, unsynced local changes are kept, deletes propagate, and a client renamed
+// elsewhere keeps its local key and is reported in `renames` (old name -> new). see DECISIONS.md#load-by-id
+function _mergeClientsLoad(server, local, renames, localNames){
+  localNames=localNames||{};
+  var out={}, srvById={}, claimed={}, k;
+  for(k in server){
+    if(!_rosterHas(server,k)||!server[k])continue;
+    if(server[k]._dbId!=null) srvById[String(server[k]._dbId)]=k; else out[k]=server[k];
   }
-  for(name in localProfiles){
-    if(!_rosterHas(localProfiles,name)) continue;
-    var loc = localProfiles[name]; if(!loc) continue;
-    // Renamed by someone else: same id, new name. Unsaved edits here move to the new name, unless they
-    // rename it too (then the save meets a conflict and asks for a reload).
-    var newName = loc._dbId!=null && !_rosterHas(out,name) ? byId[String(loc._dbId)] : null;
-    if(newName && newName!==name){
-      if(renames) renames[name]=newName;
-      var nameEdited = loc._base && Object.keys(_NAME_FIELDS).some(function(k){
-        return _fieldVal(k, loc._base[k]) !== _fieldVal(k, _clientBase(name, loc)[k]); });
-      if(_profileHasUnsyncedChanges(loc) && !nameEdited){
-        var srv=out[newName], moved=loc;
-        Object.keys(_NAME_FIELDS).forEach(function(k){ moved[_NAME_FIELDS[k]] = srv[_NAME_FIELDS[k]]; if(moved._base) moved._base[k] = srv._base ? srv._base[k] : srv[_NAME_FIELDS[k]]; });
-        moved.clientName = newName;
-        if(!moved.ssn && srv.ssn) moved.ssn = srv.ssn;
-        out[newName] = moved;
-      }
-      continue;
+  for(k in local){
+    if(!_rosterHas(local,k))continue;
+    var loc=local[k]; if(!loc)continue;
+    var lname=localNames[k]||loc._name||loc.clientName||k;
+    var sk=(loc._dbId!=null)?srvById[String(loc._dbId)]:null;
+    if(sk&&!claimed[sk]){
+      claimed[sk]=1;
+      var srv=server[sk], sname=srv._name||srv.clientName||sk;
+      if(sname!==lname){
+        // Renamed by someone else. Unsaved edits here move to the new name, unless they rename it too
+        // (then the server copy stands and the save meets a conflict).
+        if(renames) renames[lname]=sname;
+        var nameEdited=loc._base&&Object.keys(_NAME_FIELDS).some(function(f){
+          return _fieldVal(f, loc._base[f]) !== _fieldVal(f, _clientBase(lname, loc)[f]); });
+        if(_profileHasUnsyncedChanges(loc)&&!nameEdited){
+          Object.keys(_NAME_FIELDS).forEach(function(f){ loc[_NAME_FIELDS[f]]=srv[_NAME_FIELDS[f]]; if(loc._base) loc._base[f]=srv._base?srv._base[f]:srv[_NAME_FIELDS[f]]; });
+          loc.clientName=sname;
+          if(!loc.ssn&&srv.ssn) loc.ssn=srv.ssn;
+          loc._name=sname; out[k]=loc;
+        } else { srv._name=sname; out[k]=srv; }
+      } else if(_profileHasUnsyncedChanges(loc)){
+        // Keeping the local copy: backfill SSN from the server copy, since the store never holds it. An
+        // in-session SSN edit still wins.
+        if(!loc.ssn&&srv.ssn) loc.ssn=srv.ssn;
+        loc._name=lname; out[k]=loc;                                     // protect a pending/failed edit
+      } else { srv._name=sname; out[k]=srv; }
+    } else if(!loc._dbId||_profileHasUnsyncedChanges(loc)){
+      loc._name=lname; out[k]=loc;                                       // unsynced add (or edited row deleted elsewhere)
     }
-    if(_rosterHas(out,name)){
-      if(_profileHasUnsyncedChanges(loc)){
-        // Keeping the local copy: backfill SSN from the server copy, since LS never holds it. An in-session SSN
-        // edit in _ssnMem still wins.
-        var srv=out[name];
-        if(srv && !loc.ssn && srv.ssn) loc.ssn=srv.ssn;
-        out[name]=loc;                                                  // protect a pending/failed edit
-      }
-    } else if(!loc._dbId || _profileHasUnsyncedChanges(loc)){
-      out[name]=loc;                                                    // unsynced add (or edited row deleted elsewhere)
-    }
-    // else: previously-synced, clean, and gone from the server → deleted elsewhere → drop.
+    // else: previously synced, clean, and gone from the server: deleted elsewhere, so dropped.
   }
+  // Server clients no local copy claimed are new here; they get their c<id> key.
+  for(var id in srvById){ var sk2=srvById[id]; if(claimed[sk2])continue;
+    var nk='c'+id; while(out[nk]) nk=_newClientKey({});
+    server[sk2]._name=server[sk2]._name||server[sk2].clientName; out[nk]=server[sk2]; }
   // A pattern made here before the server stored it (5.3b) is kept until it saves. Only where the server
   // copy has none.
-  for (var _n in out) {
-    if (out[_n] && localProfiles[_n] && localProfiles[_n].tasks && !out[_n].tasks) out[_n].tasks = localProfiles[_n].tasks;
-  }
+  for(k in out){ if(out[k]&&local[k]&&local[k].tasks&&!out[k].tasks) out[k].tasks=local[k].tasks; }
   return out;
+}
+// The same merge for name-keyed copies (older callers and tests): names in, names out.
+function _mergeProfilesLoad(serverProfiles, localProfiles, renames){
+  var s={}, l={}, ln={}, n, i=0;
+  for(n in serverProfiles){ if(!_rosterHas(serverProfiles,n)||!serverProfiles[n])continue;
+    var sp=serverProfiles[n]; sp._name=n; s[sp._dbId!=null?'c'+sp._dbId:'s'+(i++)]=sp; }
+  for(n in localProfiles){ if(!_rosterHas(localProfiles,n)||!localProfiles[n])continue;
+    var lp=localProfiles[n], lk=lp._key||('l'+(i++)); l[lk]=lp; ln[lk]=n; }
+  // A server copy with no id (never from the real server) pairs with the local copy of that name.
+  var pre={};
+  for(var sk in s){ if(s[sk]._dbId!=null)continue;
+    for(var lk2 in l){ if(ln[lk2]===s[sk]._name){
+      pre[s[sk]._name]=_profileHasUnsyncedChanges(l[lk2])?l[lk2]:s[sk]; delete l[lk2]; break; } }
+    if(pre[s[sk]._name]) delete s[sk]; }
+  var out=_mergeClientsLoad(s,l,renames,ln), res={};
+  for(var pn in pre){ delete pre[pn]._name; res[pn]=pre[pn]; }
+  for(var k in out){ var r=out[k]; var nm2=r._name||r.clientName||k; delete r._name; res[nm2]=r; }
+  for(n in serverProfiles){ if(serverProfiles[n]) delete serverProfiles[n]._name; }
+  return res;
 }
 // DHS-1210 authorization JSON may arrive as a string (from SQL) or already-parsed object.
 function _parseAuth(v){
