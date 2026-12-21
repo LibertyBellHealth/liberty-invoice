@@ -1514,7 +1514,7 @@ function renderOverviewPane(){
   var cwRec=getCaseworkers().find(function(c){return c.id===prof.caseworkerId||c.name===prof.worker;})||null;
   var cwName=cwRec?cwRec.name:(prof.worker||'');
   var addrStr=(prof.street||'')+( prof.city?', '+prof.city:'')+(prof.state?' '+prof.state:'')+(prof.zip?' '+prof.zip:'');
-  var clientTasks=getTodos().filter(function(t){return t.client===activeProfileName&&!t.done;});
+  var clientTasks=getTodos().filter(function(t){return _taskIsFor(t,activeProfileName)&&!t.done;});
   var tasksHtml='';
   if(clientTasks.length){
     tasksHtml=clientTasks.slice(0,4).map(function(t){
@@ -2420,15 +2420,17 @@ function archiveClient(name){
 }
 // Removes what the browser keeps for a client, after the server confirmed the delete.
 function _forgetDeletedClient(name){
-  var p=getProfiles(); delete p[name];   // saveProfilesLS also drops the client's memory-only SSN
   try{_store.removeItem('lhca_draft_'+name);}catch(e){}
   // Tasks are name-keyed too. Left pointing at a deleted client they vanish from every view and
   // are silently adopted by the next client created with that name — detach them instead.
   try{
     var _td=getTodos(), _n=0;
-    _td.forEach(function(t){ if(t&&t.client===name){ t.client=''; _n++; } });
-    if(_n){ saveTodos(_td); _td.forEach(function(t){ if(t&&t.client===''&&typeof saveTaskAPI==='function')saveTaskAPI(t); }); }
+    var _gone={};
+    _td.forEach(function(t){ if(_taskIsFor(t,name)){ t.client=''; t.recordType=''; t.recordId=''; _gone[t.id]=1; _n++; } });
+    if(_n){ saveTodos(_td); _td.forEach(function(t){ if(t&&_gone[t.id]&&typeof saveTaskAPI==='function')saveTaskAPI(t); }); }
   }catch(e){}
+  // After the tasks: they are matched by this client's id, which needs the record still there.
+  var p=getProfiles(); delete p[name];   // saveProfilesLS also drops the client's memory-only SSN
   saveProfilesLS(p);
 }
 function deleteClient(){
@@ -2780,7 +2782,7 @@ function renderNotesPane(){
 
 //  DOCUMENTS (Azure Blob Storage)
 function getHcClientId(){
-  var prof=getProfiles()[activeProfileName];
+  var prof=curClient();
   return prof&&prof._dbId?prof._dbId:null;
 }
 // DHS-1210 reader: authorized hours/tasks from the MDHHS packet, entirely in-browser via self-hosted
@@ -6046,11 +6048,11 @@ function saveTodos(t){_store.setItem('lhca_todos',JSON.stringify(t));}
 function todoId(){return 'td_'+Date.now()+'_'+Math.random().toString(36).slice(2,6);}
 function addTodo(){
   var text=document.getElementById('todoText').value.trim();if(!text)return;
-  var client=document.getElementById('todoClient').value;
+  var cf=_taskClientFields(document.getElementById('todoClient').value);
   var due=document.getElementById('todoDue').value;
   var note=document.getElementById('todoNote')?document.getElementById('todoNote').value.trim():'';
   var todos=getTodos();
-  todos.unshift({id:todoId(),text:text,client:client,due:due,note:note,done:false,created:new Date().toLocaleString()});
+  todos.unshift(Object.assign({id:todoId(),text:text,due:due,note:note,done:false,created:new Date().toLocaleString()},cf));
   saveTodos(todos);saveTaskAPI(todos[0]);
   document.getElementById('todoText').value='';
   document.getElementById('todoDue').value='';
@@ -6091,7 +6093,7 @@ function showTaskEditModal(opts){
     // Keep the task's own client in the list even if it's no longer a profile name, or saving another field
     // would silently unlink the task.
     if(opts.client&&names.indexOf(opts.client)<0)names.push(opts.client);
-    clientSel.innerHTML='<option value="">— No client —</option>'+names.map(function(n){return '<option value="'+esc(n)+'"'+(n===(opts.client||'')?' selected':'')+'>'+esc(n)+'</option>';}).join('');
+    clientSel.innerHTML='<option value="">— No client —</option>'+names.map(function(n){return '<option value="'+esc(_clientRef(n))+'"'+(n===(opts.client||'')?' selected':'')+'>'+esc(n)+'</option>';}).join('');
   }
   var saveBtn=document.getElementById('taskEditSaveBtn');
   var cancelBtn=document.getElementById('taskEditCancelBtn');
@@ -6208,10 +6210,11 @@ function populateTodoClientSelect(){
   var sel=document.getElementById('todoClient');if(!sel)return;
   var cur=sel.value;sel.innerHTML='<option value="">— Link to client —</option>';
   Object.keys(getProfiles()).forEach(function(name){
-    var o=document.createElement('option');o.value=name;o.textContent=name;if(name===cur)o.selected=true;sel.appendChild(o);
+    var o=document.createElement('option');o.value=_clientRef(name);o.textContent=name;if(o.value===cur)o.selected=true;sel.appendChild(o);
   });
 }
 function addTaskForClient(clientName){
+  var ref=_clientRef(clientName);
   showTaskEditModal({
     title:'Add Task',
     subtitle:'For client: '+clientName,
@@ -6220,8 +6223,10 @@ function addTaskForClient(clientName){
     note:'',
     okText:'Add Task',
     onSave:function(vals){
+      var cf=_taskClientFields(ref); if(!_nameNow(ref)){showAlert('That client is no longer in the list, so the task was not added.');return;}
+      clientName=cf.client;
       var todos=getTodos();
-      todos.unshift(Object.assign({id:todoId(),text:vals.name,done:false,created:new Date().toLocaleString()},_taskFieldsFrom(vals),{client:clientName}));
+      todos.unshift(Object.assign({id:todoId(),text:vals.name,done:false,created:new Date().toLocaleString()},_taskFieldsFrom(vals),cf));
       saveTodos(todos);saveTaskAPI(todos[0]);updateTaskBadge();
       renderOverviewPane();
       logActivity('client','Task added for '+clientName+': '+vals.name);
@@ -6305,7 +6310,7 @@ function _taskRow(t,today,filterClient){
 }
 function renderTodos(filterClient){
   var all=getTodos(), today=_todayYmd();
-  if(filterClient)all=all.filter(function(t){return t.client===filterClient;});
+  if(filterClient)all=all.filter(function(t){return _taskIsFor(t,filterClient);});
   var v=_taskView, b=taskBuckets(all,today);
   var tabs=[['today','Today'],['upcoming','Upcoming'],['waiting','Waiting'],['open','All open'],['done','Completed']];
   var tabsEl=document.getElementById('taskTabs');
@@ -6350,10 +6355,24 @@ function newTaskModal(){
       saveTodos(todos);saveTaskAPI(todos[0]);renderTodos();updateTaskBadge();
     }});
 }
+// A task's client fields from a client key (or a name), linked by id when the client has one.
+function _taskClientFields(ref){
+  if(!ref)return {client:'',recordType:'',recordId:''};
+  var n=_nameNow(ref); if(!n)return {client:String(ref)};   // a name no longer in the list: keep the label and link
+  var r=getProfiles()[n];
+  return (r&&r._dbId)?{client:n,recordType:'client',recordId:String(r._dbId)}:{client:n,recordType:'',recordId:''};
+}
+// Does task t belong to this client? By id when both have one, else by name.
+function _taskIsFor(t,name){
+  if(!t)return false;
+  var r=getProfiles()[name];
+  if(t.recordType==='client'&&t.recordId&&r&&r._dbId)return String(t.recordId)===String(r._dbId);
+  return t.client===name;
+}
 function _taskFieldsFrom(vals){
-  return {due:vals.due||'',note:vals.note||'',client:vals.client||'',category:vals.category||'',
+  return Object.assign({due:vals.due||'',note:vals.note||'',category:vals.category||'',
     assignee:vals.assignee||'',priority:vals.priority||'normal',status:vals.status||'open',
-    waitingOn:vals.status==='waiting'?(vals.waitingOn||''):''};
+    waitingOn:vals.status==='waiting'?(vals.waitingOn||''):''},_taskClientFields(vals.client));
 }
 
 // ── Automatic tasks ──────────────────────────────────────────
@@ -10657,11 +10676,14 @@ function loadTasksAPI() {
 function _linkTaskClient(t){
   if(!t||(t.recordType&&t.recordType!=='client'))return false;
   var before=(t.recordType||'')+'|'+(t.recordId||'')+'|'+(t.client||'');
-  if(!t.client){ t.recordType=''; t.recordId=''; }
+  // A task already linked to a client that still exists stays with that client; the name is only
+  // a label. Linking by name is for tasks that have no id yet.
+  var linked=(t.recordType==='client'&&t.recordId)?_clientNameById(t.recordId):null;
+  if(linked){ t.client=linked; }
+  else if(!t.client){ t.recordType=''; t.recordId=''; }
   else{
     var id=_clientIdFor(t.client);
     if(id){ t.recordType='client'; t.recordId=String(id); }
-    else if(t.recordType==='client'&&t.recordId){ var n=_clientNameById(t.recordId); if(n)t.client=n; }
   }
   return before!==(t.recordType||'')+'|'+(t.recordId||'')+'|'+(t.client||'');
 }
@@ -14777,13 +14799,15 @@ function _asstCreateTask(args){
   var text=(args.task||args.text||'').trim(); if(!text)return {error:'What should the task say?'};
   var clientName=(args.client_name||'').trim();
   if(clientName){ var profs=getProfiles(); if(!profs[clientName]){ var f=Object.keys(profs).find(function(k){return k.toLowerCase()===clientName.toLowerCase();}); if(f)clientName=f; } }
+  var _cref=clientName?_clientRef(clientName):'';
   if(typeof showTaskEditModal!=='function')return {error:'Task UI is unavailable.'};
   showTaskEditModal({
     title:'Add Task', subtitle:(clientName?('For client: '+clientName):'General task'),
     name:text, due:(args.due||''), note:(args.note||''), okText:'Add Task',
     onSave:function(vals){
       var todos=getTodos();
-      todos.unshift({id:todoId(),text:vals.name,client:clientName||'',due:vals.due||'',note:vals.note||'',done:false,created:new Date().toLocaleString()});
+      var _cf=_taskClientFields(_cref); clientName=_cf.client;
+      todos.unshift(Object.assign({id:todoId(),text:vals.name,due:vals.due||'',note:vals.note||'',done:false,created:new Date().toLocaleString()},_cf));
       saveTodos(todos); if(typeof saveTaskAPI==='function')saveTaskAPI(todos[0]); if(typeof updateTaskBadge==='function')updateTaskBadge();
       if(typeof renderOverviewPane==='function'){try{renderOverviewPane();}catch(e){}}
       if(typeof logActivity==='function')logActivity('client','Task added'+(clientName?(' for '+clientName):'')+': '+vals.name);

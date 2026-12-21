@@ -309,3 +309,11 @@ in between lands the change on the same person; a client deleted in between mean
 `syncNewInvoices` sends the record's own `_dbId`, not the name-keyed id map. The monthly send was left
 alone: it reserves and records invoices by invoice id and works from one snapshot.
 
+## task-link-id-first
+
+Release 7.7, 2026-12. `_linkTaskClient` trusts a task's client id over its name: if the linked client
+still exists the name is refreshed from it, and a name lookup only links tasks that have no id. Changing
+a task's client goes through `_taskClientFields(key)`, which sets name and id together (or clears both).
+`_forgetDeletedClient` clears the id with the name and does so before removing the record, or the save
+would relink the task to the client being deleted.
+
