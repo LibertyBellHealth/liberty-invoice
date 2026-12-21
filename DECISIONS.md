@@ -294,3 +294,10 @@ when the id arrives. `getProfiles()` builds the name-keyed view the screens stil
 kept by the same key, so they can't follow a name to the wrong person. The duplicate-name block is still
 needed until the screens read by id (7.5–7.7).
 
+## open-client-by-key
+
+Release 7.5, 2026-12. The page that's open follows its client's store key, not its name: `saveProfilesLS`
+moves `activeProfileName` when that key's name changes, so every caller that still reads
+`getProfiles()[activeProfileName]` gets the same person after a rename. Lists open with `openClient(key)`,
+which looks the name up at click time. "Recently viewed" lives in localStorage, so it holds only `c<id>`.
+
