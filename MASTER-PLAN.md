@@ -110,11 +110,16 @@ migration is verified; it is a temporary limit, not a business rule.
     so a rename here or in another tab moves the page to the new name. List rows, search, reports and
     task links open by key (`openClient`); a client that's gone shows a message. Links and the router
     use the record's id, and "recently viewed" stores `c<id>` only, never a name.
-  - 7.6 invoices and billing. Built: whatever waits on a dialog or the server holds the client's key
+  - 7.6 ✅ live 2026-12-21, invoices and billing: whatever waits on a dialog or the server holds the client's key
     (`_clientRef`) and looks the name up when it acts (`_nameNow`): status changes, overwrite, delete,
     conflict prompts, and new invoice ids written back after a save. Invoice saves use the record's own
     id. List and billing buttons carry the key; a client that's gone shows a message. Invoice math,
     billing rules and the monthly email send are unchanged (the send already works by invoice id).
+  - 7.7 tasks and documents. Built: a task linked to a client stays with that id (the name is a
+    label), so someone taking the old name can't pick it up. Task dialogs and the Tasks quick-add list
+    clients by key and save the id with the name. The client page's task list and overview match by
+    id. Deleting a client detaches its tasks by id. Documents use the open client's id via its key.
+    Next: 7.8, remove the duplicate-name block after a full end-to-end check.
 - 7.8 remove the duplicate-name block, after the migration is verified.
 - Later, after stability: multiple caregivers and coverage history.
 

@@ -52,9 +52,10 @@ test('a task about a client is saved with the client id', () => {
 
 test('moving a task to another client moves its link; removing the client removes it', () => {
   const w = loadApp(); seed(w); const posts = capture(w);
-  w.saveTodos([{ id: 'r72t2', text: 'Call', client: 'Bo Ray', recordType: 'client', recordId: '7', done: false }]);
+  // As the task dialog does it (7.7): the chosen client's fields replace the old link.
+  w.saveTodos([Object.assign({ id: 'r72t2', text: 'Call', recordType: 'client', recordId: '7', done: false }, w._taskClientFields(w._clientRef('Bo Ray')))]);
   w.saveTaskAPI(w.getTodos()[0]);
-  w.saveTodos([{ id: 'r72t3', text: 'Call', client: '', recordType: 'client', recordId: '7', done: false }]);
+  w.saveTodos([Object.assign({ id: 'r72t3', text: 'Call', recordType: 'client', recordId: '7', done: false }, w._taskClientFields(''))]);
   w.saveTaskAPI(w.getTodos()[0]);
   const t = posts.filter((p) => /\/tasks$/.test(p.url)).map((p) => [p.body.client, p.body.record_id]);
   assert.deepStrictEqual(t, [['Bo Ray', '9'], ['', null]]);
