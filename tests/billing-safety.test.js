@@ -3,7 +3,7 @@
 // before the fix.
 const { test, afterEach } = require('node:test');
 const assert = require('node:assert');
-const { loadApp, resetStorage } = require('./harness');
+const { loadApp, resetStorage, serverSaved } = require('./harness');
 
 const restore = [];
 function stub(w, name, fn) { restore.push([w, name, w[name]]); w[name] = fn; }
@@ -227,6 +227,7 @@ function monthlyApp() {
     Ann: { clientName: 'Ann', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', invoices: inv(1) },
     Ben: { clientName: 'Ben', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', invoices: inv(2) },
   });
+  serverSaved(w);
   w.saveCaseworkersLS([{ id: 'cw1', name: 'Casey', email: 'old@example.com' }]);
   return { w, s };
 }

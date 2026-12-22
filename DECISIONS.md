@@ -120,6 +120,20 @@ already. An unrecognised frequency is shown labelled as written rather than sile
 
 Do not round group totals down, and do not reintroduce a single blended daily figure.
 
+## approval-by-month
+
+Release 9.2, 2026-12. A client had one authorization, so importing a January renewal of 40 hours made a
+missing November bill 40 hours too, and the over-billing check compared it with the same 40. An import
+that starts in a later month now keeps the approval it replaces in `authorization.prior` (inside the same
+stored record, so no migration), and `authForPeriod` picks the one in force for the month being billed.
+With none, the month is not generated and its draft is held. Changing the date by hand asks whether it is
+a renewal or a correction, because a corrected typo must not leave a false approval behind. Renewals
+imported before 9.2 have no earlier approval on file.
+
+Drafts are also held when the Medicaid ID they print is not the client's, and when their rate is not the
+one in Settings, unless the owner accepts that rate for that month. Only drafts are checked; a Submitted
+or Paid invoice still prints exactly what was sent.
+
 ## authorization-totals-disagree
 
 A DHS-1210-A packet can state the approved monthly total twice and the figures can differ. One real
