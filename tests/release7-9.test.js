@@ -98,7 +98,7 @@ test('"Not the same" skips the client, writes nothing more, and the summary name
   await importFile(w, { clients: { 'Ann Lee': { clientName: 'Ann Lee' } } }, () => done);
   assert.strictEqual(calls.length, 1);
   const sum = shown[shown.length - 1];
-  assert.match(sum, /not the same person as the client here with that name: Ann Lee/);
+  assert.match(sum, /Skipped, as you chose: Ann Lee/);
   assert.match(sum, /^Imported 0 of 1 client\./);
   assert.match(sum, /Nothing was written to the database\./);
 });

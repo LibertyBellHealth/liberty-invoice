@@ -100,6 +100,7 @@ function server(w) {
       c.invoices.push({ id, billing_period: body.billing_period, status: body.status, invoice_data: body.invoice_data, saved_at: new Date().toISOString(), row_version_hex: 'aa' });
       return Promise.resolve(res({ id, row_version: 'aa' }));
     }
+    if (method === 'PATCH') return Promise.resolve(res({ id: 80, row_version: 'ab' }));
     return Promise.resolve(res(method === 'GET' ? [] : {}));
   });
   return db;
@@ -174,7 +175,7 @@ test('an invoice status change on one twin from the all-invoices list leaves the
   ok(); await tick(80);
   const st = (k) => w.getClients()[k].invoices[0].status;
   eq([st('c8'), st('c7')], ['paid', 'draft']);
-  eq(db.posts.filter((p) => /\/invoices$/.test(p.url)).map((p) => p.body.id + ':' + p.body.homecare_client_id), ['80:8']);
+  eq(db.posts.filter((p) => p.method !== 'GET').map((p) => p.method + p.url), ['PATCH/invoices/80/status']);
 });
 
 test('a rename elsewhere is reported for the open client, never for its namesake', async () => {

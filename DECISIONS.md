@@ -343,14 +343,32 @@ stays as a names-in/names-out wrapper for older callers and tests.
 
 ## restore-by-id
 
-Release 7.9, 2026-12. A restore never decides that two records are one person because the names
-match. The server matches by id only: `target_id` (the owner's answer), else `client.id`. The browser
-sends a backup's ids only when the backup's `_apiBase` is this database; older backups have no marker,
-and ids from another database would name someone else. A backup client that matches no id but shares a
-name with a client here comes back as 409 `same_name` with the candidates (date of birth, Medicaid ID,
-city), nothing written, and the owner is asked per client. A masked SSN is filled only from the client
-with the same id. `create_new` exists on the server for when names may repeat (7.15); the browser does
-not offer it while the one-client-per-name index is on.
+Release 7.9, extended in 9.5, 2026-12. A restore never decides that two records are one person because
+the names match. A client id means something only in the database it came from, and a rebuilt database
+hands the same numbers to other people, so the database has a name of its own (settings key
+`database_id`, made once by the server) and a backup records it. The server matches in this order: the
+owner's answer; a client restored earlier from the same record (`restore_key`, kept as the client's
+create key, so repeating a restore into a rebuilt database adds nobody twice); the backup's id, if the
+database is the same and the Medicaid ID and birth date don't both say otherwise; one client with the
+same name and Medicaid ID. Anything else with a name that is already here is put to the owner: same
+person, a separate client, or skip. Two records of one name in a file are two people: what one became is
+never offered to the next. A file from before 9.5 has no database name; its address stands in for it.
+
+A restore only adds. Supervisors and caregivers go first, then caseworkers, then clients, each with
+`only_if_missing`, so a worker who is already here is not changed, whatever this browser believed.
+Notes are restored with their author and time, and each note here accounts for one in the file ("No
+answer" on Monday and on Tuesday are two). Uploaded files are not in a backup. They are stored under
+the client's id, so a rebuilt database must start with its own storage container, or a client given an
+old number would show someone else's files.
+
+## backup-contents
+
+Release 9.5, 2026-12. The OneDrive backup and the downloaded one are the same file, made by
+`_buildBackupPayload`: everything, dated notes included, with `_manifest` counts. A full backup that
+could not read an SSN or MI Login password it knows is stored is marked: in the file (`_incomplete`), its
+name, the dialog, and again when someone restores it. The weekly backup runs only for the owner, into
+the owner's OneDrive; it is masked but still names clients, and the app does not encrypt it. Encrypting
+it would need a key kept somewhere it can be recovered from, which is not decided.
 
 ## audit-name-rows
 
@@ -435,6 +453,62 @@ clients by key and id (Releases 7.8–7.14).
 
 2026-12. A client's caseworker is found by the linked id (`_clientCaseworker`). The stored name is used
 only for an older client with no working link, and only when exactly one caseworker has that name; two
-caseworkers may share a name. The old `id===X || name===Y` search could return an earlier caseworker
+caseworkers may share a name. A client linked to a caseworker who was deleted has none (9.4): the stored
+name is not used, since it may now match a namesake. The old `id===X || name===Y` search could return an earlier caseworker
 whose name matched over the linked one. `migrate-link-caseworkers.sql` (backend) links name-only clients
 whose name matches one caseworker and lists the rest for a person to pick.
+
+## invoice-delete-drafts-only
+
+Release 9.3, 2026-12. Nobody, the owner included, can delete a Submitted or Paid invoice: it is the billing
+record. One marked by mistake goes back to Draft first, which leaves both steps in the history. The server
+checks the version, refuses while a send is open, and writes the history line itself.
+
+## form-opened-with
+
+Release 9.4, 2026-12. A profile form remembers the record it was filled from. On save, a field this form did
+not change keeps the newer value; a field both people changed is asked about, with both values shown, and
+nothing is saved until the person chooses. The invoice editor does the same with the invoice's contents.
+Its status is left out: sending an invoice changes that, and is no one else's edit.
+
+## create-key
+
+Release 9.4, 2026-12. A new client carries a key made and stored here before the request. A retry after a
+lost answer sends the same key and gets the first row back, so one person is never two. Restoring a client
+someone deleted works the same way and sends the whole record; the old look-up by name is gone.
+
+## screen-lock
+
+Release 9.6, 2026-12. After 45 minutes without a click or key in any tab, the app locks: its data and its
+whole page are removed, and `lhca_locked` stays in the browser so a reload cannot reopen it. Microsoft must
+then ask for the password again (`prompt: login`). The clock is read, not only a timer, so a computer that
+slept past the limit locks on waking. A lock or sign-out in one tab ends the others. Every token comes from
+one remembered account (`_account`), never from whichever account is listed first.
+
+## signing-links
+
+Release 9.6, 2026-12. A signing link goes to the caregiver as they are on file; the server reads the name,
+address and birth date itself and allows one live link per caregiver and document. Correcting the address or
+birth date cancels open links. Before the birth date is right the page names no one and no document. The page
+cannot see whether a document inside its frame was read, so the signer says so, and can open it in a new tab.
+
+## history-after-save
+
+Release 9.7, 2026-12. A history line used to be written when Save was pressed, so a refused or failed save
+still read as done. It now waits with the record and travels inside the save; the server writes it after the
+change is stored and answers `audited`. A server without that field leaves it to the page. A failed save keeps
+its line for the retry; a conflict or a save that changed nothing drops it.
+
+## email-subjects
+
+Release 9.7, 2026-12. A subject shows on a locked phone and in mail logs, so it never holds a client's or
+caregiver's name, Medicaid ID or birth date, nor a document's title in a signing invitation. The app writes the
+MSA-4676 subjects itself, and the composer refuses one that names somebody. The message body may.
+
+## signature-on-invoice
+
+Release 9.7, 2026-12. An invoice records which signature certified it before its PDF is made, so a reprint shows
+the same one. With one signature on file it is used; with more, the owner is asked once per visit. A missing
+choice is never filled in with the first signature on the list.
+Signatures are private to the account that made them: a staff member's copy of an invoice the owner signed
+prints without the signature and says so.

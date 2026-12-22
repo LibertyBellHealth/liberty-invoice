@@ -25,7 +25,7 @@ test('a name-only client finds its caseworker only when one caseworker has that 
   eq(w._clientCaseworker({ worker: ' sam  roe ' }).id, 'c');
   assert.strictEqual(w._clientCaseworker({ worker: 'Pat Lee' }), null);
   assert.strictEqual(w._clientCaseworker({ worker: 'Nobody' }), null);
-  eq(w._clientCaseworker({ caseworkerId: 'gone', worker: 'Sam Roe' }).id, 'c', 'a stale id falls back to a unique name');
+  assert.strictEqual(w._clientCaseworker({ caseworkerId: 'gone', worker: 'Sam Roe' }), null, 'linked to someone deleted: nobody, not a namesake');
 });
 
 test('billing, invoices and forms use the linked caseworker', () => {

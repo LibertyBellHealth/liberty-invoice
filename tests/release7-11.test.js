@@ -139,7 +139,7 @@ test('bulk status change touches only the ticked twin', async () => {
   await tick();
   eq([raw(w).c7.clientStatus, raw(w).c8.clientStatus], ['active', 'lost']);
   eq(s.saves.map((x) => x.id + ':' + x.status), ['8:lost']);
-  eq(s.audits.map((a) => a.id), [8]);
+  eq([w._auditLines('c:c8').length, w._auditLines('c:c7').length], [1, 0]);
 });
 
 test('bulk Mark Active names a twin without authorization by name', () => {

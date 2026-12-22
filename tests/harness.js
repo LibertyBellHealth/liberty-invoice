@@ -58,6 +58,10 @@ function loadApp() {
   // Most suites act as the owner, who alone may bill. Owner-only tests set this back to false.
   window.isInvoiceAdmin = () => true;
   // The monthly send re-reads the server first; suites that test that refresh replace this.
+  // A backup or restore first reloads everything; most tests have no server.
+  window._realRefreshForBackup = window._refreshForBackup;
+  window._refreshForBackup = async () => [];
+  window._realRefreshBillingData = window._refreshBillingData;
   window._refreshBillingData = async () => true;
   // Email Worker asks who it is going to; suites that test that question put the real one back.
   window._realConfirmInvoiceTo = window._confirmInvoiceTo;
@@ -126,6 +130,7 @@ function resetStorage(win) {
   win._clientCacheOk = null;
   // A wiped store is a fresh browser: no client is open.
   try { win.eval('_activeKey = null;'); } catch (e) {}
+  try { win.eval('_formOpen = {}; _saveFails = {}; _afterSave = {}; _invForm = null; _saveStatusEl = null; unsavedChanges = false; _databaseId = ""; _restoreRunning = false; _taskMade = Object.create(null); _taskSaveChain = Object.create(null); _auditWaiting = {}; _pickedSig = ""; _apiEverOk = false;'); } catch (e) {}
   // loadApp() caches ONE window, so module-scope state survives between tests. The SSN overlays are
   // the dangerous ones: a value cached by an earlier test reappears through getProfiles/getCaregivers
   // and can make a later test pass for the wrong reason (this masked two vacuous tests).

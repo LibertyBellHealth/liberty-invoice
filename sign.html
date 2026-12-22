@@ -64,7 +64,7 @@
   <div id="dobCard" class="hidden">
     <div class="card">
       <h1>Verify your identity</h1>
-      <div class="meta">Hi <span id="dobRecipient"></span> — to view <b id="dobDocName"></b>, please confirm your date of birth on file.</div>
+      <div class="meta">Liberty Home Care sent you a document to sign. To view it, please confirm your date of birth on file.</div>
       <label for="dobInput">Date of Birth</label>
       <input type="date" id="dobInput" max="2025-12-31">
       <div id="dobError" class="alert err hidden" style="margin:12px 0"></div>
@@ -82,7 +82,7 @@
       <div class="meta" id="docMeta"></div>
       <div class="doc-frame-wrap">
         <iframe id="docFrame" class="doc-frame" title="Document to sign"></iframe>
-        <div class="scroll-hint" id="scrollHint">📜 Please scroll through the entire document — the Sign button will activate once you reach the end.</div>
+        <div class="scroll-hint">Please read the whole document before you sign. If it does not show above, or only the first page does, <a id="docOpen" href="#" target="_blank" rel="noopener">open the document in a new tab</a>.</div>
       </div>
     </div>
 
@@ -115,9 +115,13 @@
       </div>
 
       <div class="check-row">
+        <input type="checkbox" id="readBox">
+        <label for="readBox" style="font-weight:400;margin:0">I was able to open the document and I have read all of it.</label>
+      </div>
+      <div class="check-row">
         <input type="checkbox" id="agreeBox">
         <label for="agreeBox" style="font-weight:400;margin:0">
-          <b>I have read and agree</b> to the document shown above. I understand that my electronic signature is the legal equivalent of a handwritten signature, and that this signing event will be recorded with my IP address, the date and time, and a tamper-evident hash of the signed document.
+          <b>I agree</b> to the document shown above. I understand that my electronic signature is the legal equivalent of a handwritten signature, and that this signing event will be recorded with my IP address, the date and time, and a tamper-evident hash of the signed document.
         </label>
       </div>
 
@@ -133,7 +137,7 @@
     <div class="card">
       <div class="alert ok">
         <b>✓ Signed successfully.</b>
-        A copy has been emailed to <span id="successEmail"></span>.
+        <span id="successMail"></span>
       </div>
       <div style="margin-top:14px;text-align:center">
         <a id="dlLink" class="btn btn-primary" href="#" target="_blank" rel="noopener">Download Your Copy</a>
@@ -171,11 +175,15 @@ var _verifiedDob = '';   // in-memory only; re-sent at completion so identity is
 var requestData = null;
 var documentData = null; // populated after DOB verification
 var sigMode = 'draw';
-var scrollComplete = false;
 
 function $(id){ return document.getElementById(id); }
 function show(id){ $(id).classList.remove('hidden'); }
 function hide(id){ $(id).classList.add('hidden'); }
+// The link has done its work: a refresh or the next person at this computer cannot reopen it.
+function forgetLink(){
+  token = ''; _verifiedDob = ''; $('dobInput').value = '';
+  try { sessionStorage.removeItem('lhca_sign_t'); } catch (e) {}
+}
 function showError(msg){
   ['loadingCard','dobCard','signCard'].forEach(hide);
   $('errorMsg').textContent = msg || 'Something went wrong.';
@@ -193,11 +201,6 @@ async function init(){
   try {
     // Token in the body, not the URL, so request logs never record it.
     var resp = await fetch(API_BASE + '/signing/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token }) });
-    // A backend without the POST route answers 404 with no JSON error; fall back so links keep working.
-    if (resp.status === 404 || resp.status === 405) {
-      var probe = await resp.clone().json().catch(function(){ return null; });
-      if (!probe || !probe.error) resp = await fetch(API_BASE + '/signing/request?token=' + encodeURIComponent(token));
-    }
     clearInterval(progressTimer);
     $('loadingBar').style.width = '100%';
     if (!resp.ok){
@@ -217,11 +220,10 @@ async function init(){
 function showDobGate(){
   hide('loadingCard');
   if (requestData.alreadySigned){
-    showError('This document has already been signed on ' + new Date(requestData.signedAt).toLocaleString() + '. If you need another copy, contact the sender.');
+    forgetLink();
+    showError('This document has already been signed. If you need another copy, contact the sender.');
     return;
   }
-  $('dobRecipient').textContent = requestData.recipientName || '';
-  $('dobDocName').textContent = (requestData.template && requestData.template.name) || 'this document';
   $('dobAttempts').textContent = (requestData.attemptsRemaining != null ? requestData.attemptsRemaining : 3);
   show('dobCard');
   $('dobInput').focus();
@@ -255,6 +257,8 @@ async function submitDob(){
     }
     // Success
     documentData = data.document;
+    // Older servers name the person before this step; newer ones only now.
+    if (data.recipientName) requestData.recipientName = data.recipientName;
     hide('dobCard');
     showSignPage();
   }catch(e){
@@ -268,47 +272,14 @@ async function submitDob(){
 // ── Step 3: Sign page ────────────────────────────────────────
 function showSignPage(){
   $('docTitle').textContent = documentData.name + (documentData.version ? '  ('+documentData.version+')' : '');
-  $('docMeta').textContent = 'For: '+requestData.recipientName + ' · Expires: '+new Date(requestData.expiresAt).toLocaleDateString();
+  $('docOpen').href = documentData.url;
+  $('docMeta').textContent = 'For: '+(requestData.recipientName || '') + ' · Expires: '+new Date(requestData.expiresAt).toLocaleDateString();
   $('docFrame').src = documentData.url + '#toolbar=1&navpanes=0&view=FitH';
   $('typedName').value = requestData.recipientName || '';
   show('signCard');
   initSigPad();
   hookValidators();
-  hookScrollEnforcement();
   updateSignButton();
-}
-
-// Scroll-to-end enforcement: PDF.js viewers don't expose scroll cross-origin,
-// so we rely on the user scrolling the OUTER page past the iframe + a 12-second
-// minimum dwell time. They can also tick "I scrolled to end" if reading on a
-// device that doesn't fire scroll events on the iframe.
-function hookScrollEnforcement(){
-  var minSeconds = 12;
-  var dwellStart = Date.now();
-  var iframeEl = $('docFrame');
-  var hint = $('scrollHint');
-  function check(){
-    var dwell = (Date.now() - dwellStart) / 1000;
-    var ifrRect = iframeEl.getBoundingClientRect();
-    var viewport = window.innerHeight;
-    // If iframe bottom is in viewport (within 100px), they've reached its bottom
-    var reachedBottom = ifrRect.bottom <= viewport + 100;
-    if (dwell >= minSeconds && reachedBottom){
-      scrollComplete = true;
-      hint.classList.add('done');
-      hint.innerHTML = '✓ Document reviewed — you may now sign below.';
-      window.removeEventListener('scroll', check);
-      updateSignButton();
-    } else if (dwell < minSeconds){
-      hint.innerHTML = '📜 Please scroll through the entire document. ('+Math.max(0, minSeconds - Math.floor(dwell))+'s minimum)';
-    } else {
-      hint.innerHTML = '📜 Almost there — scroll until the document is fully visible.';
-    }
-  }
-  window.addEventListener('scroll', check, { passive: true });
-  // Also re-check every second so the timer counts down even without scrolling
-  var timer = setInterval(function(){ if (scrollComplete) clearInterval(timer); else check(); }, 1000);
-  check();
 }
 
 // ── Signature pad ────────────────────────────────────────────
@@ -358,7 +329,7 @@ function updateTypedPreview(){
   $('typedPreview').textContent = $('typedName').value || ' ';
 }
 function hookValidators(){
-  ['typedName','agreeBox'].forEach(function(id){ $(id).addEventListener('input', updateSignButton); $(id).addEventListener('change', updateSignButton); });
+  ['typedName','readBox','agreeBox'].forEach(function(id){ $(id).addEventListener('input', updateSignButton); $(id).addEventListener('change', updateSignButton); });
   $('typedName').addEventListener('input', updateTypedPreview);
 }
 
@@ -368,9 +339,9 @@ function hasSignature(){
   return false;
 }
 function updateSignButton(){
-  var ok = scrollComplete && $('agreeBox').checked && ($('typedName').value || '').trim().length > 1 && hasSignature();
+  var ok = $('readBox').checked && $('agreeBox').checked && ($('typedName').value || '').trim().length > 1 && hasSignature();
   $('signBtn').disabled = !ok;
-  if (!scrollComplete) $('signBtn').title = 'Please scroll to the end of the document first.';
+  if (!$('readBox').checked) $('signBtn').title = 'Read the document and check the box first.';
   else if (!$('agreeBox').checked) $('signBtn').title = 'Check the agreement box first.';
   else $('signBtn').title = '';
 }
@@ -414,8 +385,10 @@ async function submitSignature(){
       $('signBtn').textContent = 'Sign Document';
       return;
     }
-    hide('signCard');
-    $('successEmail').textContent = data.recipientEmail || '';
+    hide('signCard'); $('docFrame').src = 'about:blank'; forgetLink();
+    // Signed either way; only promise an email that went out. Older servers don't say.
+    $('successMail').textContent = data.emailed === 'sent' ? 'A copy has been emailed to ' + (data.recipientEmail || 'you') + '.'
+      : 'We could not confirm that a copy was emailed to you. Please download your copy now, before you close this page.';
     $('dlLink').href = data.signedUrl;
     show('successCard');
     window.scrollTo({top:0,behavior:'smooth'});

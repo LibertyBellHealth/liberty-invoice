@@ -207,14 +207,24 @@ migration is verified; it is a temporary limit, not a business rule.
   someone else; Email Worker always uses the client's own caseworker and shows the recipient first; a
   refused or unconfirmed form email is never reported as sent; changing a field back after a save is
   saved; an SSN needs all nine digits; a shared office phone never overrides the caseworker's name.
-- 9.2 🔨 Billing: a draft is held on a wrong Medicaid ID, month, rate or unsaved copy; each month bills the
+- 9.2 ✅ Billing: a draft is held on a wrong Medicaid ID, month, rate or unsaved copy; each month bills the
   approval in force then; "5/2026" and "05/2026" are one month; Create manually keeps the chosen month;
   history cards act on the invoice they show; Paid questions name the client by ID, month and amount.
-- 9.3 Server guards: signing templates and files, invoice deletes and versions, send records, SSN length.
-- 9.4 Saves: overwritten, lost or duplicated changes.
-- 9.5 Backup and restore, starting with the missing dated notes.
-- 9.6 Screen lock and signing.
-- 9.7 Tasks, history accuracy and smaller items.
+- 9.3 🔨 Server guards: every invoice change, delete and send names the version it is about; a send also pins
+  the client and the caseworker's email; only drafts can be deleted; signing templates come only from the
+  template storage; SSNs are whole or refused; only the owner sets the rate. Website first, then the server.
+- 9.4 🔨 Saves: forms ask before replacing someone else's newer value, every failed save stays listed, nothing
+  is announced before the server has it, a retried create is one client, and a delete is about what was seen.
+- 9.5 🔨 Backup and restore: both backups hold the dated notes and say when something could not be read; a
+  restore matches people only on proof, can add a separate same-name client, never changes a record that is
+  here, and reports every failure to the owner; the weekly backup is the owner's only.
+- 9.6 🔨 Screen lock and signing: an idle screen locks fully, survives a reload and needs a new sign-in; one
+  Microsoft account for everything; a signing link follows the caregiver on file, one at a time, and names no
+  one before the date of birth is right.
+- 9.7 🔨 Tasks, history and smaller items: a retried task is one task and a follow-up keeps its first step;
+  history is written only for what was saved, and a staff member's by their id; only Active MDHHS clients are
+  invoiced; the signature is chosen and kept on the invoice; uploads and backups are confirmed whole; email
+  subjects name no one; telemetry sends only listed values. The exact PDF that was sent is still not stored.
 
 ## Risks raised during the work
 

@@ -24,7 +24,7 @@ function app() {
   w.logActivity = () => {}; w.updateStats = () => {}; w.renderOverviewPane = () => {}; w.aiTrack = () => {};
   w.renderInvHistory = () => {};
   w.showAlert = (m) => w.alerts.push(m); w.showToast = (m) => w.toasts.push(m);
-  w.isInvoiceAdmin = () => true;
+  w.isInvoiceAdmin = () => true; w.apiRequest = () => Promise.resolve({ ok: true, status: 200, data: { row_version: 'aa' } });
   w.captureFullInvoice = () => ({ marker: 'FORM' });
   w.saveProfilesLS({
     Ann: { clientName: 'Ann', _dbId: 7, invoices: [{ billingPeriod: '08/2026', status: 'submitted', dbId: 70, savedAt: 's1', data: { marker: 'A' } }] },
@@ -51,26 +51,26 @@ test('_clientRef / _nameNow follow a client through a rename, and know when it i
   assert.strictEqual(w._nameNow('Ann'), 'Ann', 'a plain name still works for older callers');
 });
 
-test('marking Paid: a rename while the dialog is open still marks the same client', () => {
+test('marking Paid: a rename while the dialog is open still marks the same client', async () => {
   const w = app();
   let ok; w.showConfirm = (m, f) => { ok = f; };
   w.setInvoiceStatus('Ann', '08/2026', 'paid');
   swapNames(w);
-  ok();
+  ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(inv(w, 'Ann Lee').status, 'paid');
   assert.strictEqual(inv(w, 'Ann').status, 'submitted', 'whoever has the old name now is untouched');
 });
 
-test('marking Paid for a client deleted while the dialog was open does nothing', () => {
+test('marking Paid for a client deleted while the dialog was open does nothing', async () => {
   const w = app();
   let ok; w.showConfirm = (m, f) => { ok = f; };
   w.setInvoiceStatus('Ann', '08/2026', 'paid');
   const p = w.getProfiles(); delete p.Ann; w.saveProfilesLS(p);
-  ok();
+  ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(inv(w, 'Bo').status, 'submitted');
 });
 
-test('the status list carries the key, so a stale list still reaches the right client', () => {
+test('the status list carries the key, so a stale list still reaches the right client', async () => {
   const w = app();
   let ok; w.showConfirm = (m, f) => { ok = f; };
   const sel = w.document.createElement('select');
@@ -78,7 +78,7 @@ test('the status list carries the key, so a stale list still reaches the right c
   sel.setAttribute('data-client', w._clientRef('Ann')); sel.setAttribute('data-period', '08/2026');
   swapNames(w);   // the list was drawn before the rename
   w.openAllInvoicesModal = () => {};
-  w.changeInvStatusFromList(sel); ok();
+  w.changeInvStatusFromList(sel); ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(inv(w, 'Ann Lee').status, 'paid');
   assert.strictEqual(inv(w, 'Ann').status, 'submitted');
 });
@@ -94,7 +94,8 @@ test('overwriting an invoice: a rename while the dialog is open saves onto the s
   ok();
   assert.strictEqual(inv(w, 'Ann Lee').data.marker, 'FORM');
   assert.strictEqual(inv(w, 'Ann').data.marker, 'B', "Bo's invoice was not overwritten");
-  assert.match(w.audits.join(), /Ann Lee \| Invoice 08\/2026 overwritten/);
+  assert.strictEqual(w._auditLines('i:c7|08/2026').join(), 'Invoice 08/2026 overwritten');
+  assert.strictEqual(w._auditLines('i:c9|08/2026').length, 0);
 });
 
 test('overwriting an invoice for a client deleted meanwhile says so and writes nothing', () => {

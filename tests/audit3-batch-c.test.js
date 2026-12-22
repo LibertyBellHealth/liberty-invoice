@@ -16,23 +16,25 @@ function seed404(w) {
   w._store.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
 }
 
-test('a 404 re-create adopts an existing row instead of duplicating the client', async () => {
+test('a re-create repeated after a lost answer sends the same key, so there is one client', async () => {
   const w = loadApp(); seed404(w);
-  const calls = [];
+  const rows = {}, keys = []; let drop = true;
   w.fetch = (url, opt) => {
-    const method = (opt && opt.method) || 'GET';
-    calls.push(method + ' ' + String(url).replace(/^.*\/api/, ''));
-    if (method === 'POST') return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
-    // the lookup: the earlier create DID land, under a new id
-    return Promise.resolve({ ok: true, status: 200,
-      json: () => Promise.resolve([{ id: 77, client_name: 'Jane Doe', medicaid_id: '5150', dob: '1950-02-03T00:00:00', row_version_hex: 'BEEF' }]) });
+    if (((opt && opt.method) || 'GET') !== 'POST') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve([]) });
+    const b = JSON.parse(opt.body || '{}');
+    if (b.id === 11) return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
+    if (b.id) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ id: b.id, row_version: 'BB' }) });
+    keys.push(b.create_key);
+    const had = !!rows[b.create_key]; rows[b.create_key] = 77;
+    if (drop) { drop = false; return Promise.reject(new Error('lost')); }   // it landed; the answer did not
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ id: 77, row_version: 'BEEF', existing: had }) });
   };
-  await Promise.resolve(w.saveProfileSP('Jane Doe', w.getProfiles()['Jane Doe'], true)).catch(() => {});
+  await w.saveProfileSP('Jane Doe', w.getProfiles()['Jane Doe'], true).catch(() => {});
+  await w.saveProfileSP('Jane Doe', w.getProfiles()['Jane Doe'], true).catch(() => {});
   await new Promise((r) => setTimeout(r, 10));
-  const posts = calls.filter((c) => c.startsWith('POST'));
-  assert.strictEqual(posts.length, 1, 'only the original save should POST — the re-create must adopt: ' + calls.join(' | '));
-  assert.strictEqual(w.getIdMap()['Jane Doe'], 77,
-    'the client must now point at the row that actually exists');
+  assert.strictEqual(keys.length, 2); assert.ok(keys[0]); assert.strictEqual(keys[0], keys[1]);
+  assert.strictEqual(Object.keys(rows).length, 1);
+  assert.strictEqual(w.getIdMap()['Jane Doe'], 77);
 });
 
 test('a 404 re-create still CREATES when the client genuinely is not there', async () => {
@@ -135,7 +137,6 @@ test('a restore pushes supervisors and signatures to the server, not just localS
     signatures: [{ id: 'sig_1', label: 'Owner', data: 'data:image/png;base64,AAA' }],
   });
   await new Promise((r) => setTimeout(r, 30));
-  assert.ok(w.getSupervisors().sup1, 'the supervisor must be restored locally');
   assert.ok(posted.some((p) => /supervisor/i.test(p.url)),
     'the supervisor never reached the DB: ' + posted.map((p) => p.url).join(' | '));
   assert.ok(posted.some((p) => /\/signatures/.test(p.url)),

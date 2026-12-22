@@ -11,8 +11,8 @@ const { loadApp, resetStorage } = require('./harness');
 function app() {
   const w = loadApp();
   resetStorage(w);
-  ['deleteCaregiverAPI','deleteCaseworkerAPI','deleteSupervisorAPI','saveCaregiverAPI',
-   'saveCaseworkerAPI','saveSupervisorAPI','_detachDeletedRoster','logActivity','updateStats',
+  ['saveCaregiverAPI',
+   'saveCaseworkerAPI','saveSupervisorAPI','logActivity','updateStats',
    'clearCgBulkSelect','clearSupBulkSelect','clearCwBulkSelect','showAlert','showToast',
    'refreshSupervisorDropdowns','renderCaseworkerList','renderSupervisorList','renderCaregiverList',
    'renderCaregiverGrid'].forEach((f) => { w[f] = () => {}; });

@@ -64,7 +64,7 @@ test('a full OneDrive backup uploads ciphertext, never the plain SSN', async () 
   w._fetchSsnForBackup = async () => ({ ssns: { 7: '987-65-4321' }, failed: [] });
   w._fetchClientSsnsForBackup = async () => ({ ssns: { c1: '123-45-6789' }, failed: [] });
   let body = null, path = null;
-  w._oneDrivePut = (p, content) => { path = p; body = content; return Promise.resolve({ ok: true, json: () => ({}) }); };
+  w._oneDrivePut = (p, content) => { path = p; body = content; return Promise.resolve({ ok: true, json: () => ({ id: 'f', size: Buffer.byteLength(content) }) }); };
   await w.doBackupToOneDrive(true, true, 'correct horse battery');
   assert.ok(body, 'nothing uploaded');
   assert.ok(/_FULL\.json$/.test(path));
@@ -95,7 +95,7 @@ test('a downloaded full export is the locked file, never plain JSON', async () =
   w.Blob = function (parts) { written = parts.join(''); };
   w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {};
   const realConfirm = w.showConfirm; w.showConfirm = () => {};
-  await w._doExportProfiles(true, { ssns: { c1: '123-45-6789' }, failed: [] }, true, 'correct horse battery');
+  await w._doExportProfiles(true, { clientSsns: { c1: '123-45-6789' }, missing: [] }, 'correct horse battery');
   w.showConfirm = realConfirm;
   assert.ok(written, 'nothing downloaded');
   assert.ok(!written.includes('123-45-6789') && !written.includes('Pat Demo'), 'plain PHI in the downloaded file');

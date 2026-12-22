@@ -219,7 +219,7 @@ function monthlyApp() {
   stub(w, 'validateInvoiceForSend', () => []);
   stub(w, 'loadInvoiceForCapture', async () => {});
   stub(w, 'captureInvoicePDF', async () => 'PDF');
-  stub(w, 'claimInvoiceSend', async (ids) => { s.claimedIds = ids; return { ok: true, attemptId: 'a1' }; });
+  stub(w, 'claimInvoiceSend', async (items) => { s.claimedIds = items.map((x) => x.id); return { ok: true, attemptId: 'a1' }; });
   stub(w, 'recordInvoiceSend', async (a, outcome) => (s.claimedIds || []).map(id => ({ id, status: outcome === 'sent' ? 'submitted' : 'draft', send_state: outcome })));
   stub(w, 'sendMailWithPDF', async (to, subj, body, atts) => { s.sentTo = to; s.atts = atts.map(a => a.clientName); return { ok: true }; });
   const inv = (id) => [{ billingPeriod: '08/2026', status: 'draft', dbId: id, data: {} }];

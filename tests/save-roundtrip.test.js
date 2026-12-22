@@ -172,6 +172,7 @@ test('CLIENT: switching the program AWAY from carrier still clears the carrier d
   host(w, 'infoGrid');
   w.saveProfilesLS({ 'Switcher Client': { clientName: 'Switcher Client', firstName: 'Switcher',
     lastName: 'Client', program: 'carrier', carrier: 'Humana', memberId: 'HUM-55',
+    authorization: { hours: 10, minutes: 0, effectiveDate: '01/01/2025', tasks: [] },   // an Active MDHHS client needs one
     clientStatus: 'active', startDate: '2025-01-01', invoices: [] } });
   w.activeProfileName = 'Switcher Client';
   w.renderInfoPane();
@@ -181,6 +182,18 @@ test('CLIENT: switching the program AWAY from carrier still clears the carrier d
   assert.strictEqual(after.program, 'champs', 'the switch must apply');
   assert.strictEqual(after.carrier, '', 'a real switch away from carrier still clears the stale carrier');
   assert.strictEqual(after.memberId, '');
+});
+
+test('CLIENT: an Active carrier client cannot become MDHHS without an authorization', () => {
+  const w = loadApp(); resetStorage(w); quiet(w); const said = []; w.showAlert = (m) => said.push(String(m));
+  host(w, 'infoGrid');
+  w.saveProfilesLS({ 'Switcher Client': { clientName: 'Switcher Client', firstName: 'Switcher', lastName: 'Client',
+    program: 'carrier', carrier: 'Humana', clientStatus: 'active', startDate: '2025-01-01', invoices: [] } });
+  w.activeProfileName = 'Switcher Client'; w.renderInfoPane();
+  w.document.getElementById('ei-program').value = 'champs';
+  w.saveClientInfo();
+  assert.strictEqual(w.getProfiles()['Switcher Client'].program, 'carrier');
+  assert.match(said.join(), /authorization/i);
 });
 
 test('CAREGIVER: a blank employment type is not silently promoted to Full-Time', () => {
