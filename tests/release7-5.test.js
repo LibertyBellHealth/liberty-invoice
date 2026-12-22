@@ -39,7 +39,8 @@ test('a list click opens the client under their current name, by key', () => {
   rename(w, 'Ann Lee', 'Ann Lee-Smith');
   w.openClient('c7', 'notes');
   w.openClient('Bo Ray');
-  assert.deepStrictEqual(opened, [['Ann Lee-Smith', 'notes'], ['Bo Ray', null]]);
+  assert.deepStrictEqual(opened, [['c7', 'notes'], ['Bo Ray', null]]);   // the key goes through (7.11)
+  assert.strictEqual(w.clientNameOf('c7'), 'Ann Lee-Smith');
 });
 
 test('a client that is gone shows a message instead of opening nothing', () => {
@@ -56,7 +57,7 @@ test('search results open by key', () => {
   const r = w.gsResults('ann').find((x) => x.kind === 'Clients');
   rename(w, 'Ann Lee', 'Ann Lee-Smith');   // renamed while the results were showing
   r.go();
-  assert.deepStrictEqual(opened, ['Ann Lee-Smith']);
+  assert.deepStrictEqual(opened, ['c7']);
 });
 
 test('a client link uses the id from the record, and the router finds the client by it', () => {
@@ -65,7 +66,7 @@ test('a client link uses the id from the record, and the router finds the client
   assert.strictEqual(w.buildClientUrl('Ann Lee'), '#/client/7');
   const opened = []; w.navDetail = (n) => opened.push(n);
   w.location.hash = '#/client/7'; w.routeFromHash();
-  assert.deepStrictEqual(opened, ['Ann Lee']);
+  assert.deepStrictEqual(opened, ['c7']);
 });
 
 test('recently viewed keeps the id, never the name, and shows the current name', () => {

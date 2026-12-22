@@ -32,8 +32,11 @@ function seed(w) {
     { id: 't4', text: 'Later thing', due: '2026-12-30', done: false },
   ]));
   w._profilesCache = null;
+  W = w;
 }
-const names = (arr) => Array.from(arr).sort().join('|');
+// The lists hold store keys (7.11); compare by the names they stand for.
+let W;
+const names = (arr) => Array.from(arr).map((k) => W.clientNameOf(k)).sort().join('|');
 
 test('dashboard: active/onboarding counts and the program split', () => {
   const w = loadApp(); seed(w);

@@ -358,3 +358,12 @@ name's key, since the two always change together otherwise. The name→id map an
 client has. Anything that waits (a dialog, a scan, a fetch) captures the reference first and checks it
 afterwards; the no-stale-record-writes sweep now counts `curClient()` and `_curRef()` as reads of the
 open client.
+
+## lists-by-key
+
+Release 7.11, 2026-12. Lists read `getClients()` (every client by store key), not the name view, and
+carry the key to whatever the row opens. Names are looked up when shown (`clientNameOf`), and
+`_byClientName` sorts keys by name. `navDetail` and `_setActiveClient` take a key or, from older
+callers, a name. Where only free text names a client (the activity feed), a link is made only when
+one client has that name. Exported invoice-PDF folders add the Medicaid ID when two clients share a
+name, so neither overwrites the other.

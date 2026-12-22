@@ -545,9 +545,10 @@ function navHome(){showPage('home');bc([{l:'Clients'}]);document.getElementById(
 //  HASH ROUTER — lets records open in a new tab
 // #/client/<id>, #/caregiver/<id>, #/caseworker/<id>, #/forms, #/tasks, #/caregivers, #/caseworkers,
 // #/settings. Clients route by dbId so the patient NAME never lands in the URL (name only before a save).
+// ref: a client's key (or, from older callers, its name).
 function buildClientUrl(name){
-  var _p=getProfiles()[name], id=(_p&&_p._dbId)||(getIdMap()||{})[name];
-  return '#/client/'+encodeURIComponent(id!=null&&id!==''?id:name);
+  var _p=_recOf(name), id=(_p&&_p._dbId)||_clientIdFor(name);
+  return '#/client/'+encodeURIComponent(id!=null&&id!==''?id:(_nameOfRef(name)||name));
 }
 function buildCaregiverUrl(id){return '#/caregiver/'+encodeURIComponent(id);}
 function buildCaseworkerUrl(id){return '#/caseworker/'+encodeURIComponent(id);}
@@ -668,9 +669,12 @@ function navNewClient(){
   var drop=document.getElementById('nc-worker-drop');if(drop)drop.style.display='none';
   var cgDrop=document.getElementById('nc-caregiver-drop');if(cgDrop)cgDrop.style.display='none';
 }
-function navDetail(name,tab){
-  aiTrack('ClientRecordOpened',{client:name,tab:tab||'info'});
-  activeProfileName=name;var prof=getProfiles()[name];_activeKey=(prof&&prof._key)||null;if(!prof)return;
+// ref: the client's store key, or a name from older callers.
+function navDetail(ref,tab){
+  var _k=Object.prototype.hasOwnProperty.call(getClients(),ref)?ref:_clientKeyFor(ref);
+  var prof=_k?getClients()[_k]:null, name=_k?clientNameOf(_k):ref;
+  aiTrack('ClientRecordOpened',{tab:tab||'info'});
+  activeProfileName=name;_activeKey=_k||null;if(!prof)return;
   if(prof._dbId)_dashRemember('client','c'+prof._dbId);   // the id, never the name (this list is on disk)
   showPage('detail');
   var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
@@ -822,7 +826,7 @@ function renderSidebarClients(){
 
 //  HOME
 function updateStats(){
-  var p=getProfiles(),keys=Object.keys(p),ti=0,outstanding=0;
+  var p=getClients(),keys=Object.keys(p),ti=0,outstanding=0;
   var activeKeys=keys.filter(function(k){return !p[k].clientStatus||p[k].clientStatus==='active';});
   // Only count outstanding invoices for ACTIVE clients (terminated/inactive/lost shouldn't appear in dashboard alerts)
   keys.forEach(function(k){
@@ -877,7 +881,7 @@ function hasBillableAuthorization(prof){
 }
 function renderAttentionPanel(){
   var panel=document.getElementById('attentionPanel');if(!panel)return;
-  var p=getProfiles(),items=[];
+  var p=getClients(),items=[];
   var d=new Date();
   // Flag PREVIOUS month — current month is generated on the 1st of next month, so it's not "missing" yet
   var prev=new Date(d.getFullYear(),d.getMonth()-1,1);
@@ -912,7 +916,8 @@ function dashboardData(today){
   today=today||_dashYmd(0);
   var t=new Date(today+'T12:00:00'); t.setDate(t.getDate()+30);
   var soon=t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2);
-  var p=getProfiles(), cgs=getCaregivers(), cwIds={};
+  // Lists hold store keys: every client counts, a same-name pair as two.
+  var p=getClients(), cgs=getCaregivers(), cwIds={};
   (getCaseworkers()||[]).forEach(function(c){cwIds[c.id]=1;});
   var d={active:[],champs:0,carrier:0,onboarding:[],reassessSoon:[],reassessOverdue:[],authSoon:[],
     authExpired:[],authMissing:[],noCaregiver:[],noCaseworker:[],renewals:[]};
@@ -930,13 +935,13 @@ function dashboardData(today){
       if(!ca||!ca.startDate){d.authMissing.push(k);return;}
       if(!ca.endDate)return;
       if(ca.endDate<today)d.authExpired.push(k);
-      else{ if(ca.endDate<=soon)d.authSoon.push(k); d.renewals.push({name:k,date:ca.endDate,kind:'Authorization ends'}); }
+      else{ if(ca.endDate<=soon)d.authSoon.push(k); d.renewals.push({name:clientNameOf(k),key:k,date:ca.endDate,kind:'Authorization ends'}); }
     } else {
       if(!hasAuthorization(c)){d.authMissing.push(k);return;}
       var r=_mdyToYmd((c.authorization||{}).reassessDate||'');
       if(!r)return;
       if(r<today)d.reassessOverdue.push(k);
-      else{ if(r<=soon)d.reassessSoon.push(k); d.renewals.push({name:k,date:r,kind:'Reassessment'}); }
+      else{ if(r<=soon)d.reassessSoon.push(k); d.renewals.push({name:clientNameOf(k),key:k,date:r,kind:'Reassessment'}); }
     }
   });
   d.renewals.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0;});
@@ -968,12 +973,12 @@ function _dashRemember(type,id){
   renderSidebarClients();
 }
 function _dashRecent(){
-  var out=[], p=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers()||[];
+  var out=[], p=getClients(), cgs=getCaregivers(), cws=getCaseworkers()||[];
   var list=[]; try{list=JSON.parse(localStorage.getItem('lhca_recent')||'[]');}catch(e){}
   list.forEach(function(x){
     if(x.t==='client'){
-      var c=null, cn=null; for(var n in p){ if(p[n]&&p[n]._key===x.id){ c=p[n]; cn=n; break; } }
-      if(c)out.push({label:cn,kind:'Client',key:x.id,href:'#/client/'+encodeURIComponent(c._dbId)});
+      var c=Object.prototype.hasOwnProperty.call(p,x.id)?p[x.id]:null;
+      if(c)out.push({label:clientNameOf(x.id),kind:'Client',key:x.id,href:'#/client/'+encodeURIComponent(c._dbId)});
     }
     else if(x.t==='caregiver'&&cgs[x.id])out.push({label:cgs[x.id].name||'Caregiver',kind:'Caregiver',href:buildCaregiverUrl(x.id)});
     else if(x.t==='caseworker'){var c=cws.find(function(w){return w.id===x.id;});if(c)out.push({label:c.name||'Caseworker',kind:'Caseworker',href:buildCaseworkerUrl(x.id)});}
@@ -997,8 +1002,8 @@ function upcomingBirthdays(today,days){
         note:optOut?'Opted out':(okEmail(email)?'':'No email on file')}); return; }
     }
   }
-  var p=getProfiles(); Object.keys(p).forEach(function(k){var c=p[k];
-    if((c.clientStatus||'active')==='active')add('Client',k,k,c.dob,c.clientEmail,c.noBirthdayEmail);});
+  var p=getClients(); Object.keys(p).forEach(function(k){var c=p[k];
+    if((c.clientStatus||'active')==='active')add('Client',k,clientNameOf(k),c.dob,c.clientEmail,c.noBirthdayEmail);});
   var cgs=getCaregivers(); Object.keys(cgs).forEach(function(id){var g=cgs[id];
     if((g.status||'active')==='active')add('Caregiver',id,g.name||'Caregiver',g.dob,g.email,g.noBirthdayEmail);});
   return out.sort(function(a,b){return a.days-b.days||String(a.name).localeCompare(String(b.name));});
@@ -1048,7 +1053,7 @@ function renderDashboard(){
   var ren=d.renewals.slice(0,6);
   var renHtml=ren.length?ren.map(function(r){
     var n=_daysUntil(String(r.date).slice(0,10),today);
-    return '<a class="dash-row dash-link" href="'+esc(buildClientUrl(r.name))+'"><span class="dash-av">'+esc(_initials(r.name))+'</span>'+
+    return '<a class="dash-row dash-link" href="'+esc(buildClientUrl(r.key||r.name))+'"><span class="dash-av">'+esc(_initials(r.name))+'</span>'+
       '<span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span><span class="dash-row-sub">'+esc(r.kind==='Reassessment'?'MDHHS · Reassessment':'Managed care · Authorization ends')+'</span></span>'+
       '<span class="dash-due"><b>'+_dashMdy(r.date)+'</b>'+(n<0?'<span class="late">'+(-n)+' days ago</span>':n+' day'+(n===1?'':'s'))+'</span></a>';
   }).join(''):'<div class="dash-empty">No upcoming reassessments or authorization end dates.</div>';
@@ -1113,11 +1118,11 @@ function dashQuick(kind){
 // ── Top bar: global search and the + New menu ──
 function gsResults(q){
   q=String(q||'').trim().toLowerCase(); if(q.length<2)return [];
-  var out=[], p=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers()||[], sups=getSupervisors();
+  var out=[], p=getClients(), cgs=getCaregivers(), cws=getCaseworkers()||[], sups=getSupervisors();
   var hit=function(){for(var i=0;i<arguments.length;i++){var v=arguments[i];if(v&&String(v).toLowerCase().indexOf(q)>=0)return true;}return false;};
-  Object.keys(p).forEach(function(n){var c=p[n];
+  Object.keys(p).forEach(function(key){var c=p[key], n=clientNameOf(key);
     if(hit(n,c.nickname,c.medicaidId,c.clientEmail)||_phoneMatch(c.phone,q)||_phoneMatch(c.homePhone,q))
-      out.push({kind:'Clients',label:n,meta:c.medicaidId||'',go:function(){openClient(c._key||n);}});});
+      out.push({kind:'Clients',label:n,meta:c.medicaidId||'',go:function(){openClient(key);}});});
   Object.keys(cgs).forEach(function(id){var g=cgs[id];
     if(hit(g.name,g.email)||_phoneMatch(g.phone,q))out.push({kind:'Caregivers',label:g.name||'Caregiver',meta:fmtPhone(g.phone||''),go:function(){openCgDetail(id);}});});
   cws.forEach(function(w){
@@ -1226,7 +1231,7 @@ function _clientSortCompare(a,b,profiles,cgs,cwsArr){
     if(k==='lastInvoice'){var inv=(p.invoices||[])[0];return inv?new Date(inv.savedAt).getTime():0;}
     return 0;
   }
-  var va=val(key,pa,a),vb=val(key,pb,b);
+  var va=val(key,pa,_nameOfRef(a)),vb=val(key,pb,_nameOfRef(b));
   if(typeof va==='string'){return va.localeCompare(vb)*dir;}
   return (va<vb?-1:va>vb?1:0)*dir;
 }
@@ -1289,7 +1294,8 @@ function clientPageSizeChange(){
 }
 function goToClientPage(n){_clientPage=n;renderClientTable();}
 function renderClientTable(forceStatus){
-  var profiles=getProfiles();
+  // Every client by store key, so a same-name pair shows as two rows.
+  var profiles=getClients();
   var q=((document.getElementById('clientSearch')?document.getElementById('clientSearch').value:'')||'').toLowerCase();
   var filterStatus=forceStatus||(document.getElementById('filterStatus')?document.getElementById('filterStatus').value:'active');
   var filterCg=(document.getElementById('filterCaregiver')&&document.getElementById('filterCaregiver').value)||'';
@@ -1301,7 +1307,7 @@ function renderClientTable(forceStatus){
     var st=profiles[k].clientStatus||'active';
     // Archived clients only show when asked for; "All" means all working statuses.
     var matchStatus=filterStatus==='all'?st!=='archived':st===filterStatus;
-    var matchQ=!q||k.toLowerCase().includes(q)||(profiles[k].medicaidId||'').toLowerCase().includes(q)||_phoneMatch(profiles[k].phone,q)||_phoneMatch(profiles[k].homePhone,q)||(profiles[k].clientEmail||'').toLowerCase().includes(q);
+    var matchQ=!q||String(clientNameOf(k)||'').toLowerCase().includes(q)||(profiles[k].medicaidId||'').toLowerCase().includes(q)||_phoneMatch(profiles[k].phone,q)||_phoneMatch(profiles[k].homePhone,q)||(profiles[k].clientEmail||'').toLowerCase().includes(q);
     if(_clientPreset)return !!_clientPreset.keys[k]&&matchQ;
     var matchCg=!filterCg||profiles[k].caregiverId===filterCg;
     return matchStatus&&matchQ&&matchCg;
@@ -1353,8 +1359,8 @@ function renderClientTable(forceStatus){
   if(!tbody)return;tbody.innerHTML='';
   if(!keys.length){if(empty)empty.style.display='block';if(tbody)tbody.innerHTML='';return;}
   if(empty)empty.style.display='none';
-  visibleKeys.forEach(function(name){
-    var prof=profiles[name];
+  visibleKeys.forEach(function(key){
+    var prof=profiles[key], name=clientNameOf(key);
     var st=prof.clientStatus||'active';
     var stLabel=st==='inactive'?'In Progress':st.charAt(0).toUpperCase()+st.slice(1);
     var cgName=prof.caregiverId&&cgs[prof.caregiverId]?cgs[prof.caregiverId].name:'—';
@@ -1364,11 +1370,11 @@ function renderClientTable(forceStatus){
     var phone=fmtPhone(prof.phone)||'—';
     var invs=prof.invoices||[];
     var lastInv=invs.length?invs[0].billingPeriod:'—';
-    var checked=bulkSelected[name]?'checked':'';
+    var checked=bulkSelected[key]?'checked':'';
     var tr=document.createElement('tr');
-    var hrefCl=buildClientUrl(name);
+    var hrefCl=buildClientUrl(key);
     tr.innerHTML=
-      '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" '+checked+' onchange="toggleBulkClient(\''+escJsAttr(name)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
+      '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" '+checked+' onchange="toggleBulkClient(\''+escJsAttr(key)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
       '<td><a href="'+hrefCl+'" class="link-plain ct-namecell" onclick="return navClick(event,this.getAttribute(\'href\'))"><span class="ct-av" aria-hidden="true">'+esc(_initials(name))+'</span><span class="ct-namebox"><div class="ct-name">'+esc(name)+(prof.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(prof.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(prof.medicaidId||'No Medicaid ID')+' '+_programBadge(prof)+'</div></span></a></td>'+
       '<td><span class="status-inline st-pill st-'+cssToken(st)+'"><span class="status-dot '+cssToken(st)+'"></span>'+esc(stLabel)+'</span></td>'+
       '<td style="color:var(--text-muted);font-size:12px;">'+esc(phone)+'</td>'+
@@ -1378,7 +1384,7 @@ function renderClientTable(forceStatus){
       '<td style="font-size:12px;color:var(--text-muted);">'+esc(lastInv)+'</td>';
     tr.addEventListener('click',function(e){
       if(e.target.closest('a')||e.target.tagName==='BUTTON'||e.target.tagName==='INPUT')return;
-      openClient(prof._key||name);
+      openClient(key);
     });
     tbody.appendChild(tr);
   });
@@ -1417,10 +1423,9 @@ function bulkSetClientStatus(status){
   // Bulk "Mark Active" enforces the same rule as saveClientInfo/createClient: no Active CHAMPS client
   // without a DHS-1210, or invoice generation picks up an unauthorized client.
   if(status==='active'){
-    var _p0=getProfiles();
     var _blocked=Object.keys(bulkSelected).filter(function(n){
-      var pr=_p0[n]; return pr && pr.program!=='carrier' && !hasAuthorization(pr);
-    });
+      var pr=_recOf(n); return pr && pr.program!=='carrier' && !hasAuthorization(pr);
+    }).map(function(n){ return _nameOfRef(n); });
     if(_blocked.length){
       showAlert('These clients have no DHS-1210 authorization on file, so they can’t be set Active:\n\n• '+
         _blocked.slice(0,10).join('\n• ')+(_blocked.length>10?('\n• …and '+(_blocked.length-10)+' more'):'')+
@@ -1428,16 +1433,18 @@ function bulkSetClientStatus(status){
       return;
     }
   }
-  var names=Object.keys(bulkSelected);if(!names.length)return;
-  var p=getProfiles(),changed=0,thunks=[];
-  names.forEach(function(name){
-    if(!p[name])return;
-    p[name].clientStatus=status;
-    addAuditEntry(name,'Client status changed to '+status+' (bulk action)');
-    var th=function(){return saveProfileSP(name,p[name],true);}; th._label=name; thunks.push(th);
+  // bulkSelected holds store keys.
+  var refs=Object.keys(bulkSelected);if(!refs.length)return;
+  var changed=0,thunks=[];
+  refs.forEach(function(ref){
+    var rec=_recOf(ref); if(!rec)return;
+    var name=_nameOfRef(ref);
+    rec.clientStatus=status;
+    _auditClientRef(ref,'Client status changed to '+status+' (bulk action)');
+    var th=function(){var r=_recOf(ref);return r?saveProfileSP(_nameOfRef(ref),r,true):Promise.resolve();}; th._label=name; thunks.push(th);
     changed++;
   });
-  saveProfilesLS(p);
+  saveClients(getClients());
   clearBulkSelect();updateStats();renderClientTable();renderSidebarClients();
   // The summary waits for the server, so it never reports a change that failed (ENGINEERING-RULES.md #12).
   batchSaveWithSummary('Status update', thunks).then(function(res){
@@ -1448,10 +1455,11 @@ function bulkSetClientStatus(status){
   });
 }
 function bulkDelete(){
-  var names=Object.keys(bulkSelected);if(!names.length)return;
-  var p0=getProfiles();
-  var kept=names.filter(function(n){return clientHasInvoiceHistory(p0[n]);});
-  names=names.filter(function(n){return p0[n]&&!clientHasInvoiceHistory(p0[n]);});
+  // bulkSelected holds store keys; names are only for the messages.
+  var refs=Object.keys(bulkSelected);if(!refs.length)return;
+  var kept=refs.filter(function(n){return clientHasInvoiceHistory(_recOf(n));}).map(function(n){return _nameOfRef(n);});
+  refs=refs.filter(function(n){return _recOf(n)&&!clientHasInvoiceHistory(_recOf(n));});
+  var names=refs.map(function(n){return _nameOfRef(n);});
   var keptNote=kept.length?('\n\nNot deleted (they have sent or paid invoices; archive them instead):\n'+kept.slice(0,5).map(function(n){return '• '+n;}).join('\n')+(kept.length>5?'\n• …and '+(kept.length-5)+' more':'')):'';
   if(!names.length){showAlert('None of the selected clients can be deleted: each has invoices that were sent or paid. Archive them instead (Set status → Archived).'+keptNote,{title:'Nothing deleted'});return;}
   var preview=names.slice(0,5).map(function(n){return '• '+n;}).join('\n')+(names.length>5?'\n• …and '+(names.length-5)+' more':'');
@@ -1459,14 +1467,15 @@ function bulkDelete(){
     'Delete '+names.length+' client'+(names.length>1?'s':'')+' and ALL their data (draft invoices, notes, audit log)?\n\n'+preview+'\n\nThis cannot be undone.'+keptNote,
     async function(){
       var deleted=[], failed=[];
-      for(var i=0;i<names.length;i++){
-        var r=await deleteClientOnServer(names[i]);
+      for(var i=0;i<refs.length;i++){
+        if(!_recOf(refs[i]))continue;   // deleted elsewhere while the dialog was open
+        var r=await deleteClientOnServer(refs[i]);
         if(r.stale)return;
-        if(r.ok){_forgetDeletedClient(names[i]);deleted.push(names[i]);}
+        if(r.ok){_forgetDeletedClient(refs[i]);deleted.push(names[i]);}
         else failed.push(names[i]+' ('+(r.conflict&&r.data&&r.data.hasInvoiceHistory?'has sent or paid invoices':(r.error||'no answer'))+')');
       }
       if(deleted.length)logActivity('delete','Bulk delete: '+deleted.length+' client'+(deleted.length!==1?'s':'')+' removed');
-      if(activeProfileName && !getProfiles()[activeProfileName]){activeProfileName=null;_activeKey=null;}
+      if(activeProfileName && !curClient()){activeProfileName=null;_activeKey=null;}
       clearBulkSelect();updateStats();renderSidebarClients();if(typeof renderClientTable==='function')renderClientTable();
       showAlert(deleted.length+' client'+(deleted.length!==1?'s':'')+' deleted.'+
         (failed.length?'\n\nNot deleted:\n• '+failed.join('\n• '):''),{title:failed.length?'Some clients were not deleted':'Deleted',danger:!!failed.length});
@@ -4507,7 +4516,7 @@ function renderCaregiverGrid(){
   var cgs=getCaregivers();
   var q=(document.getElementById('cgSearch')?document.getElementById('cgSearch').value:'').toLowerCase();
   var filterStatus=(document.getElementById('cgFilterStatus')&&document.getElementById('cgFilterStatus').value)||'active';
-  var profiles=getProfiles();
+  var profiles=getClients();   // every client by key: a same-name pair counts as two
 
   var allIds=Object.keys(cgs);
   var ids=allIds.filter(function(id){
@@ -5089,7 +5098,7 @@ function renderCgOverviewPane(){
   var cg=getCaregivers()[activeCgId];
   var pane=document.getElementById('cgpane-overview');
   if(!cg||!pane)return;
-  var profiles=getProfiles();
+  var profiles=getClients();   // every client by key: a same-name pair counts as two
   // Active assignments only — terminated clients shouldn't count toward caregiver's current workload
   var assigned=Object.keys(profiles).filter(function(k){return profiles[k].caregiverId===activeCgId && (profiles[k].clientStatus||'active')==='active';});
   var addrStr=(cg.street||cg.address||'').trim();
@@ -5302,13 +5311,13 @@ function saveCgInfoPane(){
 function renderCgClientsPane(){
   if(!activeCgId)return;
   var c=document.getElementById('cgClientsContent');
-  var profiles=getProfiles();
+  var profiles=getClients();   // every client by key: a same-name pair counts as two
   // Active clients only — keeps the caregiver's current workload view clean
   var assigned=Object.keys(profiles).filter(function(k){return profiles[k].caregiverId===activeCgId && (profiles[k].clientStatus||'active')==='active';});
   if(!assigned.length){c.innerHTML='<div class="empty-state"><h3>No clients assigned</h3><p style="font-size:13px;">Assign this caregiver from the client\'s Profile tab.</p></div>';return;}
   c.innerHTML='';
-  assigned.forEach(function(name){
-    var prof=profiles[name];
+  assigned.forEach(function(key){
+    var prof=profiles[key], name=clientNameOf(key)||'';
     var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
     var row=document.createElement('div');
     row.style.cssText='display:flex;align-items:center;gap:12px;padding:11px 14px;background:#fff;border:1px solid #DDDDDD;border-radius:8px;margin-bottom:8px;cursor:pointer;transition:border-color 0.15s;max-width:500px;';
@@ -5321,7 +5330,7 @@ function renderCgClientsPane(){
       '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
     row.addEventListener('mouseenter',function(){this.style.borderColor='#DDDDDD';});
     row.addEventListener('mouseleave',function(){this.style.borderColor='#DDDDDD';});
-    row.addEventListener('click',function(){openClient(prof._key||name);});
+    row.addEventListener('click',function(){openClient(key);});
     c.appendChild(row);
   });
 }
@@ -5941,11 +5950,10 @@ function renderActivityFeed(){
   log.slice(0,10).forEach(function(e){
     var item=document.createElement('div');item.className='af-item';
     // Try to extract client name from activity text for navigation
-    var clientLink='';
-    var profiles=getProfiles();
-    Object.keys(profiles).forEach(function(name){
-      if(e.text.indexOf(name)!==-1&&!clientLink)clientLink=name;
-    });
+    // The text names the client; link only a name a single client has, never a guess between namesakes.
+    var clientLink='', all=getClients(), seen={};
+    Object.keys(all).forEach(function(k){ var n=clientNameOf(k); if(n&&e.text.indexOf(n)!==-1)(seen[n]=seen[n]||[]).push(k); });
+    Object.keys(seen).some(function(n){ if(seen[n].length===1){clientLink=seen[n][0];return true;} return false; });
     var clickable=clientLink&&(e.type==='invoice'||e.type==='edit'||e.type==='status'||e.type==='client');
     item.style.cssText=clickable?'cursor:pointer;':'';
     item.innerHTML='<span class="af-icon">'+(icons[e.type]||'')+'</span>'+
@@ -5984,10 +5992,7 @@ function _clientIdFor(name){
   return id?Number(id):null;
 }
 function _clientNameById(id){
-  if(id===null||id===undefined||id==='')return null;
-  var all=getProfiles();
-  for(var k in all){ if(all[k]&&String(all[k]._dbId)===String(id))return k; }
-  return null;
+  var k=_clientKeyById(id); return k?clientNameOf(k):null;
 }
 // who: a client's name, or a caregiver's/caseworker's with opt 'staff'. A client's row also carries the
 // client's id (opt may give it), so the history stays together through a rename.
@@ -6612,10 +6617,10 @@ function sendGraphEmail(){
 }
 function renderReports(){
   var c=document.getElementById('reportsContent');if(!c)return;c.innerHTML='';
-  var profiles=getProfiles(),allInvoices=[];
-  Object.keys(profiles).forEach(function(name){
-    (profiles[name].invoices||[]).forEach(function(inv){
-      allInvoices.push({client:name,inv:inv});
+  var profiles=getClients(),allInvoices=[];   // by key: namesakes are separate rows
+  Object.keys(profiles).forEach(function(key){
+    (profiles[key].invoices||[]).forEach(function(inv){
+      allInvoices.push({client:clientNameOf(key),key:key,inv:inv});
     });
   });
   var statusCounts={draft:0,submitted:0,paid:0};
@@ -6633,16 +6638,16 @@ function renderReports(){
     '<tr class="total-row"><td>Total</td><td>'+allInvoices.length+'</td><td></td></tr></tbody></table>';
   c.appendChild(s1);
   var s2=document.createElement('div');s2.className='report-section';
-  var clientRows=Object.keys(profiles).map(function(name){
-    var invs=profiles[name].invoices||[];
+  var clientRows=Object.keys(profiles).map(function(key){
+    var invs=profiles[key].invoices||[], name=clientNameOf(key)||'';
     var paid=invs.filter(function(i){return i.status==='paid';}).length;
     var open=invs.filter(function(i){return !i.status||i.status!=='paid';}).length;
-    return {name:name,total:invs.length,paid:paid,open:open};
+    return {key:key,name:name,total:invs.length,paid:paid,open:open};
   }).sort(function(a,b){return b.total-a.total;});
   s2.innerHTML='<h3>Per-Client Invoice Breakdown</h3>'+
     (clientRows.length?'<table class="report-table"><thead><tr><th>Client</th><th>Total</th><th>Paid</th><th>Open</th></tr></thead><tbody>'+
     clientRows.map(function(r){
-      return '<tr><td style="cursor:pointer;color:#55232C;" onclick="openClient(\''+escJsAttr(_clientKeyFor(r.name)||r.name)+'\')">'+esc(r.name)+'</td><td>'+r.total+'</td>'+
+      return '<tr><td style="cursor:pointer;color:#55232C;" onclick="openClient(\''+escJsAttr(r.key)+'\')">'+esc(r.name)+'</td><td>'+r.total+'</td>'+
         '<td style="color:#166534;font-weight:600;">'+r.paid+'</td><td style="color:'+(r.open?'#92400E':'#767676')+';font-weight:600;">'+r.open+'</td></tr>';
     }).join('')+'</tbody></table>':'<div style="color:#5B5B5B;font-size:13px;">No client data yet.</div>');
   c.appendChild(s2);
@@ -6691,7 +6696,7 @@ function renderReports(){
   updateMissingReport();
 }
 function updateMissingReport(useCustom){
-  var profiles=getProfiles(),allClients=Object.keys(profiles);
+  var profiles=getClients(),allClients=Object.keys(profiles).sort(_byClientName);   // by key: namesakes listed apart
   var period=useCustom?document.getElementById('missingPeriodCustom').value.trim():document.getElementById('missingPeriodSelect').value;
   if(!period||period.length<7)return;
   var missing=allClients.filter(function(name){
@@ -6701,10 +6706,11 @@ function updateMissingReport(useCustom){
   var list=document.getElementById('missingReportList');if(!list)return;
   if(!missing.length){list.innerHTML='<div style="color:#166534;font-size:13px;font-weight:600;">✓ All clients have an invoice for '+esc(period)+'</div>';return;}
   list.innerHTML='<div style="font-size:12px;color:#92400E;font-weight:600;margin-bottom:8px;">'+missing.length+' client'+(missing.length>1?'s':'')+' missing invoice for '+esc(period)+':</div>'+
-    missing.map(function(name){
+    missing.map(function(key){
+      var name=clientNameOf(key)||'', k=escJsAttr(key);
       return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #F3F3F3;">'+
-        '<span style="cursor:pointer;color:#55232C;font-size:13px;" onclick="openClient(\''+escJsAttr(_clientKeyFor(name)||name)+'\')">'+esc(name)+'</span>'+
-        '<button class="btn btn-primary btn-sm" style="font-size:11px;" onclick="_setActiveClient(_nameNow(\''+escJsAttr(_clientRef(name))+'\'));navInvoice()">+ Create Invoice</button>'+
+        '<span style="cursor:pointer;color:#55232C;font-size:13px;" onclick="openClient(\''+k+'\')">'+esc(name)+'</span>'+
+        '<button class="btn btn-primary btn-sm" style="font-size:11px;" onclick="_setActiveClient(_recOf(\''+k+'\')?\''+k+'\':null);navInvoice()">+ Create Invoice</button>'+
       '</div>';
     }).join('');
 }
@@ -6716,10 +6722,10 @@ function _logBulkExport(what, count, noun){
   }catch(e){ console.error('export audit failed', e); }
 }
 function exportReportExcel(){
-  var profiles=getProfiles(),rows=[['Client','Medicaid ID','Billing Period','Status','Saved At','Note']];
-  Object.keys(profiles).forEach(function(name){
-    (profiles[name].invoices||[]).forEach(function(inv){
-      rows.push([name,profiles[name].medicaidId||'',inv.billingPeriod||'',inv.status||'draft',inv.savedAt||'',inv.invoiceNote||'']);
+  var profiles=getClients(),rows=[['Client','Medicaid ID','Billing Period','Status','Saved At','Note']];
+  Object.keys(profiles).sort(_byClientName).forEach(function(key){
+    (profiles[key].invoices||[]).forEach(function(inv){
+      rows.push([clientNameOf(key),profiles[key].medicaidId||'',inv.billingPeriod||'',inv.status||'draft',inv.savedAt||'',inv.invoiceNote||'']);
     });
   });
   var ws=XLSX.utils.aoa_to_sheet(rows);
@@ -6782,6 +6788,10 @@ function _buildClientCaches(){
 // Clients by store key: every client, including any that share a name.
 function getClients(){ if(!_profilesCache)_buildClientCaches(); return _clientsCache; }
 // A client's current name, by store key.
+// True when another client has the same name as this key's.
+function _namesakes(key){ var n=clientNameOf(key), c=getClients(); return Object.keys(c).some(function(k){ return k!==key&&clientNameOf(k)===n; }); }
+// Array.sort comparator for store keys, by client name.
+function _byClientName(a,b){ return String(clientNameOf(a)||'').localeCompare(String(clientNameOf(b)||'')); }
 function clientNameOf(key){ if(!_profilesCache)_buildClientCaches(); return Object.prototype.hasOwnProperty.call(_clientNamesCache,key)?_clientNamesCache[key]:null; }
 // Clients by name: the view most screens still use.
 function getProfiles(){ if(!_profilesCache)_buildClientCaches(); return _profilesCache; }
@@ -6891,22 +6901,21 @@ function _clientRef(name){ return (name!=null&&_clientKeyFor(name))||name; }
 // The current name for a _clientRef value; null when that client is gone.
 function _nameNow(ref){
   if(ref==null)return null;
-  var v=getProfiles();
-  for(var n in v){ if(v[n]&&v[n]._key===ref)return n; }
-  return v[ref]?ref:null;
+  if(Object.prototype.hasOwnProperty.call(getClients(),ref))return clientNameOf(ref);
+  return getProfiles()[ref]?ref:null;
 }
 // Makes `name` the open client, key included, for code that opens the invoice page directly.
-function _setActiveClient(name){ activeProfileName=name; var r=getProfiles()[name]; _activeKey=(r&&r._key)||null; }
+// A store key opens that exact client; a name (older callers) opens the client listed under it.
+function _setActiveClient(name){
+  if(name!=null&&Object.prototype.hasOwnProperty.call(getClients(),name)){ _activeKey=name; activeProfileName=clientNameOf(name); return; }
+  activeProfileName=name; var r=getProfiles()[name]; _activeKey=(r&&r._key)||null; }
 // Opens a client by store key (or, for older callers, by name).
 function openClient(ref,tab){
-  var v=getProfiles(), name=null;
-  for(var n in v){ if(v[n]&&v[n]._key===ref){ name=n; break; } }
-  if(!name&&v[ref]) name=ref;
-  if(!name){ if(typeof showToast==='function')showToast('That client is no longer in the list.',3000); return; }
-  navDetail(name,tab);
+  if(!_recOf(ref)){ if(typeof showToast==='function')showToast('That client is no longer in the list.',3000); return; }
+  navDetail(ref,tab);
 }
 // Clients by database id, for code that has moved to ids.
-function getClientById(id){ var k=_clientKeyById(id); if(!k)return null; var v=getProfiles(); for(var n in v){ if(v[n]&&v[n]._key===k)return v[n]; } return null; }
+function getClientById(id){ var k=_clientKeyById(id); return k?(getClients()[k]||null):null; }
 // Perf: debounce the list filter inputs so typing doesn't re-parse the whole dataset and
 // rebuild the entire table on every keystroke (~150ms after the last keystroke instead).
 function _debounce(fn, ms){ var t; return function(){ var a=arguments, c=this; clearTimeout(t); t=setTimeout(function(){ fn.apply(c,a); }, ms||150); }; }
@@ -7380,10 +7389,10 @@ function doExportProfiles(includeFullSSN,password){
 function _logRosterExport(includeFullSSN){
   // HIPAA §164.528: a bulk extract of the roster is a disclosure. It used to leave no record at all.
   try{
-    var names=Object.keys(getProfiles());
+    var names=Object.keys(getClients());   // store keys
     logActivity('export',(includeFullSSN?'FULL-SSN':'Masked')+' client export downloaded ('+names.length+' clients) by '+currentUserEmail());
     if(includeFullSSN&&typeof addAuditEntry==='function')
-      names.forEach(function(nm){ addAuditEntry(nm,'Included in a FULL-SSN roster export'); });
+      names.forEach(function(k){ _auditClientRef(k,'Included in a FULL-SSN roster export'); });
   }catch(e){ console.error('export audit failed',e); }
 }
 function _doExportProfiles(includeFullSSN,_cs,_logged,password){
@@ -7416,7 +7425,7 @@ function _doExportProfiles(includeFullSSN,_cs,_logged,password){
 // Export all client+invoice data as multi-sheet Excel workbook
 function exportClientsXLSX(){
   if(!window.XLSX){showAlert('Excel library not loaded — please reload the page.');return;}
-  var profiles=getProfiles();
+  var profiles=getClients();   // every client by key: a same-name pair is two rows
   var caregivers=getCaregivers();
   var caseworkers=getCaseworkers();
   if(!Object.keys(profiles).length){showAlert('No clients yet.');return;}
@@ -7429,8 +7438,8 @@ function exportClientsXLSX(){
     if(digits.length<4)return '***-**-****';
     return '***-**-'+digits.slice(-4);
   }
-  var clientsRows=Object.keys(profiles).map(function(name){
-    var p=profiles[name];
+  var clientsRows=Object.keys(profiles).sort(_byClientName).map(function(key){
+    var p=profiles[key], name=clientNameOf(key)||'';
     var cg=caregivers[p.caregiverId]||{};
     var cw=caseworkers.find(function(c){return c.id===p.caseworkerId||c.name===p.worker;})||{};
     return {
@@ -7450,13 +7459,13 @@ function exportClientsXLSX(){
       'Caseworker Email':cw.email||'',
       'Bill To (Agency)':cw.agency||cw.county||'',
       'Invoice Count':(p.invoices||[]).length,
-      'Notes':_notesExportText(name,p)
+      'Notes':_notesExportText(key,p)
     };
   });
   // Sheet 2: Invoices (one row per invoice)
   var invoicesRows=[];
-  Object.keys(profiles).forEach(function(name){
-    var p=profiles[name];
+  Object.keys(profiles).sort(_byClientName).forEach(function(key){
+    var p=profiles[key], name=clientNameOf(key)||'';
     (p.invoices||[]).forEach(function(inv){
       invoicesRows.push({
         'Client Name':name,
@@ -7501,8 +7510,8 @@ function exportClientsXLSX(){
 // Export each client as a folder with all their invoice PDFs — all packaged into one ZIP
 async function exportClientsAsPDFFolders(){
   if(!window.JSZip){showAlert('JSZip library not loaded — please reload the page.');return;}
-  var profiles=getProfiles();
-  var clientNames=Object.keys(profiles);
+  var profiles=getClients();   // by key
+  var clientNames=Object.keys(profiles).sort(_byClientName);
   if(!clientNames.length){showAlert('No clients yet.');return;}
   var clientsWithInvoices=clientNames.filter(function(n){return (profiles[n].invoices||[]).length>0;});
   if(!clientsWithInvoices.length){showAlert('No saved invoices to export.');return;}
@@ -7528,17 +7537,18 @@ async function _doExportClientsAsPDFFolders(clientsWithInvoices,profiles){
     var totalInvoices=clientsWithInvoices.reduce(function(sum,n){return sum+(profiles[n].invoices||[]).length;},0);
     var done=0;
     for(var i=0;i<clientsWithInvoices.length;i++){
-      var name=clientsWithInvoices[i];
-      var prof=profiles[name];
-      // Sanitize client name for folder safety
+      var key=clientsWithInvoices[i], name=clientNameOf(key)||'';
+      var prof=profiles[key];
+      // Sanitize client name for folder safety; namesakes get their Medicaid ID so the folders stay apart.
       var folder=name.replace(/[\/\\:*?"<>|]/g,'_');
+      if(_namesakes(key))folder+=' ('+String(prof.medicaidId||key).replace(/[\/\\:*?"<>|]/g,'_')+')';
       var clientFolder=zip.folder(folder);
       var invoices=(prof.invoices||[]).slice().sort(function(a,b){return (b.billingPeriod||'').localeCompare(a.billingPeriod||'');});
       for(var j=0;j<invoices.length;j++){
         var inv=invoices[j];
         if(btn)btn.textContent='Generating '+(++done)+' of '+totalInvoices+'…';
         try{
-          await loadInvoiceForCapture(name,inv,inv.billingPeriod||'');
+          await loadInvoiceForCapture(key,inv,inv.billingPeriod||'');
           var base64=await captureInvoicePDF();
           var bin=atob(base64);
           var bytes=new Uint8Array(bin.length);
@@ -8754,8 +8764,9 @@ async function _sendMailUploadSession(toEmail,subject,bodyHtml,attachments,onPro
 }
 
 // ── Load invoice into page for capture ────────────────────────
+// clientName: a store key or a name; the invoice shows the client's current name.
 async function loadInvoiceForCapture(clientName,inv,period){
-  var prof=getProfiles()[clientName]||{};
+  var prof=_recOf(clientName)||{}; clientName=_nameOfRef(clientName);
   var parts=(period||'').split('/');
   rebuild(parts.length===2?daysIn(parts[0],parts[1]):31);
   document.getElementById('clientName').value=clientName;
@@ -11193,9 +11204,9 @@ function _supCaseworkers(id){
 function _supClientNames(id){
   var cws=_supCaseworkers(id), ids={}, names={};
   cws.forEach(function(c){ ids[c.id]=c; if(c.name)names[c.name]=c; });
-  var profiles=getProfiles();
-  return Object.keys(profiles).filter(function(k){var p=profiles[k]||{};return ids[p.caseworkerId]||names[p.worker];}).sort()
-    .map(function(k){var p=profiles[k]||{};return {name:k,prof:p,cw:ids[p.caseworkerId]||names[p.worker]};});
+  var profiles=getClients();   // every client by key: a same-name pair counts as two
+  return Object.keys(profiles).filter(function(k){var p=profiles[k]||{};return ids[p.caseworkerId]||names[p.worker];}).sort(_byClientName)
+    .map(function(k){var p=profiles[k]||{};return {key:k,name:clientNameOf(k)||'',prof:p,cw:ids[p.caseworkerId]||names[p.worker]};});
 }
 function openSupDetail(id){
   var sups=getSupervisors(); var s=sups[id]; if(!s)return;
@@ -11308,7 +11319,7 @@ function renderSupClientsPane(){
       '</div>'+
       '<span class="cs-badge cs-'+esc(st)+'">'+esc(clientStatusLabel(st))+'</span>'+
       '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
-    row.addEventListener('click',function(){openClient((r.prof&&r.prof._key)||r.name);});
+    row.addEventListener('click',function(){openClient(r.key);});
     c.appendChild(row);
   });
 }
@@ -11959,7 +11970,7 @@ function goToCwPage(n){_cwPage=n;renderCaseworkerList();}
 function renderCaseworkerList(){
   var cws=getCaseworkers();
   var q=(document.getElementById('cwSearch')?document.getElementById('cwSearch').value:'').toLowerCase();
-  var profiles=getProfiles();
+  var profiles=getClients();   // every client by key: a same-name pair counts as two
   var sups=getSupervisors();
 
   var filtered=cws.filter(function(cw){return !q||(cw.name||'').toLowerCase().includes(q)||(cw.agency||'').toLowerCase().includes(q)||(cw.email||'').toLowerCase().includes(q)||_phoneMatch(cw.phone,q);});
@@ -12121,18 +12132,18 @@ function renderCwOverviewPane(){
   var cw=getCaseworkers().find(function(c){return c.id===activeCwId;});
   var pane=document.getElementById('cwpane-overview');
   if(!cw||!pane)return;
-  var profiles=getProfiles();
-  var assignedNames=Object.keys(profiles).filter(function(k){return profiles[k].worker===cw.name||profiles[k].caseworkerId===cw.id;}).sort();
+  var profiles=getClients();   // every client by key: a same-name pair counts as two
+  var assignedNames=Object.keys(profiles).filter(function(k){return profiles[k].worker===cw.name||profiles[k].caseworkerId===cw.id;}).sort(_byClientName);
   var addrParts=[cw.street,cw.city?(cw.city+(cw.state?' '+cw.state:'')+(cw.zip?' '+cw.zip:'')):''].filter(Boolean);
   var addrStr=addrParts.join(', ');
   var clientListHtml='';
   if(assignedNames.length){
     clientListHtml='<div style="display:flex;flex-direction:column;gap:4px;margin-top:6px;">'+
-      assignedNames.map(function(name){
-        var p=profiles[name]||{};
+      assignedNames.map(function(key){
+        var p=profiles[key]||{}, name=clientNameOf(key)||'';
         var st=p.clientStatus||'active';
         var stColor=st==='active'?'#166534':st==='inactive'?'#888':'#a83232';
-        return '<div onclick="openClient(\''+escJsAttr(p._key||name)+'\')" style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:#FDFDEF;border:1px solid #DDDDDD;border-radius:5px;cursor:pointer;font-size:12px;" onmouseover="this.style.borderColor=\'#DDDDDD\'" onmouseout="this.style.borderColor=\'#DDDDDD\'">'+
+        return '<div onclick="openClient(\''+escJsAttr(key)+'\')" style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:#FDFDEF;border:1px solid #DDDDDD;border-radius:5px;cursor:pointer;font-size:12px;" onmouseover="this.style.borderColor=\'#DDDDDD\'" onmouseout="this.style.borderColor=\'#DDDDDD\'">'+
           '<span style="flex:1;color:#55232C;font-weight:500;">'+esc(name)+'</span>'+
           (p.medicaidId?'<span style="color:#5B5B5B;">'+esc(p.medicaidId)+'</span>':'')+
           '<span style="color:'+stColor+';font-size:10px;font-weight:600;text-transform:uppercase;">'+(st==='inactive'?'In Progress':st)+'</span>'+
@@ -12257,12 +12268,12 @@ function renderCwClientsPane(){
   var cw=getCaseworkers().find(function(c){return c.id===activeCwId;});
   var c=document.getElementById('cwClientsContent');
   if(!c||!cw)return;
-  var profiles=getProfiles();
+  var profiles=getClients();   // every client by key: a same-name pair counts as two
   var assigned=Object.keys(profiles).filter(function(k){return profiles[k].worker===cw.name||profiles[k].caseworkerId===cw.id;});
   if(!assigned.length){c.innerHTML='<div class="empty-state"><h3>No clients assigned</h3><p style="font-size:13px;">Assign this caseworker from a client\'s Profile tab.</p></div>';return;}
   c.innerHTML='';
-  assigned.forEach(function(name){
-    var prof=profiles[name];
+  assigned.forEach(function(key){
+    var prof=profiles[key], name=clientNameOf(key)||'';
     var st=prof.clientStatus||'active';
     var ini=name.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();
     var row=document.createElement('div');
@@ -12276,7 +12287,7 @@ function renderCwClientsPane(){
       '<span style="font-size:11px;color:#55232C;font-weight:500;">Open →</span>';
     row.addEventListener('mouseenter',function(){this.style.borderColor='#DDDDDD';});
     row.addEventListener('mouseleave',function(){this.style.borderColor='#DDDDDD';});
-    row.addEventListener('click',function(){openClient(prof._key||name);});
+    row.addEventListener('click',function(){openClient(key);});
     c.appendChild(row);
   });
 }
