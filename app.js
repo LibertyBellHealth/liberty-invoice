@@ -3487,6 +3487,7 @@ async function _applyDhsImport(file,res,opts){
     var parts=res.aswName.split(/\s+/); var first=parts[0]||res.aswName; var last=parts.slice(1).join(' ')||'';
     var cw={id:cwId(),name:res.aswName,first_name:first,last_name:last,agency:'MDHHS',org:'MDHHS',email:res.aswEmail||'',phone:res.aswPhone||'',supervisor_id:''};
     var cws=getCaseworkers(); cws.push(cw); saveCaseworkersLS(cws);
+    _auditWithSave('caseworker:'+cw.id,'Caseworker added from a DHS-1210 import');
     try{ await saveCaseworkerAPI(cw); _newCw=cw; }
     catch(e){ showAlert('The caseworker '+cw.name+' was not saved, so they are not assigned to '+name+' yet. The authorization is being saved without them. Use Retry on the red notice, then pick them on the Profile tab.',{title:'Caseworker not saved',danger:true}); }
     prof=_recOf(ref); name=_nameOfRef(ref);
@@ -4638,6 +4639,7 @@ function _doCreateClient(name,first,middle,last,nickname){
   p[name].hasComplex=false;   // no day pattern: the invoice grid still shows whoever was open last
   var authPick=_icAuthPick(), authFile=((document.getElementById('nc-auth-file')||{}).files||[])[0];
   var key=_newClientKey(rec), cl=getClients(); rec._name=name; cl[key]=rec; saveClients(cl);
+  _auditWithSave('c:'+key,'Client added');
   _logWhenSaved(saveProfileSP(name,_recOf(key)),'client','New client added: '+name);
   if(authPick==='manual'){navDetail(key,'auth');renderAuthPane(true);}
   else if(authPick==='import'&&authFile&&!isCarrierClient(rec)){
@@ -5003,7 +5005,8 @@ function saveCaregiver(){
     miloginPassword:_typedSecret(document.getElementById('cg-milogin-pass')),
     gender:(document.getElementById('cg-gender')||{}).value||'',
     notes:document.getElementById('cg-notes').value};
-  saveCaregiversLS(cgs);saveCaregiverAPI(id, cgs[id]);hideCgForm();updateStats();
+  saveCaregiversLS(cgs);_auditWithSave('caregiver:'+id,document.getElementById('cg-editing-id').value?'Caregiver profile updated':'Caregiver added');
+  saveCaregiverAPI(id, cgs[id]);hideCgForm();updateStats();
   // Return to detail view if we were editing an existing caregiver
   if(id&&document.getElementById('cg-editing-id').value){
     openCgDetail(id);
@@ -6256,13 +6259,13 @@ function openQuickCreate(kind, prefillName, onCreated){
       newId = cgId();
       var cg = { id:newId, name:name, phone:phone, email:email, status:'active' };
       var all = getCaregivers(); all[newId] = cg; saveCaregiversLS(all);
-      if(typeof saveCaregiverAPI === 'function') saveCaregiverAPI(newId, cg);
+      _auditWithSave('caregiver:'+newId,'Caregiver added'); saveCaregiverAPI(newId, cg);
     } else {
       newId = cwId();
       var agency = (ov.querySelector('#qc-agency').value||'').trim();
       var cw = { id:newId, name:name, first_name:'', last_name:'', agency:agency, phone:phone, email:email, fax:'', street:'', city:'', state:'', zip:'', county:'', notes:'' };
       var arr = getCaseworkers(); arr.push(cw); saveCaseworkersLS(arr);
-      if(typeof saveCaseworkerAPI === 'function') saveCaseworkerAPI(cw);
+      _auditWithSave('caseworker:'+newId,'Caseworker added'); saveCaseworkerAPI(cw);
     }
     close();
     if(typeof onCreated === 'function') onCreated(newId, name);
@@ -9525,6 +9528,7 @@ async function sendEmail(){
           }
         } else {
           rSE.invoices.unshift({billingPeriod:bp,savedAt:new Date().toLocaleString(),status:'draft',invoiceNote:'',data:snapshot});
+          _auditWithSave('i:'+(rSE._key||ref)+'|'+bp,'Invoice '+bp+' created');
         }
         saveClients(getClients()); _invFormFrom(ref,_findInv(rSE.invoices,bp));
         // Nothing leaves the building until the server holds this exact invoice.
@@ -11760,6 +11764,9 @@ function saveSupervisorAPI(sup){
     var full=_cwBody(sup), base=sup._rowVersion?sup._base:null;
     // The server needs the name on every save, so it is always sent (and compared on a clash).
     var d=_rosterDiff(full, base, {name:1}), body=d.body;
+    var _aKey='supervisor:'+sup.id, _sent=_auditLines(_aKey);
+    // The name is always listed as changed, so compare it here: nothing changed means nothing to record.
+    if(d.changed&&!d.changed.some(function(k){return _rosterNorm(full[k])!==_rosterNorm(base[k]);})){ _auditDrop(_aKey); _sent=[]; }
     if(sup._rowVersion) body.expected_version=sup._rowVersion;
     return _rosterPost('/supervisors', body, d.changed, base,
       "This supervisor was changed by someone else, in the same fields you changed. Reload to get the latest, then re-apply your edit.")
@@ -11771,6 +11778,7 @@ function saveSupervisorAPI(sup){
         sup._rowVersion=result.row_version; sup._base=_rosterBaseOf(full);
         var sups=getSupervisors(); if(sups[sup.id]){ sups[sup.id]._rowVersion=result.row_version; sups[sup.id]._base=sup._base; saveSupervisorsLS(sups); }
       }
+      _auditSaved(_aKey,_sent,result,sup.name||sup.id,{kind:'supervisor',id:sup.id});
       if(result&&result._rebased) _rosterReloadSoon(loadSupervisorsAPI);
       return result;
     });
@@ -11779,7 +11787,7 @@ function saveSupervisorAPI(sup){
 // Attach the failed/succeeded marker to a save promise without changing what the caller receives.
 function _rosterSaveMarked(kind, id, pr){
   pr.then(function(){ _rosterMarkUnsaved(kind, id, false); },
-          function(e){ _rosterMarkUnsaved(kind, id, !_isConflict(e)); });
+          function(e){ if(_isConflict(e))_auditDrop(kind+':'+id); _rosterMarkUnsaved(kind, id, !_isConflict(e)); });
   return pr;
 }
 function populateSupervisorDropdown(selectEl,currentId){
@@ -12020,7 +12028,7 @@ function saveSupDetail(){
     title:document.getElementById('supd-title').value||'',
     phone:(document.getElementById('supd-phone').value||'').trim(),
     email:(document.getElementById('supd-email').value||'').trim() });
-  sups[id]=sup; saveSupervisorsLS(sups);
+  sups[id]=sup; saveSupervisorsLS(sups);_auditWithSave('supervisor:'+id,'Supervisor profile updated');
   saveSupervisorAPI(sup);
   supUnsavedChanges=false;
   _fillSupHeader(sup);
@@ -12122,7 +12130,7 @@ function _saveSupervisorFromModal(editId){
   // MERGE, don't replace: rebuilding from these five fields discarded _rowVersion (and anything
   // else stored), so a later save carried no expected_version and the concurrency guard was lost.
   sups[id]=Object.assign({}, sups[id]||{}, {id:id,name:name,title:title,phone:phone,email:email});
-  saveSupervisorsLS(sups);
+  saveSupervisorsLS(sups);_auditWithSave('supervisor:'+id,editId?'Supervisor profile updated':'Supervisor added');
   saveSupervisorAPI(sups[id]);
   document.getElementById('supModal').remove();
   // Refresh both dropdowns + select the newly added/edited one if we were in a form context
@@ -12466,7 +12474,7 @@ function saveCaseworker(){
   } else {
     cws.push(rec);
   }
-  saveCaseworkersLS(cws);
+  saveCaseworkersLS(cws);_auditWithSave('caseworker:'+rec.id,editingId?'Caseworker profile updated':'Caseworker added');
   // Save the stored record, which carries the version and base; rec alone has neither.
   saveCaseworkerAPI(cws.find(function(c){return c.id===rec.id;})||rec);
   hideCaseworkerForm();
@@ -14761,6 +14769,7 @@ function _createFirstInvoice(store,prof,a,period,pro,ref){
     savedAt:new Date().toLocaleString(), status:'draft', invoiceNote:'', data:built.data };
   if(!prof.invoices)prof.invoices=[];
   prof.invoices.unshift(inv);
+  _auditWithSave('i:'+(prof._key||ref)+'|'+period,'Invoice '+period+' created from the authorization'+(pro?', prorated to '+pro.hours+':'+_padMin(pro.minutes):''));
   saveClients(getClients());   // prof is the stored record itself
   var _saved=saveProfileSP(_nm, prof);
   _logWhenSaved(_saved,'invoice','First invoice created from DHS-1210 for '+_nm+' ('+period+')');
@@ -14872,6 +14881,7 @@ function _doAutoGenerateInvoices(eligible,period){
     if(!newInv.id)newInv.id='auto_'+Date.now()+'_'+Math.random().toString(36).slice(2,9);
     if(!prof.invoices)prof.invoices=[];
     prof.invoices.unshift(newInv);
+    _auditWithSave('i:'+(prof._key||_k(e))+'|'+period,'Invoice '+period+' created by Generate Invoices');
     undoBatch.invoices.push({clientName:e.name,clientKey:_k(e),clientId:prof._dbId||null,invoiceId:newInv.id,dataHash:_quickInvoiceHash(newInv.data)});
     generated++;
   });

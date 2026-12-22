@@ -3,7 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { loadApp } = require('./harness');
 
-const tick = () => new Promise((r) => setTimeout(r, 5));
+// Focus moves on a timer after the pop-up opens; 5 ms lost that race on a busy machine.
+const tick = () => new Promise((r) => setTimeout(r, 40));
 function app() {
   const w = loadApp();
   // jsdom has no layout; treat every element as visible.
