@@ -297,7 +297,7 @@ function aiTrack(name, props){
       <div class="info-grid" id="infoGrid"></div>
       <div style="margin-top:15px;display:flex;gap:8px;">
         <button class="btn btn-primary" id="saveInfoBtn" onclick="saveClientInfo()">Save Changes</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteClient()" style="padding:6px 14px;">Delete Client</button>
+        <button class="btn btn-danger btn-sm act-apart" onclick="deleteClient()" style="padding:6px 14px;">Delete Client</button>
       </div>
     </div>
     <div class="detail-pane" id="dpane-history"><div id="invHistoryContent"></div></div>
@@ -590,7 +590,7 @@ function aiTrack(name, props){
           <div class="form-actions">
             <button class="btn btn-primary" onclick="saveCaregiver()">Save Caregiver</button>
             <button class="btn btn-secondary" onclick="hideCgForm()">Cancel</button>
-            <button class="btn btn-danger btn-sm" id="cgDeleteBtn" onclick="deleteCaregiver()" style="display:none;padding:6px 14px;">Delete</button>
+            <button class="btn btn-danger btn-sm act-apart" id="cgDeleteBtn" onclick="deleteCaregiver()" style="display:none;padding:6px 14px;">Delete</button>
           </div>
         </div>
       </div>
@@ -945,7 +945,7 @@ function aiTrack(name, props){
         <div class="form-actions">
           <button class="btn btn-primary" onclick="saveCaseworker()">Save Caseworker</button>
           <button class="btn btn-secondary" onclick="hideCaseworkerForm()">Cancel</button>
-          <button class="btn btn-danger btn-sm" id="cwDeleteBtn" onclick="deleteCaseworker()" style="display:none;padding:6px 14px;">Delete</button>
+          <button class="btn btn-danger btn-sm act-apart" id="cwDeleteBtn" onclick="deleteCaseworker()" style="display:none;padding:6px 14px;">Delete</button>
         </div>
       </div>
     </div>
@@ -984,7 +984,7 @@ function aiTrack(name, props){
           </div>
           <div style="margin-top:14px;display:flex;gap:8px;">
             <button class="btn btn-primary" onclick="saveSupDetail()">Save Changes</button>
-            <button class="btn btn-danger btn-sm" onclick="deleteSupervisorFromDetail()" style="padding:6px 14px;">Delete Supervisor</button>
+            <button class="btn btn-danger btn-sm act-apart" onclick="deleteSupervisorFromDetail()" style="padding:6px 14px;">Delete Supervisor</button>
           </div>
         </div>
       </div>
@@ -1085,14 +1085,14 @@ function aiTrack(name, props){
     <div class="inv-topbar">
       <span class="inv-client-tag" id="invClientTag">—</span>
       <button class="btn btn-secondary" onclick="navDetail(activeProfileName,'history')">Back to Invoices</button>
-      <button class="btn btn-primary" onclick="printInvoiceAsPDF()">Print / PDF</button>
+      <button class="btn btn-primary" id="saveInvoiceBtn" onclick="saveInvoiceToClient()" style="display:none;">Save Invoice</button>
+      <button class="btn btn-secondary" onclick="printInvoiceAsPDF()">Print / PDF</button>
       <button class="btn btn-secondary" id="sendEmailInvBtn" onclick="sendEmail()">Email Worker</button>
       <button class="btn btn-secondary" onclick="copyMonth()">Copy to Next Month</button>
-      <button class="btn btn-secondary" onclick="clearInvoiceForm()">Clear Form</button>
-      <button class="btn btn-secondary" id="saveInvoiceBtn" onclick="saveInvoiceToClient()" style="display:none;">Save Invoice</button>
       <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;color:#222222;margin-left:4px;">
         <input type="checkbox" id="showComplex" onchange="toggleComplex()" style="width:13px;height:13px;">Include Page 2
       </label>
+      <button class="btn btn-secondary act-apart" onclick="clearInvoiceForm()">Clear Form</button>
     </div>
     <div class="dup-warning" id="dupWarning"></div>
     <div class="wrap">

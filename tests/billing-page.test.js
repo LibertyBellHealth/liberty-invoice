@@ -56,17 +56,17 @@ test('Review lists the period\'s drafts with hours and amount', () => {
 });
 
 test('Send groups only invoiced clients, through the checked send path', () => {
-  const w = billingApp(); w._billTab = 'send';
+  const w = billingApp(); stub(w, 'validateInvoiceForSend', () => []); w._billTab = 'send';
   w.renderBillingPage();
   const body = w.document.getElementById('billSendGroups').innerHTML;
-  assert.match(body, /Ann/); assert.match(body, /sendMonthlyEmail\(/);
+  assert.match(body, /Ann/); assert.match(body, /sendMonthlyEmail\(/); assert.match(body, /Review email \(1 invoice\)/);
   assert.doesNotMatch(body, /Ben|Cara/, 'clients without an invoice belong on the Generate tab');
 });
 
 test('Payments marks a submitted invoice paid through the guarded status change', () => {
   const w = billingApp(); w._billTab = 'payments';
   w.renderBillingPage();
-  assert.match(w.document.getElementById('billTabBody').textContent, /Dan.*11\/2026.*Submitted/);
+  assert.match(w.document.getElementById('billTabBody').textContent, /Dan.*Nov 2026.*Submitted.*Mark Nov 2026 paid/);
   let call = null;
   stub(w, 'setInvoiceStatus', (n, p, st) => { call = [n, p, st]; });
   w.billingMarkPaid('Dan', '11/2026');
