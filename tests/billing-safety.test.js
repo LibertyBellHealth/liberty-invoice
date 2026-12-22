@@ -128,11 +128,13 @@ test('H9: staff cannot email an invoice, change its status, or delete it', async
   assert.strictEqual(w.getProfiles().Alice.invoices.length, 1);
 });
 
-// ── C2: a rename can't land on a name in use ───────────────────────────────────────────────────
-test('C2: renaming onto an existing name is refused and both clients survive', () => {
+// ── C2: a rename onto a name in use asks first, and never touches the other client ─────────────────
+// (7.15: two clients may share a name; before that this was refused.)
+test('C2: renaming onto an existing name asks first; either way both clients survive', () => {
   const w = loadApp(); resetStorage(w);
-  const alerts = [];
+  const alerts = []; let ask = null;
   stub(w, 'showAlert', (m) => alerts.push(String(m)));
+  stub(w, 'showConfirm', (m, ok) => { ask = { m: String(m), ok }; });
   stub(w, 'fetch', () => Promise.resolve(json({})));
   const ids = ['ei-first', 'ei-middle', 'ei-last', 'ei-nickname', 'ei-medicaid', 'ei-rate', 'ei-phone', 'ei-cemail',
     'ei-street', 'ei-city', 'ei-state', 'ei-zip', 'ei-county', 'ei-status'];
@@ -143,21 +145,26 @@ test('C2: renaming onto an existing name is refused and both clients survive', (
   w.document.getElementById('ei-first').value = 'test';
   w.document.getElementById('ei-last').value = 'BETA';
   w.document.getElementById('ei-status').value = 'inactive';
+  if (!w.document.getElementById('detailName')) w.document.body.insertAdjacentHTML('beforeend', '<div id="detailName"></div><div id="detailMeta"></div><button id="saveInfoBtn"></button><div id="infoGrid"></div>');
+  stub(w, 'saveProfileSP', () => Promise.resolve());
   w.activeProfileName = 'Test Alpha';
   w.saveClientInfo();
-  const p = w.getProfiles();
-  assert.deepStrictEqual(Object.keys(p).sort(), ['Test Alpha', 'Test Beta']);
-  assert.strictEqual(p['Test Beta']._dbId, 2);
-  assert.strictEqual(p['Test Beta'].invoices.length, 1);
-  assert.match(alerts.join(' '), /already named/);
+  assert.match(ask.m, /Already in the CRM with the name “test BETA”/);
+  let p = w.getProfiles();
+  assert.deepStrictEqual(Object.keys(p).sort(), ['Test Alpha', 'Test Beta'], 'nothing saved before the answer');
+  ask.ok();
+  const c = w.getClients();
+  assert.deepStrictEqual(Object.keys(c).sort().map((k) => w.clientNameOf(k) + ':' + c[k]._dbId), ['test BETA:1', 'Test Beta:2']);
+  assert.strictEqual(c.c2.invoices.length, 1);
 });
 
-test('C2: the intake will not overwrite an existing client with a new person', () => {
+test('C2: creating a client with a name in use asks first, and creates only on yes', () => {
   const w = loadApp(); resetStorage(w);
-  const alerts = [];
+  const alerts = []; let ask = null;
   stub(w, 'showAlert', (m) => alerts.push(String(m)));
-  let created = false;
-  stub(w, '_doCreateClient', () => { created = true; });
+  stub(w, 'showConfirm', (m, ok) => { ask = { m: String(m), ok }; });
+  let created = 0;
+  stub(w, '_doCreateClient', () => { created++; });
   stub(w, 'ffCheck', () => true);
   ['nc-first', 'nc-middle', 'nc-last', 'nc-nickname', 'nc-program', 'nc-status'].forEach((id) => {
     if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
@@ -167,9 +174,12 @@ test('C2: the intake will not overwrite an existing client with a new person', (
   w.document.getElementById('nc-last').value = 'smith';
   w.document.getElementById('nc-program').value = 'champs';
   w.document.getElementById('nc-status').value = 'inactive';
+  w.saveProfilesLS({ 'Jane Smith': { clientName: 'Jane Smith', _dbId: 5, medicaidId: '777', invoices: [] } });
   w.createClient();
-  assert.strictEqual(created, false);
-  assert.match(alerts.join(' '), /already exists/);
+  assert.strictEqual(created, 0);
+  assert.match(ask.m, /Jane Smith — Medicaid 777/);
+  ask.ok();
+  assert.strictEqual(created, 1);
 });
 
 // ── H12: one client, one create ────────────────────────────────────────────────────────────────
@@ -303,7 +313,7 @@ test('H11: markup in attachmentCount is not rendered as HTML', () => {
   assert.strictEqual(w.document.getElementById('injected'), null);
 });
 
-test('C2: the intake stops at the name step when the name is taken', () => {
+test('C2: the intake name step no longer stops on a name in use (7.15)', () => {
   const w = loadApp(); resetStorage(w);
   ['nc-first', 'nc-last'].forEach((id) => {
     if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
@@ -311,7 +321,7 @@ test('C2: the intake stops at the name step when the name is taken', () => {
   w.saveProfilesLS({ 'Jane Smith': { clientName: 'Jane Smith', invoices: [] } });
   w.document.getElementById('nc-first').value = 'jane';
   w.document.getElementById('nc-last').value = 'Smith';
-  assert.match(w._icStepError(1), /already exists/);
+  assert.strictEqual(w._icStepError(1), '');
   w.document.getElementById('nc-last').value = 'Smith Jr.';
   assert.strictEqual(w._icStepError(1), '');
 });
