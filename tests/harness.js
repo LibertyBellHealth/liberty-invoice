@@ -130,7 +130,7 @@ function resetStorage(win) {
   win._clientCacheOk = null;
   // A wiped store is a fresh browser: no client is open.
   try { win.eval('_activeKey = null;'); } catch (e) {}
-  try { win.eval('_formOpen = {}; _saveFails = {}; _afterSave = {}; _invForm = null; _saveStatusEl = null; unsavedChanges = false; _databaseId = ""; _restoreRunning = false;'); } catch (e) {}
+  try { win.eval('_formOpen = {}; _saveFails = {}; _afterSave = {}; _invForm = null; _saveStatusEl = null; unsavedChanges = false; _databaseId = ""; _restoreRunning = false; _taskMade = Object.create(null); _taskSaveChain = Object.create(null); _auditWaiting = {}; _pickedSig = ""; _apiEverOk = false;'); } catch (e) {}
   // loadApp() caches ONE window, so module-scope state survives between tests. The SSN overlays are
   // the dangerous ones: a value cached by an earlier test reappears through getProfiles/getCaregivers
   // and can make a later test pass for the wrong reason (this masked two vacuous tests).

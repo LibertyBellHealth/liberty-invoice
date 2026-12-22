@@ -48,8 +48,8 @@ test('an invoice saved for one client is not written onto whoever you reach mid-
     "Alice's on-screen invoice was written onto Bob");
   assert.strictEqual(invOf(w, 'Alice').data.marker, 'FORM',
     "the invoice belongs to the client it was opened for");
-  assert.ok(w.audits.join(' ').includes('Alice'), 'the audit row must name Alice: ' + w.audits.join(' | '));
-  assert.ok(!w.audits.join(' ').includes('Bob'), 'and must not name Bob');
+  assert.strictEqual(w._auditLines('i:' + w._clientRef('Alice') + '|08/2026').length, 1, "the history line waits with Alice's invoice");
+  assert.strictEqual(w._auditLines('i:' + w._clientRef('Bob') + '|08/2026').length, 0, 'and not with Bob');
 });
 
 test('a normal overwrite still works', () => {

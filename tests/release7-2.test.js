@@ -23,7 +23,7 @@ function capture(w) {
 test("a client's audit entry carries the client id; a caregiver's does not", () => {
   const w = loadApp(); seed(w); const posts = capture(w);
   w.addAuditEntry('Ann Lee', 'Profile information updated');
-  w.addAuditEntry('Ann Lee', 'Caregiver profile updated', 'staff');
+  w.addAuditEntry('Ann Lee', 'Caregiver profile updated', { kind: 'caregiver', id: 'cg1' });
   w.addAuditEntry('Nobody Here', 'x');
   const a = posts.filter((p) => /\/audit$/.test(p.url)).map((p) => p.body.client_id);
   assert.deepStrictEqual(a, [7, undefined, undefined]);
@@ -102,8 +102,9 @@ test('a rename writes one audit entry with the id, and does not re-save linked t
   w.document.body.appendChild(g); w._markOpened(g);
   w.document.getElementById('ei-last').value = 'Lee-Smith';
   try { w.saveClientInfo(); } catch (e) { /* the rest of the page is not in this test */ }
-  const rn = audits.filter((a) => /renamed/.test(a[1]));
-  assert.deepStrictEqual(rn, [['Ann Lee-Smith', 'Client renamed from "Ann Lee" to "Ann Lee-Smith"', 7]]);
+  // The line goes out with the save (tests/release9-7.test.js covers when it is written).
+  assert.strictEqual(audits.length, 0);
+  assert.deepStrictEqual(plain(w._auditLines('c:' + w._clientKeyById(7))).filter((x) => /renamed/.test(x)), ['Client renamed from "Ann Lee" to "Ann Lee-Smith"']);
   assert.strictEqual(taskSaves, 1, 'only the unlinked task needs its name changed on the server');
 });
 

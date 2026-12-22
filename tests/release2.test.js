@@ -202,7 +202,8 @@ test('a backup over 4 MB goes up in pieces instead of failing', async () => {
   w.fetch = (url, opt) => {
     calls.push(((opt && opt.method) || 'GET') + ' ' + String(url));
     if (/createUploadSession/.test(url)) return ok({ uploadUrl: 'https://upload.example/abc' });
-    return ok({ id: 'f' }, 202);
+    const sent = calls.filter((c) => /upload\.example/.test(c)).length;
+    return sent < 2 ? ok({ nextExpectedRanges: ['3276800-'] }, 202) : ok({ id: 'f' }, 201);   // only a 201 means the file is stored
   };
   const big = 'x'.repeat(5 * 1024 * 1024);
   const r = await w._oneDrivePut('Liberty Home Care Backups/b.json', big, big.length);

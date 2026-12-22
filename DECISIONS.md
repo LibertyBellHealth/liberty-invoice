@@ -491,3 +491,22 @@ Release 9.6, 2026-12. A signing link goes to the caregiver as they are on file; 
 address and birth date itself and allows one live link per caregiver and document. Correcting the address or
 birth date cancels open links. Before the birth date is right the page names no one and no document. The page
 cannot see whether a document inside its frame was read, so the signer says so, and can open it in a new tab.
+
+## history-after-save
+
+Release 9.7, 2026-12. A history line used to be written when Save was pressed, so a refused or failed save
+still read as done. It now waits with the record and travels inside the save; the server writes it after the
+change is stored and answers `audited`. A server without that field leaves it to the page. A failed save keeps
+its line for the retry; a conflict or a save that changed nothing drops it.
+
+## email-subjects
+
+Release 9.7, 2026-12. A subject shows on a locked phone and in mail logs, so it never holds a client's or
+caregiver's name, Medicaid ID or birth date, nor a document's title in a signing invitation. The app writes the
+MSA-4676 subjects itself, and the composer refuses one that names somebody. The message body may.
+
+## signature-on-invoice
+
+Release 9.7, 2026-12. An invoice records which signature certified it before its PDF is made, so a reprint shows
+the same one. With one signature on file it is used; with more, the owner is asked once per visit. A missing
+choice is never filled in with the first signature on the list.

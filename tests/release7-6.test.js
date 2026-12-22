@@ -94,7 +94,8 @@ test('overwriting an invoice: a rename while the dialog is open saves onto the s
   ok();
   assert.strictEqual(inv(w, 'Ann Lee').data.marker, 'FORM');
   assert.strictEqual(inv(w, 'Ann').data.marker, 'B', "Bo's invoice was not overwritten");
-  assert.match(w.audits.join(), /Ann Lee \| Invoice 08\/2026 overwritten/);
+  assert.strictEqual(w._auditLines('i:c7|08/2026').join(), 'Invoice 08/2026 overwritten');
+  assert.strictEqual(w._auditLines('i:c9|08/2026').length, 0);
 });
 
 test('overwriting an invoice for a client deleted meanwhile says so and writes nothing', () => {

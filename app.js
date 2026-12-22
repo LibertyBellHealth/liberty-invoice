@@ -37,13 +37,9 @@ var _apiTokenTimer = null; // handle for the self-rescheduling refresh; cleared 
 var SP_CLIENT_ID = (window._SP_CLIENT_ID || '1be40fcb-4db4-45b0-8c12-99d945eb78e7');
 var SP_TENANT_ID = (window._SP_TENANT_ID || '12be0d3c-3e63-429f-bf46-1a2f746aa25f');
 
-// ── ALLOWED USERS — add/remove emails here to control access ──
-// All addresses must be @mybellcare.com accounts you have added in Azure AD
-var ALLOWED_USERS = [
-  'tommy@mybellcare.com',
-  'paul@mybellcare.com',
-  'rob@mybellcare.com'
-];
+// Who may use the CRM is decided by the server (its ALLOWED_UPNS_HOMECARE setting), not here. This only
+// turns away accounts from outside the agency before asking it.
+var STAFF_DOMAIN = '@mybellcare.com';
 // Use current origin so it works across desktop and mobile (any URL the app is loaded from).
 // The redirect URI must also be registered in the AAD app registration's "Single-page application" platform.
 var REDIRECT_URI = window.location.origin;
@@ -74,7 +70,7 @@ function _account() {
 }
 function _accountAllowed(a) {
   var email = String((a && a.username) || '').toLowerCase();
-  return ALLOWED_USERS.some(function(u){ return u.toLowerCase() === email; });
+  return email.length > STAFF_DOMAIN.length && email.slice(-STAFF_DOMAIN.length) === STAFF_DOMAIN;
 }
 function _useAccount(a) {
   _acct = a;
@@ -113,6 +109,7 @@ async function refreshApiToken() {
 // The proactive refresh misses when a device sleeps and wakes with an expired token, so also react to
 // any 401 from our API: try a silent refresh and show a banner, so nobody keeps typing into failing saves.
 var _authBannerShown = false, _authRecovering = false;
+var _apiEverOk = false;   // the server has accepted this sign-in at least once
 function _showAuthExpiredBanner(){
   if(_authBannerShown) return; _authBannerShown = true;
   var bar = document.getElementById('authExpiredBar');
@@ -121,7 +118,7 @@ function _showAuthExpiredBanner(){
     bar.id = 'authExpiredBar';
     bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#B91C1C;color:#fff;'+
       'font-size:13px;font-weight:600;text-align:center;padding:10px 14px;box-shadow:0 2px 8px rgba(0,0,0,.25);';
-    bar.innerHTML = 'Your sign-in expired — a recent change may not have saved. '+
+    bar.innerHTML = '<span id="authExpiredMsg">Your sign-in expired — a recent change may not have saved. </span>'+
       '<a href="#" style="color:#fff;text-decoration:underline;" onclick="_reauthNow();return false;">Sign in again</a>';
     (document.body||document.documentElement).appendChild(bar);
   }
@@ -141,7 +138,13 @@ function _onApiAuthFail(){
   Promise.resolve().then(function(){
     if(!msalInstance || !_account()) return;
     return _getToken([API_SCOPE])
-      .then(function(res){ if(res && res.accessToken) _apiToken = res.accessToken; })
+      .then(function(res){
+        if(!res || !res.accessToken) return;
+        _apiToken = res.accessToken;
+        // A fresh sign-in the server has never accepted: signing in again won't help.
+        if(!_apiEverOk){ var m = document.getElementById('authExpiredMsg');
+          if(m) m.textContent = 'The CRM has not accepted ' + (((_account() || {}).username) || 'this account') + '. If this account is new, ask the account owner to add it. Otherwise: '; }
+      })
       .catch(function(){ /* leave the banner up; the worker must click Sign in again */ });
   }).catch(function(){}).then(function(){ _authRecovering = false; });
 }
@@ -160,7 +163,7 @@ function _onApiAuthFail(){
         p.then(function(resp){
           if(!resp) return;
           if(resp.status === 401) _onApiAuthFail();
-          else if(resp.ok && _authBannerShown) _hideAuthExpiredBanner();
+          else if(resp.ok){ _apiEverOk = true; if(_authBannerShown) _hideAuthExpiredBanner(); }
         }, function(){});
       }
     }catch(e){}
@@ -289,6 +292,7 @@ function claimRefusalText(claim, nameById){
   var lines = (claim.rows || []).map(function(r){
     var who = (nameById && nameById[r.id]) || ('Invoice #' + r.id);
     if (r.status === 'paid') return who + ': already paid';
+    if (r.not_billable) return who + ': this client is not an Active MDHHS client, so nothing was sent. Set them Active first, or check their program.';
     if (r.send_state === 'uncertain' || (r.send_state === 'sending' && r.stale)) return who + ': the last send was never confirmed. Check Outlook’s Sent Items, then settle it on the Billing page.';
     if (r.send_state === 'sending') return who + ': being sent right now (another tab or device)';
     if (r.status === 'submitted' || r.send_state === 'sent') return who + ': already sent';
@@ -1546,7 +1550,7 @@ function bulkSetClientStatus(status){
     var rec=_recOf(ref); if(!rec)return;
     var name=_nameOfRef(ref);
     rec.clientStatus=status;
-    _auditClientRef(ref,'Client status changed to '+status+' (bulk action)');
+    _auditWithSave('c:'+ref,'Client status changed to '+status+' (bulk action)');
     var th=function(){var r=_recOf(ref);return r?saveProfileSP(_nameOfRef(ref),r,true):Promise.resolve();}; th._label=name; thunks.push(th);
     changed++;
   });
@@ -2234,8 +2238,7 @@ function _clearAuth(){
   showConfirm('Remove the DHS-1210 authorization from '+shown+'? The filed PDF stays in Documents.',function(){
     var rec=_recOf(forClient);
     if(!rec){ if(typeof showAlert==='function')showAlert('“'+shown+'” is no longer available — nothing was removed.'); return; }
-    rec.authorization=null; _saveClientRef(forClient);
-    if(typeof addAuditEntry==='function')_auditClientRef(forClient,'Authorization removed');
+    rec.authorization=null; _auditWithSave('c:'+forClient,'Authorization removed'); _saveClientRef(forClient);
     if(_isCurClient(forClient))renderAuthPane(false);
   },{title:'Remove Authorization',okText:'Remove'});
 }
@@ -2481,8 +2484,7 @@ function _clearCarrierAuth(){
   showConfirm('Remove the authorization schedule from '+shown+'? Posted units recorded here are removed too.',function(){
     var rec=_recOf(forClient);
     if(!rec){ showAlert('“'+shown+'” is no longer available — nothing was removed.'); return; }
-    rec.carrierAuth=null; saveClients(getClients()); _caQueueSave(forClient);
-    if(typeof addAuditEntry==='function')_auditClientRef(forClient,'Carrier authorization removed');
+    rec.carrierAuth=null; saveClients(getClients()); _auditWithSave('c:'+forClient,'Carrier authorization removed'); _caQueueSave(forClient);
     if(_isCurClient(forClient))renderAuthPane(false);
   },{title:'Remove Authorization',okText:'Remove'});
 }
@@ -2525,7 +2527,7 @@ function saveClientInfo(opts){
   var _wasActive=(rec && rec.clientStatus==='active');
   // CHAMPS only: carrier clients are authorized by the carrier and never have a DHS-1210.
   var _newProgram=((document.getElementById('ei-program')||{}).value)||(rec&&rec.program)||'';
-  if(_newStatus==='active' && !_wasActive && _newProgram!=='carrier' && !hasAuthorization(rec)){showAlert('A DHS-1210 authorization is required before a client can be Active.\n\nImport one on the Authorization tab first — that’s what officially makes you their agency.');return;}
+  if(_newStatus==='active' && (!_wasActive||rec.program==='carrier') && _newProgram!=='carrier' && !hasAuthorization(rec)){showAlert('A DHS-1210 authorization is required before a client can be Active.\n\nImport one on the Authorization tab first — that’s what officially makes you their agency.');return;}
   var first=(document.getElementById('ei-first').value||'').trim();
   var middle=(document.getElementById('ei-middle').value||'').trim();
   var last=(document.getElementById('ei-last').value||'').trim();
@@ -2595,30 +2597,21 @@ function saveClientInfo(opts){
       // Tasks linked by id follow the rename on every browser; only unlinked ones need the server's name changed.
       if(_tdMoved){ saveTodos(_td); _td.forEach(function(t){ if(t&&t.client===newName&&!(t.recordType==='client'&&t.recordId)&&typeof saveTaskAPI==='function')saveTaskAPI(t); }); }
     }catch(e){}
-    // Audit rows carry the client's id, so one entry covers it. Without an id, link the two names from
-    // both sides so either record leads to the other.
-    try{
-      var _rnId=_clientIdFor(ref);
-      if(_rnId) addAuditEntry(newName,'Client renamed from "'+activeProfileName+'" to "'+newName+'"',_rnId);
-      else{
-        addAuditEntry(activeProfileName,'Client renamed to "'+newName+'" — earlier entries stay under this name');
-        addAuditEntry(newName,'Client renamed from "'+activeProfileName+'" — earlier entries are under that name');
-      }
-    }catch(e){}
+    _auditWithSave('c:'+ref,'Client renamed from "'+activeProfileName+'" to "'+newName+'"');
     // Memory-only overlays are keyed by name too. Left behind, the old key keeps a client signature
     // (which embeds the SSN) alive in memory under a name that no longer exists.
 
     activeProfileName=newName;
   }
   saveClients(getClients()); delete rec._name;
+  _auditWithSave('c:'+ref,'Profile information updated');
   var _infoSave=saveProfileSP(activeProfileName,rec);
   _saveOpened(document.getElementById('infoGrid'),_infoSave); _saveFetched(ssnEl,_ts,_infoSave);
   var _asSaved=Object.assign({},rec);
   Promise.resolve(_infoSave).then(function(){ if((_formOpen.client||{}).key===ref)_formOpened('client',ref,_asSaved); },
     function(){ if(stillOn('client',ref)&&_paneIsFor(ref))unsavedChanges=true; });   // still only on this screen
   unsavedChanges=false;
-  logActivity('edit','Profile updated for '+activeProfileName);
-  _auditClientRef(_curRef(),'Profile information updated');
+  _logWhenSaved(_infoSave,'edit','Profile updated for '+activeProfileName);
   var displayName=activeProfileName+(rec.nickname?' ('+rec.nickname+')':'');
   document.getElementById('detailName').textContent=displayName;
   var st=rec.clientStatus||'active';
@@ -2687,7 +2680,7 @@ function deleteClient(){
       showAlert('“'+name+'” was not deleted: '+(r.error||'the server did not answer')+'.',{title:'Not deleted',danger:true});
       return;
     }
-    aiTrack('ClientDeleted',{client:name});
+    aiTrack('ClientDeleted',{});
     addAuditEntry(name,'CLIENT RECORD DELETED by '+currentUserEmail(),_id||undefined);   // durable record — aiTrack is scrubbed telemetry, not an audit trail
     var _wasOpen=_isCurClient(ref);
     _forgetDeletedClient(ref);
@@ -3940,6 +3933,16 @@ function _isMsa4676(d, display){
   var cat=_docCatLabel(_catKey(d&&d.category));
   return /\bMSA[\s._-]*4676(?![0-9])/i.test(String(cat||''));
 }
+// A subject shows in inbox previews and phone notifications, so a client's or caregiver's name, Medicaid ID or
+// birth date never goes in one. Returns what is wrong, or ''. see DECISIONS.md#email-subjects
+function _subjectProblem(subj, ref){
+  var rec=_recOf(ref)||{}, cg=(rec.caregiverId&&getCaregivers()[rec.caregiverId])||{}, norm=function(x){ return String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\b0+(\d)/g,'$1'); }, t=' '+norm(subj)+' ';
+  var has=function(w){ w=norm(w); return w.length>1&&t.indexOf(' '+w+' ')>=0; };
+  if([_nameOfRef(ref),rec.firstName,rec.lastName,rec.nickname,cg.name,cg.firstName,cg.lastName].some(has))return 'a name';
+  if(has(rec.medicaidId))return 'the Medicaid ID';
+  if(rec.dob&&(has(rec.dob)||has(String(rec.dob).replace(/^(\d+)-0?(\d+)-0?(\d+)$/,'$2/$3/$1'))))return 'the date of birth';
+  return '';
+}
 function _docEmailSubject(d, is4676, signed){
   if(is4676)return (signed?'Signed ':'')+'MSA-4676 Home Help Services Agreement';
   // Only an app-defined category may appear in a subject line: typed categories often include the client's
@@ -4017,6 +4020,8 @@ function _docEmailGate(d, who, onOk){
   showConfirm('“'+display+'” is filed as “'+_docCatLabel(d.category)+'”, which isn’t a known safe category to send.\n\nOpen it first and confirm it contains no Social Security number, ID card, or other sensitive identifiers before emailing it to a '+who+'.',
     onOk, {title:'Send this to the '+who+'?',okText:'I’ve checked — continue',danger:true});
 }
+// What the history says about each step, and what the onboarding checklist looks for.
+var MSA_TO_SIGN='MSA-4676 sent to the caregiver to sign', MSA_SIGNED_SENT='signed MSA-4676 sent to the caseworker';
 // Step 1 of the MSA-4676 workflow: email a client document to the assigned caregiver to sign, with an
 // editable draft and an optional first-time introduction (not tracked, so it works across devices).
 function emailDocToCaregiver(index){
@@ -4045,7 +4050,7 @@ function emailDocToCaregiver(index){
       'Attached is '+display+' for '+clientName+' from '+agName+'. Please review and let me know if you have any questions.\n\n'+
       'Thank you,\n'+agName;
   }
-  _docEmailGate(d, 'caregiver', function(){ _openDocEmailModal(d, cgEmail, subject, body, {who:'caregiver'}); });
+  _docEmailGate(d, 'caregiver', function(){ _openDocEmailModal(d, cgEmail, subject, body, {who:'caregiver',step:is4676?MSA_TO_SIGN:''}); });
 }
 // Step 2 of the MSA-4676 workflow: send the signed document on to the caseworker; also any other client
 // document the caseworker needs. Same gate as the caregiver path.
@@ -4079,7 +4084,9 @@ function emailDocToCaseworker(index){
       'Attached is '+display+' for '+clientName+' from '+agName+'. Please let me know if you have any questions.\n\n'+
       'Thank you,\n'+agName;
   }
-  _docEmailGate(d, 'caseworker', function(){ _openDocEmailModal(d, cwEmail, subject, body, {who:'caseworker'}); });
+  var open=function(step){ _docEmailGate(d, 'caseworker', function(){ _openDocEmailModal(d, cwEmail, subject, body, {who:'caseworker',step:step}); }); };
+  if(!is4676){ open(''); return; }
+  showConfirm('Is this the signed copy? The email says it is signed.\n\nOpen it first if you are not sure.',function(){ open(MSA_SIGNED_SENT); },{title:'Send the signed MSA-4676?',okText:'Yes, it is signed',danger:false});
 }
 // d may be null → plain email with no attachment (the Assistant uses this for a note). opts.auditClient
 // names the client to log the send under; the Assistant may email for a client that isn't open.
@@ -4122,6 +4129,8 @@ function _openDocEmailModal(d, to, subject, body, opts){
     var bodyText=ov.querySelector('#dem-body').value||'';
     var status=ov.querySelector('#dem-status');
     if(!toV||!/@/.test(toV)){status.style.color='#B91C1C';status.textContent='Enter a valid recipient email.';return;}
+    var _bad=_subjectProblem(subjV,_auditRef);
+    if(_bad){status.style.color='#B91C1C';status.textContent='The subject shows '+_bad+'. Subjects can be read on a locked phone, so take it out; it is fine in the message.';return;}
     if(typeof spToken==='undefined'||!spToken){status.style.color='#B91C1C';status.textContent='Sign in first (Settings) to send email.';return;}
     var btn=ov.querySelector('#dem-send');btn.disabled=true;btn.textContent='Sending…';status.style.color='#5B5B5B';status.textContent='Checking the address…';
     // Addressed to the assigned person: make sure it still is theirs. An address typed by hand is not checked.
@@ -4156,10 +4165,10 @@ function _openDocEmailModal(d, to, subject, body, opts){
         return;
       }
       if(typeof showToast==='function')showToast('✓ Emailed '+_lbl+' to '+toV,3500);
-      if(typeof addAuditEntry==='function')addAuditEntry(_auditClient,'Emailed “'+_lbl+'” to '+toV,_auditCid||undefined);
+      if(typeof addAuditEntry==='function')addAuditEntry(_auditClient,'Emailed “'+_lbl+'” to '+toV+(opts.step?' — '+opts.step:''),_auditCid||undefined);
       // Keys the _aiScrub scrubber recognizes: telemetry records that a document was emailed, never WHO or
       // WHICH.
-      if(typeof aiTrack==='function')aiTrack('DocEmailedToCaregiver',{recipient:toV,docName:_lbl});
+      if(typeof aiTrack==='function')aiTrack('DocEmailed',{});
       close();
     }).catch(function(err){
       btn.disabled=false;btn.textContent='Send Email';status.style.color='#B91C1C';
@@ -4305,8 +4314,8 @@ function _applyCardFields(apply,targetName){
     if(el)el.value=apply[k];                              // reflect in the Profile form if it's open
   });
   saveClients(getClients());
+  _auditWithSave('c:'+(prof._key||ref),'Applied card details: '+Object.keys(apply).map(function(k){return _CARD_FIELD_LABEL[k]||k;}).join(', '));
   if(typeof saveProfileSP==='function')saveProfileSP(name,prof);
-  if(typeof addAuditEntry==='function')_auditClientRef(ref,'Applied card details: '+Object.keys(apply).map(function(k){return _CARD_FIELD_LABEL[k]||k;}).join(', '));
   if(typeof showToast==='function')showToast('✓ Applied '+Object.keys(apply).length+' field(s) from the card',3000);
 }
 function openDocEditModal(index){
@@ -4458,7 +4467,7 @@ async function uploadHcDoc(){
   var files=Array.from(input.files);
   var res=await _uploadDocsOneByOne({clientType:'homecare',clientId:clientId,category:cat}, files,
     function(f){ return new File([f],cat+'__'+f.name,{type:f.type}); });
-  if(res.ok.length) aiTrack('DocumentUploaded',{clientType:'homecare',clientId:clientId,category:cat,files:res.ok.join(', ')});
+  if(res.ok.length) aiTrack('DocumentUploaded',{clientType:'homecare',clientId:clientId,category:cat,count:res.ok.length});
   if(res.failed.length){ status.textContent=_docUploadFailText(res); if(res.ok.length)loadHcDocs(clientId); return; }
   status.textContent='';input.value='';loadHcDocs(clientId);
 }
@@ -4478,7 +4487,7 @@ function handleDocScan(input){
   fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
   .then(function(r){if(!r.ok)throw new Error('Upload failed ('+r.status+')');_uploadIdDone(_uk);return r;})
   .then(function(){
-    aiTrack('DocumentUploaded',{clientType:'homecare',clientId:clientId,category:cat,files:f.name,source:'scan'});
+    aiTrack('DocumentUploaded',{clientType:'homecare',clientId:clientId,category:cat,count:1,source:'scan'});
     if(status)status.textContent='';input.value='';loadHcDocs(clientId);
   })
   .catch(function(e){if(status)status.textContent='Upload failed: '+e;});
@@ -4522,7 +4531,7 @@ async function uploadCgDoc(cgId){
   if(!input||!input.files||!input.files.length){showAlert('Please select a file first.');return;}
   var status=document.getElementById('cgDocStatus');status.textContent='Uploading...';
   var res=await _uploadDocsOneByOne({clientType:'caregiver',clientId:cgId}, Array.from(input.files));
-  if(res.ok.length) aiTrack('DocumentUploaded',{clientType:'caregiver',clientId:cgId,files:res.ok.join(', ')});
+  if(res.ok.length) aiTrack('DocumentUploaded',{clientType:'caregiver',clientId:cgId,count:res.ok.length});
   if(res.failed.length){ status.textContent=_docUploadFailText(res); if(res.ok.length)loadCgDocs(cgId); return; }
   status.textContent='';input.value='';loadCgDocs(cgId);
 }
@@ -4597,7 +4606,7 @@ function createClient(opts){
   _doCreateClient(name,first,middle,last,nickname);
 }
 function _doCreateClient(name,first,middle,last,nickname){
-  aiTrack('ClientCreated',{client:name});
+  aiTrack('ClientCreated',{});
   // A new record under a new key; its name is only a field.
   var rec={invoices:[],clientNotes:''}, p={}; p[name]=rec;
   p[name].clientName=name;p[name].firstName=first;p[name].middleName=middle;p[name].lastName=last;p[name].nickname=nickname;
@@ -4626,10 +4635,10 @@ function _doCreateClient(name,first,middle,last,nickname){
   p[name].gender=(document.getElementById('nc-gender')||{}).value||'';
   p[name].homePhone=((document.getElementById('nc-hphone')||{}).value||'').trim();
   p[name].preferredLanguage=langNormalize(document.getElementById('nc-lang'));
-  p[name].hasComplex=false;if(!p[name].tasks)p[name].tasks=captureStates();
+  p[name].hasComplex=false;   // no day pattern: the invoice grid still shows whoever was open last
   var authPick=_icAuthPick(), authFile=((document.getElementById('nc-auth-file')||{}).files||[])[0];
   var key=_newClientKey(rec), cl=getClients(); rec._name=name; cl[key]=rec; saveClients(cl);
-  saveProfileSP(name,_recOf(key));logActivity('client','New client added: '+name);
+  _logWhenSaved(saveProfileSP(name,_recOf(key)),'client','New client added: '+name);
   if(authPick==='manual'){navDetail(key,'auth');renderAuthPane(true);}
   else if(authPick==='import'&&authFile&&!isCarrierClient(rec)){
     navDetail(key,'auth');
@@ -4972,7 +4981,7 @@ function saveCaregiver(){
   var nickname=(document.getElementById('cg-nickname').value||'').trim();
   if(!first||!last){showAlert('First Name and Last Name are required.');return;}
   var name=(first+' '+last).trim();
-  aiTrack('CaregiverSaved',{caregiver:name});
+  aiTrack('CaregiverSaved',{});
   var cgs=getCaregivers();
   var id=document.getElementById('cg-editing-id').value||cgId();
   cgs[id]={name:name,firstName:first,middleName:middle,lastName:last,nickname:nickname,
@@ -5011,7 +5020,7 @@ function deleteCaregiver(){
 async function _doDeleteCaregiver(id,seen){
   var out=await _deleteRoster('caregiver',seen||_rosterSeen('caregiver',[id])); if(!out.deleted.length)return;
   addAuditEntry('','Caregiver DELETED: '+out.deleted[0]+' by '+currentUserEmail());
-  aiTrack('CaregiverDeleted',{caregiverId:id,caregiverName:out.deleted[0]});
+  aiTrack('CaregiverDeleted',{caregiverId:id});
   if(activeCgId&&activeCgId!==id){ renderCaregiverGrid();updateStats(); return; }   // someone else's page is open by now
   hideCgForm();activeCgId=null;
   document.getElementById('cgDetailView').style.display='none';
@@ -5171,13 +5180,14 @@ function buildSigningEmail(o){
   var brand='Liberty Home Care Assistance';
   var accent='#185FA5';
   var logoUrl=((typeof location!=='undefined'&&location.origin)?location.origin:'https://app.libertybellhealth.com')+'/email-logo.png';
+  // The document's title goes in the message only: a subject shows on a locked phone.
   var docName=esc((o.docName||'').trim()||'your document');
   var name=esc((o.name||'').trim()||'there');
   var url=o.signUrl||'#';
   var urlEsc=esc(url);
   var expiry='';
   try{ if(o.expiresAt) expiry=new Date(o.expiresAt).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}); }catch(e){}
-  var subject=o.isReminder ? ('Reminder — please sign '+docName) : ('Signature requested: '+docName);
+  var subject=o.isReminder ? 'Reminder — please sign your document from '+brand : 'Signature requested by '+brand;
   var lead=o.isReminder
     ? ('This is a friendly reminder that '+brand+' still needs your signature on <strong>'+docName+'</strong>. Your previous link has expired, so here is a fresh one.')
     : (brand+' has a document ready for your signature: <strong>'+docName+'</strong>. It only takes a minute to review and sign online — no account or app needed.');
@@ -5467,30 +5477,27 @@ function renderCgNotesPane(){
     });
   });
 }
-function renderCgAuditPane(){
-  var pane=document.getElementById('cgpane-audit');
-  var cg=getCaregivers()[activeCgId];
-  if(!pane||!cg)return;
-  pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading…</div>';
-  if(spToken){
-    fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:cg.name||activeCgId,limit:100})})
-      .then(function(r){return r.ok?r.json():Promise.reject();})
-      .then(function(rows){
-        pane.innerHTML='';
-        if(!rows.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';return;}
-        var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
-        rows.forEach(function(e){
-          var row=document.createElement('div');row.className='audit-row';
-          var ts=e.created_at?new Date(e.created_at).toLocaleString():e.ts||'';
-          row.innerHTML='<span class="audit-icon">—</span><div><div class="audit-text">'+esc(e.action)+'</div><div class="audit-who">'+esc(e.who)+' · '+esc(ts)+'</div></div>';
-          wrap.appendChild(row);
-        });
-        pane.appendChild(wrap);
-      })
-      .catch(function(){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';});
-  } else {
-    pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">Sign in to view audit log.</div>';
-  }
+function renderCgAuditPane(){ var cg=getCaregivers()[activeCgId]; if(cg)_renderStaffAudit('caregiver',activeCgId,cg.name,document.getElementById('cgpane-audit')); }
+// One staff record's history, by its id: a namesake's entries are never shown as this person's.
+function _renderStaffAudit(kind,id,name,pane){
+  if(!pane)return;
+  var note=function(t){ return '<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">'+t+'</div>'; };
+  if(!spToken){ pane.innerHTML=note('Sign in to view audit log.'); return; }
+  pane.innerHTML=note('Loading…');
+  return fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({record_type:kind,record_id:id,client:name||id,limit:100})})
+    .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
+    .then(function(res){
+      if(!stillOn(kind,id))return;   // another record is open by now
+      var rows=Array.isArray(res)?res:(res.rows||[]), unclear=Array.isArray(res)?0:(res.unclear||0);
+      pane.innerHTML=(rows.length?'<div style="max-width:600px;">'+rows.map(function(e){
+        var ts=e.created_at?new Date(e.created_at).toLocaleString():e.ts||'';
+        return '<div class="audit-row"><span class="audit-icon">—</span><div><div class="audit-text">'+esc(e.action)+'</div><div class="audit-who">'+esc(e.who)+' · '+esc(ts)+'</div></div></div>';
+      }).join('')+'</div>':note('No audit entries yet.'))+
+        (unclear?note(unclear+' older entr'+(unclear===1?'y':'ies')+' under this name '+(unclear===1?'is':'are')+' not shown: '+(unclear===1?'it doesn’t':'they don’t')+' say which person they were about.'):'');
+    })
+    .catch(function(){
+      if(stillOn(kind,id))pane.innerHTML='<div role="alert" style="color:#B91C1C;font-size:13px;padding:16px 0;">The history could not be loaded, so nothing is shown here. Open this tab again to retry.</div>';
+    });
 }
 function renderCgInfoPane(){
   if(!activeCgId)return;
@@ -5615,7 +5622,7 @@ function saveCgInfoPane(mine){
     return;
   }
   cg.name=_cgDisplayName(cg.firstName,cg.middleName,cg.lastName);
-  saveCaregiversLS(cgs);var _cgSave=saveCaregiverAPI(activeCgId,cg);
+  saveCaregiversLS(cgs);_auditWithSave('caregiver:'+activeCgId,'Caregiver profile updated');var _cgSave=saveCaregiverAPI(activeCgId,cg);
   var _asSaved=Object.assign({},cg);
   Promise.resolve(_cgSave).then(function(){ if((_formOpen.caregiver||{}).key===_id)_formOpened('caregiver',_id,_asSaved); },function(){ if(activeCgId===_id)cgUnsavedChanges=true; });
   _saveFetched(document.getElementById('cgi-ssn'),cgiSsn,_cgSave);
@@ -5624,7 +5631,6 @@ function saveCgInfoPane(mine){
   var st=cg.status||'active';
   document.getElementById('cgDetailMeta').innerHTML=esc(cg.emptype||'')+(cg.payRate?' · $'+esc(cg.payRate)+'/hr':'')+' &nbsp;<span class="cs-badge cs-'+cssToken(st)+'">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+'</span>';
   _savedWhenDone(document.getElementById('cgSaveInfoBtn'),_cgSave,'Save Changes');
-  addAuditEntry(cg.name,'Caregiver profile updated','staff');
   cgUnsavedChanges=false;
   renderCaregiverGrid();
 }
@@ -6330,17 +6336,22 @@ function _clientNameById(id){
 }
 // who: a client's name, or a caregiver's/caseworker's with opt 'staff'. A client's row also carries the
 // client's id (opt may give it), so the history stays together through a rename.
-function addAuditEntry(clientName,action,opt){
-  var who=currentUserEmail();
+// opt: a client's database id, or { kind, id } for a caregiver, caseworker or supervisor.
+function _auditLocal(clientName,action,opt){
+  var staff=opt&&typeof opt==='object', cid=staff?null:(typeof opt==='number'?opt:_clientIdFor(clientName));
   var log=getAuditLog();
-  var cid=opt==='staff'?null:(typeof opt==='number'?opt:_clientIdFor(clientName));
-  log.unshift({client:clientName,cid:cid||null,action:action,who:who,ts:new Date().toLocaleString()});
+  log.unshift({client:clientName,cid:cid||null,action:action,who:currentUserEmail(),ts:new Date().toLocaleString()});
   if(log.length>200)log=log.slice(0,200);
   try{_store.setItem('lhca_audit',JSON.stringify(log));}catch(e){}
+  return cid;
+}
+function addAuditEntry(clientName,action,opt){
+  var who=currentUserEmail(), cid=_auditLocal(clientName,action,opt);
   // Persist to the DB. This is the HIPAA §164.312(b) record, so a failure must be visible, including when
   // the token has expired.
   var body={event_type:'audit',client_name:clientName,action:action,who:who};
   if(cid)body.client_id=cid;
+  if(opt&&typeof opt==='object'){ body.record_type=opt.kind; body.record_id=opt.id; }
   _postAuditRecord(body);
 }
 // Shared writer for both audit paths. Surfaces a failure through the save-status toast rather than
@@ -6358,7 +6369,7 @@ function _postAuditRecord(body){
       }
     })
     .catch(function(e){
-      console.error('Audit save error:',e);
+      console.error('Audit save error');
       if(typeof _showSaveStatus==='function')_showSaveStatus('failed','Audit log write failed — this action was not recorded.');
     });
 }
@@ -6387,8 +6398,9 @@ function renderAuditPane(){
         pane.appendChild(wrap);
       })
       .catch(function(){
-        // Fallback to local cache
-        if(_isCurClient(ref))_renderAuditPaneLocal(pane);
+        if(!_isCurClient(ref))return;
+        pane.innerHTML='<div role="alert" style="color:#B91C1C;font-size:13px;padding:8px 0;">The full history could not be loaded. Below is only what was done in this browser since signing in.</div>';
+        _renderAuditPaneLocal(pane);
       });
   } else {
     _renderAuditPaneLocal(pane);
@@ -6398,7 +6410,7 @@ function _renderAuditPaneLocal(pane){
   // By id where the entry has one; older entries only by name.
   var cid=_clientIdFor(_curRef()), uniq=_nameIsUnique(_curRef());
   var log=getAuditLog().filter(function(e){ if(e.cid!=null)return cid!=null&&String(e.cid)===String(cid); return uniq&&e.client===activeProfileName; });
-  if(!log.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries for this client yet.</div>';return;}
+  if(!log.length){pane.insertAdjacentHTML('beforeend','<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries for this client yet.</div>');return;}
   var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
   log.forEach(function(e){
     var row=document.createElement('div');row.className='audit-row';
@@ -6560,7 +6572,7 @@ function deleteTodo(id){
     var _live=_now.filter(function(x){return idsToRemove[String(x.id)];});
     var remaining=_now.filter(function(x){return !idsToRemove[String(x.id)];});
     saveTodos(remaining);
-    _live.forEach(function(t){ if(t.dbId)deleteTaskAPI(t.dbId, _taskVersion(t)); });
+    _deleteTasks(_live);
     renderTodos();updateTaskBadge();
   },{title:'Remove Task',okText:'Remove'});
 }
@@ -6571,7 +6583,7 @@ function clearDoneTasks(){
     var keep=all.filter(function(t){return !t.done;});
     saveTodos(keep);
     // Also delete each completed task from the backend so they don't reappear on next load
-    done.forEach(function(t){if(t.dbId)deleteTaskAPI(t.dbId, _taskVersion(t));});
+    _deleteTasks(done);
     renderTodos();updateTaskBadge();
   },{title:'Clear Completed Tasks',okText:'Remove All'});
 }
@@ -6925,15 +6937,22 @@ function saveWorkflow(){
   // Insert in reverse so the parent ends up at the top, follow-ups directly below
   todos.unshift.apply(todos,newTasks);
   saveTodos(todos);
-  newTasks.forEach(function(t){saveTaskAPI(t);});
+  var saves=newTasks.map(function(t){return Promise.resolve(saveTaskAPI(t)).then(function(){return null;},function(){return t.text;});});
   updateTaskBadge();
   document.getElementById('workflowModal').classList.remove('open');
   if(document.getElementById('page-tasks').classList.contains('active'))renderTodos();
   if(activeProfileName&&document.getElementById('page-detail').classList.contains('active'))renderOverviewPane();
+  return Promise.all(saves).then(function(res){
+  var bad=res.filter(function(x){return x!==null;});
+  if(bad.length){
+    showAlert('NOT saved on the server, so only on this screen:\n\n• '+bad.join('\n• ')+'\n\nKeep the page open and press Retry on the red notice. Steps that were saved are not added again.',{title:'Workflow not fully saved',danger:true});
+    return;
+  }
   logActivity('client','Workflow created'+(client?' for '+client:''));
   var msg=newTasks.length+' task'+(newTasks.length>1?'s':'')+' added'+(client?' for '+client:'')+'.';
   if(newTasks.length>1)msg+='\n\nThe first step is the parent task; the rest are follow-ups under it (collapsed by default).';
   showConfirm(msg,function(){},{title:'Workflow Created',okText:'OK',danger:false});
+  });
 }
 
 //  EMAIL COMPOSER (Microsoft Graph)
@@ -7113,9 +7132,8 @@ function _clientKeyFor(name){
 function _nameHeld(name){ var c=getClients(); for(var k in c){ if(clientNameOf(k)===name)return true; } return false; }
 function _clientKeyById(id){
   if(id===null||id===undefined||id==='')return null;
-  var st=_readClientStore();
-  for(var k in st){ if(st[k]&&String(st[k]._dbId)===String(id))return k; }
-  return null;
+  _storedNamesNow();   // refreshes the map only if the clients changed; never re-reads them per lookup
+  return _storedIds[id]||null;
 }
 // One build of the store per tick: every reader in that pass gets the same record objects.
 var _clientsCache=null, _clientNamesCache=null;
@@ -7139,21 +7157,22 @@ function _foldLegacyIdMap(st){
 }
 // The stored _name of each record, for the store text it was read from. saveClients needs only these, so
 // it skips re-reading the whole store (most of a save's cost with hundreds of clients).
-var _storedNames=null, _storedNamesRaw=null;
+var _storedNames=null, _storedNamesRaw=null, _storedIds=null;   // _storedIds: database id → key, kept with the names
+function _noteId(ids,key,rec){ var id=rec._dbId; if(id!=null&&id!==''&&!(id in ids))ids[id]=key; }
 function _storedNamesNow(){
   var raw=_store.getItem('lhca_clients');
   if(_storedNames&&raw===_storedNamesRaw)return _storedNames;
-  var st=_readClientStore(), n={};
-  for(var k in st){ if(st[k]&&typeof st[k]==='object')n[k]=st[k]._name; }
-  _storedNames=n; _storedNamesRaw=raw;
+  var st=_readClientStore(), n={}, ids=Object.create(null);
+  for(var k in st){ if(st[k]&&typeof st[k]==='object'){ n[k]=st[k]._name; _noteId(ids,k,st[k]); } }
+  _storedIds=ids; _storedNames=n; _storedNamesRaw=raw;
   return n;
 }
 function _buildClientCaches(){
-  var st=_readClientStore(), c={}, nm={}, raw={};
+  var st=_readClientStore(), c={}, nm={}, raw={}, ids=Object.create(null);
   if(_foldLegacyIdMap(st)) _store.setItem('lhca_clients',JSON.stringify(st));
   for(var key in st){
     var prof=st[key]; if(!prof||typeof prof!=='object')continue;
-    raw[key]=prof._name;
+    raw[key]=prof._name; _noteId(ids,key,prof);
     var name=prof._name||prof.clientName||key; delete prof._name;
     prof._key=key;
     if(_ssnMem[key]!==undefined) prof.ssn=_ssnMem[key];
@@ -7161,7 +7180,7 @@ function _buildClientCaches(){
     c[key]=prof; nm[key]=name;
   }
   _clientsCache=c; _clientNamesCache=nm; _clientCacheOk=true;
-  _storedNames=raw; _storedNamesRaw=_store.getItem('lhca_clients');
+  _storedIds=ids; _storedNames=raw; _storedNamesRaw=_store.getItem('lhca_clients');
   Promise.resolve().then(function(){_clientCacheOk=null;});
 }
 // Clients by store key: every client, including any that share a name.
@@ -7194,8 +7213,8 @@ function _writeClients(out){
   Object.keys(_clientSyncedMem).forEach(function(k){ if(!out[k]) delete _clientSyncedMem[k]; });
   var txt=JSON.stringify(out);
   _store.setItem('lhca_clients',txt);
-  var n={}; for(var k2 in out){ n[k2]=out[k2]._name; }
-  _storedNames=n; _storedNamesRaw=_store.getItem('lhca_clients');
+  var n={}, ids=Object.create(null); for(var k2 in out){ n[k2]=out[k2]._name; _noteId(ids,k2,out[k2]); }
+  _storedIds=ids; _storedNames=n; _storedNamesRaw=_store.getItem('lhca_clients');
   return true;
 }
 // Takes the key-keyed view back. A record's name is its _name if set, else the stored one.
@@ -7268,6 +7287,20 @@ function _taskKey(t){
   if(t.recordType==='client'&&/^\d+$/.test(String(t.recordId||'')))return _clientKeyById(t.recordId);
   return (t.client&&_nameIsUnique(t.client))?_clientKeyFor(t.client):null;
 }
+// History for a change that is still being saved. The line waits with the record, goes out with the save and
+// is written by the server once that went through (or by this page, if the server didn't).
+// see DECISIONS.md#history-after-save
+var _auditWaiting={};
+function _auditWithSave(key,line){ var l=_auditWaiting[key]=_auditWaiting[key]||[]; if(l.indexOf(line)<0)l.push(line); }
+function _auditLines(key){ return (_auditWaiting[key]||[]).slice(); }
+function _auditDrop(key,sent){ var l=(_auditWaiting[key]||[]).filter(function(x){return sent&&sent.indexOf(x)<0;}); if(l.length)_auditWaiting[key]=l; else delete _auditWaiting[key]; }
+function _auditSaved(key,sent,result,name,opt){
+  if(!sent||!sent.length)return;
+  _auditDrop(key,sent);
+  sent.forEach(function(x){ if(result&&result.audited)_auditLocal(name,x,opt); else addAuditEntry(name,x,opt); });
+}
+// The activity line for a save, once it went through.
+function _logWhenSaved(pr,type,text){ Promise.resolve(pr).then(function(){logActivity(type,text);},function(){}); }
 function _auditClientRef(ref,action){ var id=_clientIdFor(ref); addAuditEntry(_nameOfRef(ref),action,id||undefined); }
 // A client reference that survives a rename: the store key (a name only for a client not stored yet).
 function _clientRef(name){ if(name!=null&&Object.prototype.hasOwnProperty.call(getClients(),name))return name; return (name!=null&&_clientKeyFor(name))||name; }
@@ -7617,13 +7650,15 @@ async function doBackupToOneDrive(includeFullSSN,silent,password){
     var path='Liberty Home Care Backups/'+fname;
     var resp=await _oneDrivePut(path,content,bytes);
     if(!resp.ok){
-      var errTxt=await resp.text();
+      var errTxt=_graphCode(await resp.text());
       // 403 likely means we don't have Files.ReadWrite scope yet — prompt re-sign-in
       if(resp.status===403){throw new Error('Permission denied. Sign out and sign back in, then accept OneDrive permission when prompted.');}
-      throw new Error('Upload failed ('+resp.status+'): '+errTxt.slice(0,200));
+      throw new Error(resp.status===202?'OneDrive did not finish storing the file.':'Upload failed ('+resp.status+', '+errTxt+')');
     }
     var info=await resp.json();
-    aiTrack('OneDriveBackup',{file:fname,size:bytes,fullSSN:!!includeFullSSN,auto:!!silent});
+    // Only a stored file of the right size is a backup.
+    if(!info||!info.id||Number(info.size)!==bytes)throw new Error('OneDrive did not confirm the whole file was stored.');
+    aiTrack('OneDriveBackup',{size:bytes,fullSSN:!!includeFullSSN,auto:!!silent});
     // After a successful manual backup, also prune old files
     if(!silent)pruneOldOneDriveBackups();
     if(!silent){
@@ -7680,13 +7715,7 @@ async function _oneDrivePut(path,content,bytes){
   var sess=await fetch(base+':/createUploadSession',{method:'POST',headers:{'Authorization':'Bearer '+spToken,'Content-Type':'application/json'},
     body:JSON.stringify({item:{'@microsoft.graph.conflictBehavior':'replace'}})});
   if(!sess.ok)return sess;
-  var up=(await sess.json()).uploadUrl, data=new TextEncoder().encode(content), CH=10*320*1024, last=null;
-  for(var off=0;off<data.length;off+=CH){
-    var end=Math.min(off+CH,data.length);
-    last=await fetch(up,{method:'PUT',headers:{'Content-Range':'bytes '+off+'-'+(end-1)+'/'+data.length},body:data.slice(off,end)});
-    if(!last.ok&&last.status!==202)return last;
-  }
-  return last;
+  return _putRanges((await sess.json()).uploadUrl,new TextEncoder().encode(content),10*320*1024);
 }
 // Strip the dirty-tracking baseline from anything leaving the app: _clientSig embeds the raw SSN, so
 // masking prof.ssn alone isn't enough.
@@ -8035,7 +8064,7 @@ async function _doRestore(parsed){
   var send=async function(kind,label,path,body){
     total++;
     var r=await apiRequest('POST',path,body);
-    if(!r.ok){ failed.push(label); console.error('restore write failed ['+label+']:',r.error); }
+    if(!r.ok){ failed.push(label); console.error('restore write failed',r.status); }
     else if(!(r.data&&r.data.existing)) added[kind]++;   // someone may have added it meanwhile
   };
   var missing=function(o,have){ return o&&typeof o==='object'&&!Array.isArray(o)?Object.keys(o).filter(function(id){return o[id]&&!have[id];}):[]; };
@@ -8076,7 +8105,7 @@ async function _doRestore(parsed){
       if(r.ssnIncomplete)ssnSkipped.push(nameOf(k));
       // The server restores the notes with the client; one older than Release 9.5 doesn't.
       if(r.notesAdded===undefined) await _restoreClientNotes(r.id,imp[k]); else notes+=r.notesAdded;
-    }catch(e){ console.error('restore failed ['+nameOf(k)+']:',e); failed.push('client '+nameOf(k)+(e&&e.message?' ('+e.message+')':'')); }
+    }catch(e){ console.error('restore failed for one client'); failed.push('client '+nameOf(k)+(e&&e.message?' ('+e.message+')':'')); }
     return null;
   };
   showToast('Restoring '+(total+keys.length)+' records to the database\u2026',4000);
@@ -8147,6 +8176,7 @@ function loadProfileIntoForm(prof){
   document.getElementById('hourlyRate').value=clientInvoiceRate(prof);
   document.getElementById('showComplex').checked=prof.hasComplex||false;toggleComplex();
   if(prof.tasks){applyStates(prof.tasks);lastLoadedStates=prof.tasks;}
+  else{ document.querySelectorAll('#svcBody td.mc.on, #cplxBody td.mc.on').forEach(function(c){c.classList.remove('on');}); lastLoadedStates=null; }
 }
 function captureFullInvoice(){
   var f=['clientName','medicaidId','billTo','worker','billingPeriod','hourlyRate','svcHH','svcMM','cplxHH','cplxMM','p1HH','p1MM','grandHH','grandMM','dateSubmitted','sigDate1','sigDate2'],d={};
@@ -8232,7 +8262,7 @@ function saveInvoiceToClient(){
 // before the dialog — a sync can replace the array meanwhile. see DECISIONS.md#current-record-across-async
 function _doSaveInvoiceToClient(bp,ref){
   var forClient=_nameNow(ref), rec=_recOf(ref); if(!forClient||!rec){showAlert('That client is no longer in the list, so the invoice was not saved.');return;}
-  aiTrack('InvoiceSaved',{client:forClient,period:bp});
+  aiTrack('InvoiceSaved',{period:bp});
   if(!rec.invoices)rec.invoices=[];
   var ex=rec.invoices.indexOf(_findInv(rec.invoices,bp));
   var existingStatus=(ex>=0)?(rec.invoices[ex].status||'draft'):null;
@@ -8249,14 +8279,14 @@ function _doSaveInvoiceToClient(bp,ref){
       status:existingStatus,
       data:captureFullInvoice()
     });
-    _auditClientRef(ref,'Invoice '+bp+' overwritten');
+    _auditWithSave('i:'+(rec._key||ref)+'|'+bp,'Invoice '+bp+' overwritten');
   } else {
     rec.invoices.unshift({billingPeriod:bp,savedAt:new Date().toLocaleString(),status:'draft',invoiceNote:'',data:captureFullInvoice()});
-    _auditClientRef(ref,'Invoice '+bp+' created');
+    _auditWithSave('i:'+(rec._key||ref)+'|'+bp,'Invoice '+bp+' created');
   }
   saveClients(getClients());var _invSave=saveProfileSP(forClient,rec);
   _invFormFrom(ref,_findInv(rec.invoices,bp));
-  logActivity('invoice','Invoice '+bp+' saved for '+forClient);
+  _logWhenSaved(_invSave,'invoice','Invoice '+bp+' saved for '+forClient);
   try{_store.removeItem('lhca_draft_'+forClient);}catch(e){}
   _savedWhenDone(document.getElementById('saveInvoiceBtn'),_invSave,'Save Invoice');
   document.getElementById('dupWarning').style.display='none';
@@ -8711,7 +8741,7 @@ function buildInvoiceHTML(){
 async function printInvoiceAsPDF(){
   var cn=document.getElementById('clientName')?document.getElementById('clientName').value.trim():'';
   var bp=document.getElementById('billingPeriod')?document.getElementById('billingPeriod').value.trim():'';
-  aiTrack('InvoicePrinted',{clientName:cn,billingPeriod:bp});
+  aiTrack('InvoicePrinted',{billingPeriod:bp});
   var btn=document.querySelector('button[onclick="printInvoiceAsPDF()"]');
   var oldText=btn?btn.textContent:'';
   if(btn){btn.disabled=true;btn.textContent='Generating…';}
@@ -9056,17 +9086,34 @@ async function captureInvoicePDF(){
 // ── Graph API email with PDF attachments ──────────────────────
 // Total ≤ 3.5 MB: one POST /me/sendMail. Larger: createDraft → upload session per attachment → send
 // (up to ~150 MB). attachments [{name, base64}], onProgress?(done, total, label).
+// The bytes a base64 text stands for (its padding is not data).
+function _b64Bytes(b){ return Math.floor(b.length*3/4)-(/==$/.test(b)?2:/=$/.test(b)?1:0); }
+// Microsoft's error code only: the full reply can repeat names and addresses.
+function _graphCode(text){ try{ return String(JSON.parse(text).error.code||'').replace(/[^\w.-]/g,'').slice(0,60)||'no details'; }catch(e){ return 'no details'; } }
+var MAIL_DIRECT_MAX=3.5*1024*1024;   // attachments up to this size are tried in one piece first
 async function sendMailWithPDF(toEmail,subject,bodyHtml,attachments,onProgress,ccEmails){
   if(!spToken)return {ok:false,err:'Not signed in'};
-  // Calculate total attachment size in bytes (base64 inflates ~33%, so actual=base64Length*0.75)
-  var totalBytes=0;
-  attachments.forEach(function(a){totalBytes+=Math.floor(a.base64.length*0.75);});
-  var THRESHOLD_BYTES=3.5*1024*1024; // stay safely under Graph's 4 MB sendMail cap
-  if(totalBytes<=THRESHOLD_BYTES){
-    return _sendMailDirect(toEmail,subject,bodyHtml,attachments,ccEmails);
+  var total=attachments.reduce(function(n,a){return n+_b64Bytes(a.base64);},0);
+  if(total<=MAIL_DIRECT_MAX){
+    var r=await _sendMailDirect(toEmail,subject,bodyHtml,attachments,ccEmails);
+    if(r.status!==413)return r;   // 413: too big in one piece, nothing was sent
   }
-  console.log('[Graph] Total attachments '+(totalBytes/1024/1024).toFixed(2)+' MB exceeds 3.5 MB — using upload-session flow');
   return _sendMailUploadSession(toEmail,subject,bodyHtml,attachments,onProgress,ccEmails);
+}
+// Sends a file in parts and follows the server's word on what is still missing. The answer is a success only
+// when the server says the file is complete; "accepted, more to come" at the end is a failure.
+async function _putRanges(url,data,size){
+  var off=0, stuck=0, last=null;
+  while(off<data.length){
+    var end=Math.min(off+size,data.length);
+    last=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/octet-stream','Content-Range':'bytes '+off+'-'+(end-1)+'/'+data.length},body:data.slice(off,end)});
+    if(!last.ok||last.status!==202)return last;
+    var next=NaN; try{ next=parseInt(((await last.json()).nextExpectedRanges||[])[0],10); }catch(e){}
+    if(isNaN(next))next=end;
+    if(next<=off&&++stuck>3)break;
+    off=next;
+  }
+  return {ok:false,status:202,text:function(){return Promise.resolve('');}};
 }
 
 // Fast path — direct sendMail with attachments inline (≤4 MB total)
@@ -9077,7 +9124,7 @@ async function _sendMailDirect(toEmail,subject,bodyHtml,attachments,ccEmails){
   try{
     var resp=await fetch('https://graph.microsoft.com/v1.0/me/sendMail',{method:'POST',headers:{'Authorization':'Bearer '+spToken,'Content-Type':'application/json'},body:JSON.stringify({message:msg,saveToSentItems:true})});
     if(resp.ok||resp.status===202||resp.status===204)return {ok:true};
-    var errText=await resp.text();
+    var errText=_graphCode(await resp.text());
     console.error('Graph sendMail failed',resp.status,errText);
     // A 4xx is a refusal (nothing sent). A 5xx may have happened after Outlook accepted it.
     return {ok:false,status:resp.status,err:errText,uncertain:resp.status>=500};
@@ -9096,7 +9143,9 @@ async function _sendMailUploadSession(toEmail,subject,bodyHtml,attachments,onPro
     var draftBody={subject:subject,body:{contentType:'HTML',content:bodyHtml},toRecipients:[{emailAddress:{address:toEmail}}]};
     if(ccList.length)draftBody.ccRecipients=ccList;
     var draftResp=await fetch('https://graph.microsoft.com/v1.0/me/messages',{method:'POST',headers:{'Authorization':'Bearer '+spToken,'Content-Type':'application/json'},body:JSON.stringify(draftBody)});
-    if(!draftResp.ok){var t=await draftResp.text();return {ok:false,status:draftResp.status,err:'Draft creation failed: '+t};}
+    if(!draftResp.ok)return {ok:false,status:draftResp.status,err:draftResp.status===403
+      ?'This email is too large to send in one piece, and the app has no permission to send it in parts. Send it to fewer clients at a time, or with smaller files.'
+      :'Draft creation failed ('+_graphCode(await draftResp.text())+')'};
     var draft=await draftResp.json();
     var msgId=draft.id;
 
@@ -9105,43 +9154,32 @@ async function _sendMailUploadSession(toEmail,subject,bodyHtml,attachments,onPro
       var att=attachments[i];
       progress(i,attachments.length,'Uploading '+att.name+'…');
       // Decode base64 to byte length
-      var byteLen=Math.floor(att.base64.length*0.75);
+      var byteLen=_b64Bytes(att.base64);
       // a) Create upload session
       var sessResp=await fetch('https://graph.microsoft.com/v1.0/me/messages/'+msgId+'/attachments/createUploadSession',{
         method:'POST',
         headers:{'Authorization':'Bearer '+spToken,'Content-Type':'application/json'},
         body:JSON.stringify({AttachmentItem:{attachmentType:'file',name:att.name,size:byteLen,contentType:'application/pdf'}})
       });
-      if(!sessResp.ok){var et=await sessResp.text();return {ok:false,status:sessResp.status,err:'Upload session failed for '+att.name+': '+et};}
+      if(!sessResp.ok)return {ok:false,status:sessResp.status,err:'Upload could not start ('+_graphCode(await sessResp.text())+')'};
       var sess=await sessResp.json();
       var uploadUrl=sess.uploadUrl;
       // b) Decode base64 → bytes (Uint8Array)
       var bin=atob(att.base64);
       var bytes=new Uint8Array(bin.length);
       for(var j=0;j<bin.length;j++)bytes[j]=bin.charCodeAt(j);
-      // c) Upload — for files <4 MB, single PUT works; for >4 MB, chunk in 4 MB pieces
-      var CHUNK=4*1024*1024;
-      if(bytes.length<=CHUNK){
-        var putResp=await fetch(uploadUrl,{method:'PUT',headers:{'Content-Type':'application/octet-stream','Content-Range':'bytes 0-'+(bytes.length-1)+'/'+bytes.length},body:bytes});
-        if(!putResp.ok&&putResp.status!==201){var pt=await putResp.text();return {ok:false,status:putResp.status,err:'Upload failed for '+att.name+': '+pt};}
-      } else {
-        // Chunked upload (rare — only triggered for very large signed PDFs)
-        for(var off=0;off<bytes.length;off+=CHUNK){
-          var end=Math.min(off+CHUNK,bytes.length);
-          var slice=bytes.slice(off,end);
-          var pr=await fetch(uploadUrl,{method:'PUT',headers:{'Content-Type':'application/octet-stream','Content-Range':'bytes '+off+'-'+(end-1)+'/'+bytes.length},body:slice});
-          if(!pr.ok&&pr.status!==201&&pr.status!==202){var prt=await pr.text();return {ok:false,status:pr.status,err:'Chunked upload failed: '+prt};}
-        }
-      }
+      // c) Upload in 4 MB pieces; the draft is sent only when every attachment is complete.
+      var up=await _putRanges(uploadUrl,bytes,4*1024*1024);
+      if(!up.ok)return {ok:false,status:up.status,err:up.status===202?'An attachment did not finish uploading':'Upload failed ('+_graphCode(await up.text())+')'};
     }
 
     // 3) Send the draft
     progress(attachments.length,attachments.length,'Sending email…');
     finalStep=true;   // only from here can an error leave the outcome unknown; before it, only a draft exists
     var sendResp=await fetch('https://graph.microsoft.com/v1.0/me/messages/'+msgId+'/send',{method:'POST',headers:{'Authorization':'Bearer '+spToken}});
-    if(!sendResp.ok&&sendResp.status!==202){var st=await sendResp.text();return {ok:false,status:sendResp.status,err:'Send failed: '+st,uncertain:sendResp.status>=500};}
+    if(!sendResp.ok&&sendResp.status!==202)return {ok:false,status:sendResp.status,err:'Send failed ('+_graphCode(await sendResp.text())+')',uncertain:sendResp.status>=500};
     return {ok:true};
-  }catch(e){console.error('Graph upload-session error:',e);return {ok:false,err:e.message,uncertain:finalStep};}
+  }catch(e){console.error('Graph upload-session error');return {ok:false,err:e.message,uncertain:finalStep};}
 }
 
 // ── Load invoice into page for capture ──── clientName: a store key or a name (shows the current name).
@@ -9187,10 +9225,11 @@ async function loadInvoiceForCapture(clientName,inv,period){
   // Reset first to avoid stale stamps from prior client; then stamp if any sig exists.
   resetSigArea(1);resetSigArea(2);
   var sigs=getSigs();
+  // No signature on record and more than one to pick from: left unsigned, never guessed. Sending asks first.
+  if(!_d.sigId&&sigs.length>1)sigs=[];
   if(!sigs.length&&_d.sigId)throw new Error('the '+period+' invoice for '+clientName+' was signed with a signature that has since been deleted. Re-sign it on the invoice before sending or downloading it.');
   if(sigs.length){
-    // Replay the signature this invoice was certified with. sigs[0] is only a fallback for records saved
-    // before the id was stored.
+    // Replay the signature this invoice was certified with.
     var _want=_d.sigId&&sigs.find(function(x){return x&&String(x.id)===String(_d.sigId);});
     if(_d.sigId&&!_want)throw new Error('the '+period+' invoice for '+clientName+' was signed with a signature that has since been deleted. Re-sign it on the invoice before sending or downloading it.');
     var _use=_want||sigs[0];
@@ -9431,6 +9470,7 @@ async function sendEmail(){
     // forced to 'draft' because validateInvoiceForSend skips submitted/paid, and a re-send must be checked.
     var _liveSE={ billingPeriod:bp, status:'draft', data:captureFullInvoice() };
     var issuesSE=validateInvoiceForSend(recName,profSE,_liveSE,cwRecSE);
+    if(!_liveSE.data.sigId&&getSigs().length)issuesSE.push('No signature has been placed on this invoice.');
     if(issuesSE.length){
       var proceed=false;
       await new Promise(function(res){
@@ -9558,7 +9598,7 @@ async function sendEmail(){
       renderOverviewPane();updateStats();
       _alertSendUncertain([recName],bp,ae);
     }else if(result.ok){
-      aiTrack('InvoiceEmailed',{clientName:cn,billingPeriod:bp,recipient:ae});
+      aiTrack('InvoiceEmailed',{billingPeriod:bp});
       renderOverviewPane();updateStats();
       if(_rows!==null)showToast('✓ Email sent to '+ae+' — invoice marked Submitted');
       else _alertEmailedNotRecorded([recName],bp,ae);
@@ -10464,8 +10504,10 @@ function saveProfileSP(name, data, quiet) {
   var _clientSigNow = _clientSig(data);
   var _clientUnchanged = dbId && data._clientSynced === _clientSigNow;
   var _lostSsn = false;
+  var _aKey = 'c:' + _ref, _sent = null;
   var _doSave = function(){
     if (_clientUnchanged) {
+      _auditDrop(_aKey);   // nothing changed, so there is nothing to record
       var now0 = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now0);
       var lsl0 = document.getElementById('lastSyncedLabel'); if (lsl0) lsl0.textContent = 'Last synced: ' + now0;
       return syncNewInvoices(name, data).then(function(){ return { skipped: true }; });
@@ -10475,6 +10517,8 @@ function saveProfileSP(name, data, quiet) {
     var _post = function (b) {
       return fetch(API_BASE + '/homecare-clients', { method: 'POST', headers: apiHeaders(), body: JSON.stringify(b), keepalive: true });
     };
+    _sent = _auditLines(_aKey);
+    if (_sent.length) { body.audit = _sent; body.audit_name = _nameNow(_ref) || name; } else { delete body.audit; delete body.audit_name; }
     return _post(body)
       .then(function (r) {
         if (r.status === 409) {
@@ -10483,7 +10527,7 @@ function saveProfileSP(name, data, quiet) {
           var ce = new Error("This client's info was changed by someone else. Reload to get the latest, then re-apply your edit.");
           ce.isConflict = true;
           return _rebaseClientSave(body, _changed, data._base).then(function (r2) {
-            if (!r2 || r2.status === 409) throw ce;
+            if (!r2 || r2.status === 409) { _auditDrop(_aKey); throw ce; }
             if (!r2.ok) { var er2 = new Error('HTTP ' + r2.status); er2.status = r2.status; throw er2; }
             return r2.json();
           });
@@ -10569,6 +10613,7 @@ function saveProfileSP(name, data, quiet) {
           pcs._clientSynced = _clientSigNow; pcs._base = _baseNow;
           saveClients(getClients());
         }
+        _auditSaved(_aKey, _sent, result, _nameNow(_ref) || name, Number(data._dbId) || undefined);
         if (result._rebased) _reloadWhenSaved();   // pick up the other person's edit (a rename, say)
         // The server now holds this SSN: drop it from memory so later saves don't send it again.
         if (body.ssn) {
@@ -10580,7 +10625,7 @@ function saveProfileSP(name, data, quiet) {
             saveClients(getClients());
           }
         }
-        aiTrack('ClientInfoUpdated',{clientName:name,clientStatus:body.client_status});
+        aiTrack('ClientInfoUpdated',{clientStatus:body.client_status});
         var now = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now);
         var lsl = document.getElementById('lastSyncedLabel'); if (lsl) lsl.textContent = 'Last synced: ' + now;
         // Chain the invoice sync so a failed invoice write fails the whole save (with Retry) rather than showing a
@@ -10899,7 +10944,7 @@ function syncNewInvoices(name, data) {
     // Dirty-tracking: skip an existing invoice whose persisted fields are unchanged since its last confirmed
     // save, avoiding write amplification and false conflicts. A new invoice always sends.
     var sig = _invoiceSig(inv);
-    if (inv.dbId && _invoiceSynced(inv)) return Promise.resolve();
+    if (inv.dbId && _invoiceSynced(inv)) { _auditDrop('i:' + ref + '|' + (inv.billingPeriod || '')); return Promise.resolve(); }
     // A conflicted invoice is never auto-sent: any write would destroy the server's different content. It
     // stays local until resolveInvoiceConflict() picks a winner.
     if (inv._conflict) { conflicts.push(inv.billingPeriod || '(no period)'); return Promise.resolve(); }
@@ -10921,6 +10966,8 @@ function syncNewInvoices(name, data) {
       if (inv.rowVersion) payload.expected_version = inv.rowVersion;
     }
     var period = inv.billingPeriod || '', savedAt = inv.savedAt;
+    var aKey = 'i:' + ref + '|' + period, lines = _auditLines(aKey), cName = _nameNow(ref) || name;
+    if (lines.length) { payload.audit = lines; payload.audit_name = cName; }
     return fetch(API_BASE + '/invoices', {
       method: 'POST', headers: apiHeaders(), body: JSON.stringify(payload),
     }).then(function (r) {
@@ -10936,6 +10983,8 @@ function syncNewInvoices(name, data) {
             conflicts.push(period || '(no period)');
             return null;
           }
+          // Nobody edited it: the client is not one we invoice. Kept here, and saved once they are Active.
+          if (bodyJson && bodyJson.notBillable) throw new Error('Invoice ' + (period || '(no period)') + ' was not saved. ' + bodyJson.error);
           if (!(bodyJson && bodyJson.id)) { conflicts.push(period || '(no period)'); return null; }
           var serverId = bodyJson.id, serverVer = bodyJson.row_version || null;
           return fetch(API_BASE + '/invoices?clientId=' + encodeURIComponent(clientDbId), { headers: apiHeaders() })
@@ -10952,6 +11001,7 @@ function syncNewInvoices(name, data) {
                 String(srv.invoice_note || '')   === String(payload.invoice_note || '');
               _adoptInvoiceConflict(ref, period, savedAt, inv, serverId,
                                     same ? serverVer : null, same ? sig : null, !same, serverVer);
+              if (same) _auditSaved(aKey, lines, null, cName, Number(clientDbId)); else _auditDrop(aKey);
               if (!same) conflicts.push(period || '(no period)');
               return null;
             });
@@ -10967,6 +11017,7 @@ function syncNewInvoices(name, data) {
       }
       return r.json();
     }).then(function (result) {
+      if (result) _auditSaved(aKey, lines, result, cName, Number(clientDbId));
       if (result) writeBacks.push({ isNew: isNew, dbId: inv.dbId, period: period, savedAt: savedAt, newId: result.id, newVersion: result.row_version, sig: sig });
     }).catch(function (e) {
       console.error('Sync invoice error (' + period + '):', e);
@@ -11103,7 +11154,7 @@ async function deleteClientOnServer(ref, seen) {
 // so it is explained (onRefused, or a message) instead of offering Retry.
 function deleteInvoiceAPI(dbId, clientName, billingPeriod, onDeleted, version, onRefused) {
   if (!dbId) { if (onDeleted) onDeleted(); return; }
-  aiTrack('InvoiceDeleted',{invoiceDbId:dbId,clientName:clientName||'',billingPeriod:billingPeriod||''});
+  aiTrack('InvoiceDeleted',{invoiceDbId:dbId,billingPeriod:billingPeriod||''});
   // D10: onDeleted runs only on a confirmed 2xx, so a failed delete never removes the row locally while it
   // lives on the server.
   var doDel=function(){return surfaceSaveFailure(
@@ -11181,7 +11232,7 @@ function loadCaregiversAPI() {
       return r.json();
     })
     .then(function (cgs) {
-      if (!Array.isArray(cgs)) { console.warn('Caregivers API returned non-array:', cgs); syncEnd(); return; }
+      if (!Array.isArray(cgs)) { console.warn('Caregivers API returned non-array'); syncEnd(); return; }
       var obj = {};
       cgs.forEach(function (cg) {
         obj[cg.id] = {
@@ -11308,7 +11359,9 @@ function saveCaregiverAPI(id, cg, quiet) {
     if (!full.milogin_password) delete full.milogin_password;
     var base = cg._rowVersion ? cg._base : null;
     var d = _rosterDiff(full, base), body = d.body;
-    if (d.changed && !d.changed.length) return Promise.resolve({ id: id, row_version: cg._rowVersion, unchanged: true });
+    var _aKey = 'caregiver:' + id, _sent = _auditLines(_aKey);
+    if (d.changed && !d.changed.length) { _auditDrop(_aKey); return Promise.resolve({ id: id, row_version: cg._rowVersion, unchanged: true }); }
+    if (_sent.length) { body.audit = _sent; body.audit_name = cg.name||id; }
     // Optimistic concurrency: a stale save is refused (409), then merged if the edits don't overlap.
     if (cg._rowVersion) body.expected_version = cg._rowVersion;
     // keepalive (in _rosterPost) survives tab close, so the pagehide note flush can deliver.
@@ -11328,6 +11381,7 @@ function saveCaregiverAPI(id, cg, quiet) {
         var cgs = getCaregivers(); if (cgs[id]) { cgs[id]._rowVersion = result.row_version; cgs[id]._base = cg._base; saveCaregiversLS(cgs); }
       }
       if (result && result.links_revoked) showToast('The email or date of birth changed, so '+(result.links_revoked===1?'the open signing link was':result.links_revoked+' open signing links were')+' cancelled. Send a new one from Documents.', 9000);
+      _auditSaved(_aKey, _sent, result, cg.name||id, { kind: 'caregiver', id: id });
       if (result && result._rebased) _rosterReloadSoon(loadCaregiversAPI);
       // The server now holds this SSN: drop it from memory so later saves don't send it again.
       if (body.ssn) {
@@ -11341,7 +11395,7 @@ function saveCaregiverAPI(id, cg, quiet) {
   };
   var _pr = quiet ? _doSave() : trackSave(cg.name||id, _doSave);
   _pr.then(function(){ _rosterMarkUnsaved('caregiver', id, false); },
-           function(e){ _rosterMarkUnsaved('caregiver', id, !_isConflict(e)); });  // handled here; caller keeps _pr
+           function(e){ if (_isConflict(e)) _auditDrop('caregiver:' + id); _rosterMarkUnsaved('caregiver', id, !_isConflict(e)); });  // handled here; caller keeps _pr
   return _trackRosterSave(_pr);
 }
 var _ROSTER={
@@ -11447,46 +11501,63 @@ function saveTaskAPI(todo) {
     var _all = getTodos(), _i = _all.findIndex(function (x) { return x && x.id === todo.id; });
     if (_i >= 0) { _all[_i].recordType = todo.recordType; _all[_i].recordId = todo.recordId; _all[_i].client = todo.client; saveTodos(_all); }
   }
-  // If this task has no server row yet and a create is already in flight for it, wait for that one
-  // to assign the id and then save AGAINST it — instead of racing it into a second INSERT.
-  if (todo && !todo.dbId && _taskCreateInFlight[todo.id]) {
-    return _taskCreateInFlight[todo.id].then(function () { return saveTaskAPI(todo); });
+  // One task's saves go out one at a time, each reading the task as it is by then: the second of two quick
+  // edits finds the id the first one was given instead of making another task.
+  var key = todo && todo.id, had = !!_liveTask(todo);
+  var run = function () { return _saveTaskAPIInner(todo, had); };
+  var prev = key != null && _taskSaveChain[key];
+  var p = prev ? prev.then(run) : run();
+  if (key != null) {
+    var tail = Promise.resolve(p).catch(function () {});
+    _taskSaveChain[key] = tail;
+    tail.then(function () { if (_taskSaveChain[key] === tail) delete _taskSaveChain[key]; });
   }
-  var _isCreate = !!(todo && !todo.dbId);
-  // Edits of one task go out one at a time, each carrying the version the previous one returned.
-  // Sent together, a quick tick-then-untick would carry the same version and the second would 409.
-  var _key = todo && todo.id;
-  var _prev = _key != null && _taskSaveChain[_key];
-  var _p = _prev ? _prev.then(function () { return _saveTaskAPIInner(todo); }) : _saveTaskAPIInner(todo);
-  if (_key != null) {
-    var _tail = Promise.resolve(_p).catch(function () {});
-    _taskSaveChain[_key] = _tail;
-    _tail.then(function () { if (_taskSaveChain[_key] === _tail) delete _taskSaveChain[_key]; });
-  }
-  if (_isCreate && todo && todo.id != null) {
-    _taskCreateInFlight[todo.id] = Promise.resolve(_p).catch(function () {})
-      .then(function () { delete _taskCreateInFlight[todo.id]; });
-  }
-  return _p;
+  return p;
 }
-function _saveTaskAPIInner(todo) {
+// Tasks this page created: their own id → { dbId, version }. A load gives the task the server's id, so later
+// saves and deletes of the same task look here.
+var _taskMade = Object.create(null);
+function _liveTask(todo) {
+  var made = todo && _taskMade[todo.id];
+  return (todo && getTodos().find(function (x) { return x && (x.id === todo.id || (made && String(x.dbId) === String(made.dbId))); })) || null;
+}
+// The first step's database id, waiting for (or retrying) its save. null: no first step, or it is gone.
+function _taskParentReady(t) {
+  var pid = t.parentId, id = _taskParentDbId(t);
+  if (!pid || id) return Promise.resolve(id);
+  var parent = getTodos().find(function (x) { return x && String(x.id) === String(pid); });
+  if (!parent) return Promise.resolve(null);
+  return Promise.resolve(_taskSaveChain[pid] || saveTaskAPI(parent)).catch(function () {}).then(function () {
+    var now = _taskParentDbId(t);
+    if (!now) throw new Error('the first step is not saved yet');
+    return now;
+  });
+}
+function _saveTaskAPIInner(todo, had) {
   // Join the in-flight counter the loaders gate on. _rosterSaveMarked adds the durable dirty flag, so a
   // failed edit to a synced task isn't reverted by the next load.
   return _trackRosterSave(_rosterSaveMarked('task', todo.id, trackSave('task: '+(todo.text||'').slice(0,32), function(){
-    return fetch(API_BASE + '/tasks', {
+    var live = _liveTask(todo), made = _taskMade[todo.id];
+    if (!live && had) return Promise.resolve({ skipped: true });   // removed meanwhile
+    var t = Object.assign({}, todo, live || {});
+    if (!t.dbId && made) { t.dbId = made.dbId; t.rowVersion = made.version; }
+    var send = function (parentDbId) { return fetch(API_BASE + '/tasks', {
       method: 'POST', headers: apiHeaders(),
       body: JSON.stringify({
-        id: todo.dbId || undefined, text: todo.text, done: todo.done ? 1 : 0,
-        due: todo.due || null, client: todo.client || '', priority: todo.priority || 'normal', source: 'homecare',
-        parent_id: _taskParentDbId(todo), note: todo.note || null, done_at: todo.doneAt || null,
-        status: todo.status || 'open', waiting_on: todo.waitingOn || null, assigned_to: todo.assignee || null,
-        category: todo.category || null, record_type: todo.recordType || null, record_id: todo.recordId || null,
-        source_key: todo.sourceKey || null, auto_reason: todo.autoReason || null,
+        id: t.dbId || undefined, text: t.text, done: t.done ? 1 : 0,
+        due: t.due || null, client: t.client || '', priority: t.priority || 'normal', source: 'homecare',
+        parent_id: parentDbId, note: t.note || null, done_at: t.doneAt || null,
+        status: t.status || 'open', waiting_on: t.waitingOn || null, assigned_to: t.assignee || null,
+        category: t.category || null, record_type: t.recordType || null, record_id: t.recordId || null,
+        source_key: t.sourceKey || null, auto_reason: t.autoReason || null,
+        // The same key on every try: a repeat finds the task the first one made.
+        create_key: (!t.dbId && !t.sourceKey && t.id) || undefined,
         // An edit only applies if the task is still the one this browser last read.
-        expected_version: (todo.dbId && _taskVersion(todo)) || undefined,
+        expected_version: (t.dbId && (_taskVersion(t) || t.rowVersion)) || undefined,
       }),
-    }).then(function (r) {
-      if (r.status === 409 || (r.status === 404 && todo.dbId)) {
+    }); };
+    return (t.parentId ? _taskParentReady(t).then(send) : send(null)).then(function (r) {
+      if (r.status === 409 || (r.status === 404 && t.dbId)) {
         // Not retried: the next load shows the server's copy (or drops a deleted task).
         var ce = new Error(r.status === 409
           ? 'This task was changed by someone else, so your edit was not saved. Showing their version.'
@@ -11498,26 +11569,26 @@ function _saveTaskAPIInner(todo) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (result) {
-      if (result && result.row_version) {
-        todo.rowVersion = result.row_version;
-        try{ var _v=getTodos(); var _vi=_v.findIndex(function(x){return x && x.id===todo.id;});
-             if(_vi>=0){ _v[_vi].rowVersion=result.row_version; saveTodos(_v); } }catch(e){}
-      }
+      if (!result) return result;
+      if (!t.dbId && result.id) _taskMade[todo.id] = { dbId: result.id, version: result.row_version || null };
+      else if (made && result.row_version) made.version = result.row_version;
+      if (result.row_version) todo.rowVersion = result.row_version;
+      var all = getTodos(), i = all.findIndex(function (x) { return x && (x.id === todo.id || (t.dbId && String(x.dbId) === String(t.dbId))); });
       // Another browser already made this automatic task: keep theirs, drop our copy.
-      if (result && result.existing && !todo.dbId) {
-        try{ var _a=getTodos(); if(_a.some(function(x){return x && String(x.dbId)===String(result.id);})){
-          saveTodos(_a.filter(function(x){return !(x && x.id===todo.id);})); return result; } }catch(e){}
+      if (result.existing && !t.dbId && t.sourceKey && all.some(function (x) { return x && String(x.dbId) === String(result.id); })) {
+        saveTodos(all.filter(function (x) { return !(x && x.id === todo.id); })); return result;
       }
-      if (!todo.dbId && result.id) {
-        todo.dbId = result.id;
-        // Persist the new dbId: callers run saveTodos() before this resolves, so without the write-back the next
-        // load keeps both copies, a duplicate task.
-        try{ var _t=getTodos(); var _i=_t.findIndex(function(x){return x && x.id===todo.id;});
-             if(_i>=0 && !_t[_i].dbId){ _t[_i].dbId=result.id; saveTodos(_t); } }catch(e){}
+      if (!todo.dbId && result.id) todo.dbId = result.id;
+      if (i >= 0) {
+        if (!all[i].dbId && result.id) all[i].dbId = result.id;
+        if (result.row_version) all[i].rowVersion = result.row_version;
+        saveTodos(all);
       }
+      // An earlier try had made this task, maybe before the latest edit: put what is here on top of it.
+      if (result.existing && !t.dbId && !t.sourceKey) return _saveTaskAPIInner(todo, had).then(function () { return result; });
       return result;
     });
-  })));
+  }, { key: 'task:' + todo.id })));
 }
 // The newest version this browser holds for a task: the stored copy, which a finished save updated.
 function _taskVersion(todo){
@@ -11531,13 +11602,18 @@ function _taskParentDbId(todo){
   try{
     var parent=getTodos().find(function(x){return x&&String(x.id)===String(pid);});
     if(parent&&parent.dbId)return parent.dbId;
+    if(_taskMade[pid])return _taskMade[pid].dbId;
     if(/^\d+$/.test(String(pid)))return pid;   // already a DB id (a task loaded from the server)
   }catch(e){}
   return null;
 }
-// One create in flight per task: dbId exists only after the first POST resolves, so a quick second save
-// would INSERT a duplicate.
-var _taskCreateInFlight = Object.create(null);
+// Deletes tasks from the server. One still being created is deleted once its id is known.
+function _deleteTasks(list) {
+  list.forEach(function (t) {
+    var gone = function () { var made = _taskMade[t.id], id = t.dbId || (made && made.dbId); if (id) deleteTaskAPI(id, (made && made.version) || t.rowVersion || null); };
+    if (_taskSaveChain[t.id]) _taskSaveChain[t.id].then(gone); else gone();
+  });
+}
 function deleteTaskAPI(dbId, version) {
   if (!dbId) return;
   // Sends the version it read, so a task someone else changed meanwhile isn't deleted (409). A 404 means
@@ -11611,7 +11687,9 @@ function saveCaseworkerAPI(cw, quiet){
   var _doSave = function(){
     var full = _cwBody(cw), base = cw._rowVersion ? cw._base : null;
     var d = _rosterDiff(full, base), body = d.body;
-    if (d.changed && !d.changed.length) return Promise.resolve({ id: cw.id, row_version: cw._rowVersion, unchanged: true });
+    var _aKey = 'caseworker:' + cw.id, _sent = _auditLines(_aKey);
+    if (d.changed && !d.changed.length) { _auditDrop(_aKey); return Promise.resolve({ id: cw.id, row_version: cw._rowVersion, unchanged: true }); }
+    if (_sent.length) { body.audit = _sent; body.audit_name = cw.name||cw.id; }
     // Optimistic concurrency: a stale save is refused (409), then merged if the edits don't overlap.
     if (cw._rowVersion) body.expected_version = cw._rowVersion;
     return _rosterPost('/caseworkers', body, d.changed, base,
@@ -11629,13 +11707,14 @@ function saveCaseworkerAPI(cw, quiet){
         var cws = getCaseworkers(); var c = cws.find(function(x){return x.id===cw.id;});
         if (c) { c._rowVersion = result.row_version; c._base = cw._base; saveCaseworkersLS(cws); }
       }
+      _auditSaved(_aKey, _sent, result, cw.name||cw.id, { kind: 'caseworker', id: cw.id });
       if (result && result._rebased) _rosterReloadSoon(loadCaseworkersAPI);
       return result;
     });
   };
   var _pr = quiet ? _doSave() : trackSave(cw.name||cw.id||'caseworker', _doSave);
   _pr.then(function(){ _rosterMarkUnsaved('caseworker', cw.id, false); },
-           function(e){ _rosterMarkUnsaved('caseworker', cw.id, !_isConflict(e)); });
+           function(e){ if (_isConflict(e)) _auditDrop('caseworker:' + cw.id); _rosterMarkUnsaved('caseworker', cw.id, !_isConflict(e)); });
   return _trackRosterSave(_pr);
 }
 function cwId(){return 'cw_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);}
@@ -11922,29 +12001,7 @@ function handleSupDocScan(input){
     .then(function(){if(!stillOn('supervisor',supId))return;if(status)status.textContent='';input.value='';renderSupDocsPane();})
     .catch(function(e){if(!stillOn('supervisor',supId))return;if(status)status.textContent='Upload failed: '+e;});
 }
-function renderSupAuditPane(){
-  var pane=document.getElementById('suppane-audit'); var s=getSupervisors()[activeSupId];
-  if(!pane||!s)return;
-  if(!spToken){ pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">Sign in to view audit log.</div>'; return; }
-  var supId=activeSupId;
-  pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading…</div>';
-  fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:s.name||supId,limit:100})})
-    .then(function(r){return r.ok?r.json():Promise.reject();})
-    .then(function(rows){
-      if(!stillOn('supervisor',supId))return;
-      if(!rows.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';return;}
-      pane.innerHTML='';
-      var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
-      rows.forEach(function(e){
-        var row=document.createElement('div');row.className='audit-row';
-        var ts=e.created_at?new Date(e.created_at).toLocaleString():e.ts||'';
-        row.innerHTML='<span class="audit-icon">—</span><div><div class="audit-text">'+esc(e.action)+'</div><div class="audit-who">'+esc(e.who)+' · '+esc(ts)+'</div></div>';
-        wrap.appendChild(row);
-      });
-      pane.appendChild(wrap);
-    })
-    .catch(function(){ if(stillOn('supervisor',supId))pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>'; });
-}
+function renderSupAuditPane(){ var s=getSupervisors()[activeSupId]; if(s)_renderStaffAudit('supervisor',activeSupId,s.name,document.getElementById('suppane-audit')); }
 function saveSupDetail(){
   if(!ffCheck('supd-'))return;
   var id=document.getElementById('supd-id').value;
@@ -12435,7 +12492,7 @@ function deleteCaseworkerFromDetail(){
   showConfirm('Delete caseworker "'+cw.name+'"? This cannot be undone.',async function(){
     var out=await _deleteRoster('caseworker',seen); if(!out.deleted.length)return;
     addAuditEntry('','Caseworker DELETED: '+out.deleted[0]+' by '+currentUserEmail());
-    aiTrack('CaseworkerDeleted',{caseworkerId:idToDelete,caseworkerName:cw.name||idToDelete});
+    aiTrack('CaseworkerDeleted',{caseworkerId:idToDelete});
     showCwGrid();
   },{title:'Delete Caseworker',okText:'Delete'});
 }
@@ -12773,13 +12830,12 @@ function saveCwInfoPane(mine){
     return;
   }
   cw.name=(cw.first_name+(cw.middle_name?' '+cw.middle_name:'')+' '+cw.last_name).trim();
-  saveCaseworkersLS(arr);var _cwSave=saveCaseworkerAPI(cw);
+  saveCaseworkersLS(arr);_auditWithSave('caseworker:'+cw.id,'Caseworker profile updated');var _cwSave=saveCaseworkerAPI(cw);
   var _asSaved=Object.assign({},cw);
   Promise.resolve(_cwSave).then(function(){ if((_formOpen.caseworker||{}).key===_id)_formOpened('caseworker',_id,_asSaved); },function(){ if(activeCwId===_id)cwUnsavedChanges=true; });
   document.getElementById('cwDetailName').textContent=(cw.title?cw.title+' ':'')+cw.name;
   document.getElementById('cwDetailMeta').innerHTML=esc(cw.agency||'')+(cw.phone?' · '+esc(cw.phone):'')+(cw.org?' &nbsp;'+_cwOrgBadge(cw):'');
   _savedWhenDone(document.getElementById('cwSaveInfoBtn'),_cwSave,'Save Changes');
-  addAuditEntry(cw.name,'Caseworker profile updated','staff');
   cwUnsavedChanges=false;
   renderCaseworkerList();
 }
@@ -12888,32 +12944,7 @@ function handleCwDocScan(input){
     .then(function(){if(status)status.textContent='';input.value='';renderCwDocsPane();})
     .catch(function(e){if(status)status.textContent='Upload failed: '+e;});
 }
-function renderCwAuditPane(){
-  if(!activeCwId)return;
-  var pane=document.getElementById('cwpane-audit');
-  var cw=getCaseworkers().find(function(c){return c.id===activeCwId;});
-  if(!pane||!cw)return;
-  pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading…</div>';
-  if(spToken){
-    fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:cw.name||activeCwId,limit:100})})
-      .then(function(r){return r.ok?r.json():Promise.reject();})
-      .then(function(rows){
-        pane.innerHTML='';
-        if(!rows.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';return;}
-        var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
-        rows.forEach(function(e){
-          var row=document.createElement('div');row.className='audit-row';
-          var ts=e.created_at?new Date(e.created_at).toLocaleString():e.ts||'';
-          row.innerHTML='<span class="audit-icon">—</span><div><div class="audit-text">'+esc(e.action)+'</div><div class="audit-who">'+esc(e.who)+' · '+esc(ts)+'</div></div>';
-          wrap.appendChild(row);
-        });
-        pane.appendChild(wrap);
-      })
-      .catch(function(){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries yet.</div>';});
-  } else {
-    pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">Sign in to view audit log.</div>';
-  }
-}
+function renderCwAuditPane(){ var cw=getCaseworkers().find(function(c){return c.id===activeCwId;}); if(cw)_renderStaffAudit('caseworker',activeCwId,cw.name,document.getElementById('cwpane-audit')); }
 
 //  DIALOG FOCUS — every pop-up is a .modal-overlay.open. Focus moves in on open, Tab stays inside the
 // topmost, and returns to the opener on close. One observer covers static and built-on-the-fly modals.
@@ -14013,6 +14044,12 @@ function setBillingPeriod(el){
   _billPeriod=v;renderBillingPage(true);
 }
 // Every active MDHHS client billed for the period, with its invoice and what (if anything) blocks it.
+// Why no invoice can be made for this client, or '' when it can. Same rule as the server's.
+function _notBillable(prof){
+  if(isCarrierClient(prof))return 'This is a managed-care (carrier) client. Billing goes through the carrier’s software, so invoices aren’t created here.';
+  if(!isInvoiceableStatus(prof))return 'This client is '+(prof.clientStatus==='inactive'?'In Progress':prof.clientStatus)+', so they are not invoiced. Set them Active first if service has started.';
+  return '';
+}
 function _billingRows(period){
   // By store key: two clients with one name are two rows, billed apart.
   var profiles=getClients(), cws=getCaseworkers(), gen={};
@@ -14027,7 +14064,7 @@ function _billingRows(period){
     else if(!hasBillableAuthorization(p,period))blocker='Approval starts '+_effectivePeriod(p.authorization);
     else if(gen[n]&&gen[n].partialMonth)blocker='Starts mid-month';
     else if(!cw||!cw.email)blocker='No caseworker email';
-    return {key:n,name:clientNameOf(n),prof:p,inv:inv,cw:cw,blocker:blocker,canGen:!inv&&!!gen[n]};
+    return {key:n,name:clientNameOf(n),prof:p,inv:inv,cw:cw,blocker:blocker,canGen:!inv&&!!gen[n]&&!gen[n].partialMonth,firstMonth:!inv&&!!(gen[n]&&gen[n].partialMonth)};
   });
 }
 function _billHours(inv){
@@ -14143,13 +14180,14 @@ function renderBillingPage(fresh){
   body.innerHTML=html;
   var tb=document.getElementById('billTabBody');
   if(_billTab==='generate'){
-    var nGen=rows.filter(function(r){return r.canGen&&r.blocker!=='Starts mid-month';}).length;
+    var nGen=rows.filter(function(r){return r.canGen;}).length;
     tb.innerHTML='<div class="bill-bar"><span class="bill-hint">Drafts are built from each client’s authorization. Clients with no authorized hours can’t be generated; fix them on their Authorization tab.</span>'+
         (nGen?'<button class="btn btn-primary btn-sm" onclick="autoGenerateMonthlyInvoices(\''+escJsAttr(period)+'\')">Generate '+nGen+' draft'+(nGen>1?'s':'')+'</button>':'')+'</div>'+
       _billTable(['Client','Authorized / month','Caseworker','Prerequisites','Invoice'],rows.map(function(r){
         var a=authForPeriod(r.prof,period)||{}, auth=(a.hours||a.minutes)?(a.hours||0)+':'+String(a.minutes||0).padStart(2,'0'):'—';
         var act=r.inv?'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Open</button> '+_billBadge(r.inv.status)
           :r.canGen?'<button class="btn btn-primary btn-sm" onclick="billingGenerateOne(\''+escJsAttr(r.key)+'\')">Generate</button>'
+          :r.firstMonth?'<button class="btn btn-primary btn-sm" onclick="navDetail(\''+escJsAttr(r.key)+'\',\'auth\')" title="Choose full month or prorated on the Authorization tab">Review first month</button>'
           :'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Create manually</button>';
         return '<tr><td>'+_billClientLink(r.key)+'</td><td>'+esc(auth)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+
           (r.blocker?_billNote(r.blocker,'warn'):_billNote('Ready','ok'))+'</td><td>'+act+'</td></tr>';
@@ -14673,6 +14711,7 @@ function createFirstInvoiceFromAuth(){
   if(!activeProfileName)return;
   var ref=_curRef(), p=getClients(), prof=curClient();
   if(!prof||!hasAuthorization(prof)){ showAlert('No DHS-1210 authorization on file for this client.'); return; }
+  var _no=_notBillable(prof); if(_no){ showAlert(_no); return; }
   // Approved hours are the billed amount — without them the invoice would certify a blank Total Time.
   if(!hasBillableAuthorization(prof)){ showAlert('This authorization has no approved HOURS on file, so an invoice built from it would have a blank Total Time.\n\nAdd the approved hours on the Authorization tab (or re-import the DHS-1210), then generate.'); return; }
   var a=prof.authorization;
@@ -14707,6 +14746,7 @@ function _createFirstInvoice(store,prof,a,period,pro,ref){
     if(!prof){ showAlert('That client is no longer in the list, so no invoice was created.'); return; }
     if((prof.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);})){ showAlert('An invoice for '+period+' already exists for this client.'); return; }
   }
+  var _no=_notBillable(prof); if(_no){ showAlert(_no); return; }   // may have changed while the question was open
   var _nm=ref?_nameNow(ref):activeProfileName;
   var built=_dhsBuildFirstInvoice({hours:(pro?pro.hours:a.hours), minutes:(pro?pro.minutes:a.minutes),
                                    rate:a.rate, tasks:a.tasks||[]}, prof, period);
@@ -14717,7 +14757,7 @@ function _createFirstInvoice(store,prof,a,period,pro,ref){
   prof.invoices.unshift(inv);
   saveClients(getClients());   // prof is the stored record itself
   var _saved=saveProfileSP(_nm, prof);
-  if(typeof logActivity==='function')logActivity('invoice','First invoice created from DHS-1210 for '+_nm+' ('+period+')');
+  _logWhenSaved(_saved,'invoice','First invoice created from DHS-1210 for '+_nm+' ('+period+')');
   var msg='✓ Draft invoice created for '+period+' from the authorization.'+
     (pro?('\n\nPRORATED to '+pro.hours+':'+_padMin(pro.minutes)+' for the '+pro.daysServed+' of '+pro.daysInMonth+' days served.'):'')+
     '\n\nIt is a Draft — review the day grid (the checked days are a starting pattern from each task’s frequency) before sending.';
@@ -14802,9 +14842,11 @@ function _doAutoGenerateInvoices(eligible,period){
   var alreadyHas=[];
   eligible=eligible.filter(function(e){
     var p2=profiles[_k(e)];
-    if(p2&&(p2.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);})){ alreadyHas.push(e.name); return false; }
+    if(!p2||_notBillable(p2))return false;
+    if((p2.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);})){ alreadyHas.push(e.name); return false; }
     return true;
   });
+  if(!eligible.length&&!alreadyHas.length){ showAlert('Nothing generated: those clients are no longer Active MDHHS clients.'); return; }
   if(!eligible.length&&alreadyHas.length){
     showAlert('Nothing generated — '+(alreadyHas.length===1?'that client':'those clients')+' already had an invoice for '+period+
       ' by the time you confirmed:\n\n• '+alreadyHas.join('\n• '),{title:'Already Invoiced'});
@@ -14830,13 +14872,13 @@ function _doAutoGenerateInvoices(eligible,period){
   saveClients(profiles);
   var _batch=batchSaveWithSummary('Auto-generate', eligible.filter(function(e){return profiles[_k(e)];}).map(function(e){var k=_k(e);var th=function(){var r=_recOf(k);return r?saveProfileSP(_nameNow(k),r,true):Promise.resolve();};th._label=e.name;return th;}));
   if(undoBatch.invoices.length)_pushAutoGenUndoBatch(undoBatch);
-  logActivity('invoice','Auto-generated '+generated+' invoice'+(generated!==1?'s':'')+' for '+period);
   var _unNames=Object.keys(unmappedBy);
   var _unMsg=_unNames.length?('\n\n⚠ Some tasks didn’t match a service column and were left OFF the grid — add them manually:\n'+
     _unNames.slice(0,10).map(function(n){return '• '+n+': '+unmappedBy[n].join(', ');}).join('\n')+
     (_unNames.length>10?('\n…and '+(_unNames.length-10)+' more client(s).'):'')):'';
   _batch.then(function(res){
   var _bad=(res&&res.failed||[]).filter(Boolean), _good=generated-_bad.length;
+  if(_good>0)logActivity('invoice','Auto-generated '+_good+' invoice'+(_good!==1?'s':'')+' for '+period);
   showAlert(
     (_good>0||!_bad.length?'✓ ':'')+'Auto-generated '+_good+' invoice'+(_good!==1?'s':'')+' for '+period+(skipped>0?' ('+skipped+' skipped — missing data)':'')+'.\n\n'+
     (_bad.length?'⚠ NOT saved on the server, so only on this screen. Open each client and save again before closing the page:\n• '+_bad.join('\n• ')+'\n\n':'')+
@@ -14896,7 +14938,7 @@ async function sendAllCaseworkerEmails(period){
     sendable.map(function(x){return '• '+x.wname+' — '+x.readyCount+' invoice'+(x.readyCount>1?'s':'');}).join('\n')+
     '\n\nThis will send the emails one after another. Continue?',
     async function(){
-      var sentCount=0, failedWorkers=[], unsureWorkers=[], unrecorded=[];
+      var sentCount=0, failedWorkers=[], unsureWorkers=[], unrecorded=[], stopped=[];
       var BULK_THROTTLE_MS=3000; // 3-sec delay between caseworker sends — avoids burst-send pattern that trips spam filters
       for(var i=0;i<sendable.length;i++){
         var item=sendable[i];
@@ -14913,6 +14955,7 @@ async function sendAllCaseworkerEmails(period){
           var _res=await _doMonthlyEmailSend(item.group.email,item.wname,period,readyToSend,alreadySent.length,hasIssues,missingInvoice);
           // Count a caseworker as SENT only when the send reported success, or the closing toast counts failures.
           // Unconfirmed is neither: that email may have gone out, so it must not be run again.
+          if(_res&&_res.err==='cancelled'){ stopped=sendable.slice(i).map(function(x){return x.wname;}); break; }   // no signature chosen
           if(_res&&_res.ok){ sentCount++; if(_res.recorded===false)unrecorded.push(item.wname); }
           else if(_res&&_res.uncertain)unsureWorkers.push(item.wname);
           else failedWorkers.push(item.wname);
@@ -14920,10 +14963,11 @@ async function sendAllCaseworkerEmails(period){
           if(i<sendable.length-1){
             await new Promise(function(r){setTimeout(r,BULK_THROTTLE_MS);});
           }
-        }catch(e){console.error('Send to '+item.wname+' failed:',e); unsureWorkers.push(item.wname);}   // may have failed after Outlook took it
+        }catch(e){console.error('Send to a caseworker failed'); unsureWorkers.push(item.wname);}   // may have failed after Outlook took it
       }
       showToast('✓ Sent batches to '+sentCount+' caseworker'+(sentCount===1?'':'s')+'.',5000);
       var _sum=[];
+      if(stopped.length)_sum.push('Stopped because no signature was chosen. Nothing was sent to:\n• '+stopped.join('\n• '));
       if(failedWorkers.length)_sum.push('NOT sent. Their clients are still Draft; run Send All again, or send them one at a time:\n• '+failedWorkers.join('\n• '));
       if(unsureWorkers.length)_sum.push('NOT CONFIRMED. These emails may have gone out, so do not send them again yet. Check Outlook’s Sent Items, then settle each one on the Billing page:\n• '+unsureWorkers.join('\n• '));
       if(unrecorded.length)_sum.push('Emailed, but not recorded as Submitted. Do not send again; use Retry on the red notice:\n• '+unrecorded.join('\n• '));
@@ -15018,6 +15062,29 @@ async function _doMonthlyEmailSend(email,workerName,period,readyToSend,alreadySe
     _monthlyEmailSendInProgress=false;
   }
 }
+// Which signature certifies invoices that don't name one yet: the only one there is, or the one the owner
+// picks (asked once per visit). Resolves its id, '' when there is none on file, null when cancelled.
+var _pickedSig='';
+function _pickSignature(count){
+  var sigs=getSigs();
+  if(!sigs.length)return Promise.resolve('');
+  if(sigs.length===1)return Promise.resolve(String(sigs[0].id));
+  if(sigs.some(function(s){return String(s.id)===_pickedSig;}))return Promise.resolve(_pickedSig);
+  return new Promise(function(done){
+    var ov=document.createElement('div'); ov.className='modal-overlay open'; ov.id='pickSigModal'; ov.style.zIndex='100000';
+    ov.innerHTML='<div class="modal-box" role="dialog" aria-modal="true" aria-label="Choose a signature" style="max-width:460px;"><h3>Which signature?</h3>'+
+      '<p style="font-size:13px;color:#5B5B5B;">'+(count===1?'1 invoice has':count+' invoices have')+' no signature chosen yet. The one you pick is saved on '+(count===1?'it':'them')+', so a reprint always shows the same one.</p>'+
+      sigs.map(function(s,i){return '<button type="button" class="btn btn-secondary" data-i="'+i+'" style="display:flex;align-items:center;gap:12px;width:100%;margin-bottom:8px;"><img alt="" src="'+esc(s.data||'')+'" style="height:34px;max-width:180px;object-fit:contain;"><span>'+esc(s.label||'Signature '+(i+1))+'</span></button>';}).join('')+
+      '<div class="modal-row"><button type="button" class="btn btn-secondary" data-i="">Cancel</button></div></div>';
+    ov.addEventListener('click',function(e){
+      var b=e.target.closest&&e.target.closest('button[data-i]'); if(!b)return;
+      var i=b.getAttribute('data-i'); ov.remove();
+      if(i==='')return done(null);
+      _pickedSig=String(sigs[Number(i)].id); done(_pickedSig);
+    });
+    document.body.appendChild(ov);
+  });
+}
 // Bumped each time a load from the server lands, so a send can tell a fresh read from a failed one.
 var _profilesLoadOk=0, _cwLoadOk=0;
 // True only when clients, caseworkers and supervisors (the CC) all came back fresh.
@@ -15074,6 +15141,28 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
       {title:'Some clients were left out',danger:true});
   }
   if(!withInv.length)return {ok:false,err:'changed'};
+  // The signature is saved on the invoice before its PDF is made, so what is sent can always be reprinted.
+  var _open=withInv.filter(function(c){var i=_findInv((profiles[_pk(c)]||{}).invoices,period);return i&&i.data&&!i.data.sigId;});
+  if(_open.length){
+    var _sid=await _pickSignature(_open.length);
+    if(_sid===null)return {ok:false,err:'cancelled'};
+    if(_sid){
+      var _notSigned=[];
+      var _sign=function(c,id){ var rec=_recOf(_pk(c)), i=rec&&_findInv(rec.invoices,period); if(i&&i.data){ if(id)i.data.sigId=id; else delete i.data.sigId; } };
+      _open.forEach(function(c){ _sign(c,_sid); });
+      saveClients(getClients());   // stored first: a finished save reads the client back from there
+      await Promise.all(_open.map(function(c){
+        return Promise.resolve(saveProfileSP(_nameNow(_pk(c)),_recOf(_pk(c)),true)).catch(function(){ _notSigned.push(c); });
+      }));
+      _notSigned.forEach(function(c){ _sign(c,''); });
+      saveClients(getClients()); profiles=getClients();
+      if(_notSigned.length){
+        showAlert('The signature could not be saved on these invoices, so they were NOT sent and are still Draft:\n\n• '+_notSigned.map(function(c){return c.name;}).join('\n• '),{title:'Some invoices were left out',danger:true});
+        withInv=withInv.filter(function(c){return _notSigned.indexOf(c)<0;});
+        if(!withInv.length)return {ok:false,err:'not_signed'};
+      }
+    }
+  }
 
   var po=document.getElementById('monthlyProgressOverlay');
   var pb=document.getElementById('monthlyProgressBar');
@@ -15102,7 +15191,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
     if(!inv||!inv.data){
       // No invoice for this period any more (deleted, or its period was edited after the preview
       // was built). Substituting {} here produced a signed, certified, COMPLETELY BLANK MSA-1904.
-      console.error('Send All: no invoice for '+c.name+' '+period+' — skipped');
+      console.error('Send All: an invoice was gone — skipped');
       _skippedNoInvoice.push(c.name);
       continue;
     }
@@ -15440,7 +15529,7 @@ function _asstOnboardingStatus(args){
   args=args||{};
   var cname=(args.client_name||'').trim();
   var _r=_asstResolveClient(cname); if(_r.error)return {error:_r.error};
-  var key=_r.name, ref=_r.key, p=_r.rec, cid=_clientIdFor(ref), uniq=_nameIsUnique(ref);
+  var key=_r.name, ref=_r.key, p=_r.rec, cid=_clientIdFor(ref);
   var cgs=getCaregivers(), cws=getCaseworkers();
   var cg=(p.caregiverId&&cgs[p.caregiverId])?cgs[p.caregiverId]:null;
   var cwRec=p.caseworkerId?cws.find(function(c){return c.id===p.caseworkerId;}):null;
@@ -15468,16 +15557,18 @@ function _asstOnboardingStatus(args){
     {item:'Phone', ok:!!(p.phone||p.homePhone)},
     {item:'Start date', ok:!!p.startDate}
   ];
-  // "4676 sent?" (CHAMPS only) — best-effort: scan the activity log for a 4676 email for this client.
-  var sent4676=false;
-  if(!carrier){ try{ var log=(typeof getAuditLog==='function')?getAuditLog():[];
-    sent4676=log.some(function(e){return e && (e.cid!=null?(cid!=null&&String(e.cid)===String(cid)):(uniq&&e.client===key)) && /4676/i.test(e.action||'');}); }catch(e){} }
   var missing=checks.filter(function(c){return !c.ok;}).map(function(c){return c.item;});
   var present=checks.filter(function(c){return c.ok;}).map(function(c){return c.item;});
-  return { client:_asstLabel(ref), program:(carrier?'carrier (managed care)':'champs'), carrier:(p.carrier||''),
+  var out={ client:_asstLabel(ref), program:(carrier?'carrier (managed care)':'champs'), carrier:(p.carrier||''),
     missing_fields:missing, present_fields:present,
-    msa_4676_sent:(carrier?'N/A — managed care':sent4676),
     all_fields_complete: missing.length===0 };
+  if(carrier){ out.msa_4676='N/A — managed care'; return Promise.resolve(out); }
+  // From the server's history of this client. An email that merely mentions a 4676 proves neither step, and no
+  // record means "unknown", not "no".
+  var fill=function(rows){ var said=function(x){ return rows.some(function(e){return e&&String(e.action||'').indexOf(' — '+x)>=0;})?'yes':'unknown (no record)'; };
+    out.msa_4676_sent_to_caregiver_to_sign=said(MSA_TO_SIGN); out.msa_4676_signed_copy_sent_to_caseworker=said(MSA_SIGNED_SENT); return out; };
+  if(!cid||!spToken)return Promise.resolve(fill([]));
+  return apiRequest('POST','/audit/search',{client:key,client_id:cid,limit:500}).then(function(r){ return fill(r.ok&&Array.isArray(r.data)?r.data:[]); });
 }
 // ── Tool: open_email ── resolve recipient, generate/attach a form if asked, open the compose modal.
 function _asstOpenEmail(args){
@@ -15495,6 +15586,10 @@ function _asstOpenEmail(args){
   // caregiver, the signed one is filed and forwarded.
   if(_is4676 && !recipient)
     return Promise.resolve({error:'Say who the MSA-4676 goes to: "caregiver" (step 1 — they sign the blank form) or "caseworker" (step 2 — send the SIGNED copy from the client\u2019s Documents instead). I will not guess on a form that carries PHI.'});
+  // This tool can only make a blank form, so it never does step 2.
+  var _cwm=(p.caseworkerId&&cws.find(function(c){return c.id===p.caseworkerId;}))||null;
+  if(_is4676 && (/case|worker|coordinator/i.test(recipient) || (_cwm&&_cwm.email&&_cwm.email.trim().toLowerCase()===recipient.toLowerCase())))
+    return Promise.resolve({error:'The caseworker gets the SIGNED MSA-4676, and this tool only makes a blank one. Tell the user to open the client\u2019s Documents tab and use the email-to-caseworker button on the signed copy.'});
   if(/@/.test(recipient)){
     toEmail=recipient; recipLabel='recipient';
     // A literal address is neither the caregiver nor the caseworker on file. Say so loudly — this is
@@ -15516,11 +15611,13 @@ function _asstOpenEmail(args){
     toEmail=cg?(cg.email||''):''; recipLabel='caregiver'+(cg&&cg.name?(' '+cg.name):'');
     if(!toEmail)return Promise.resolve({error:'No email on file for '+key+'’s caregiver'+(cg&&cg.name?(' ('+cg.name+')'):'')+'. Add it on the client, then try again.'});
   }
-  var subject=(args.subject||'').trim(), body=(args.body||'').trim();
+  // The subject is the app's, not the model's: a fixed one for the form, neutral if a name slipped in.
+  var subject=_is4676?_docEmailSubject(null,true,false):(args.subject||'').trim(), body=(args.body||'').trim();
+  if(!subject||_subjectProblem(subject,ref))subject='Message from Liberty Home Care';
   var attach=(args.attach_form||'none');
   var _recipWarn=/^\u26a0/.test(recipLabel)
     ? (recipLabel+'. Check this address before sending — it is not on this client\u2019s record.') : '';
-  var openIt=function(d){ _openDocEmailModal(d,toEmail,subject,body,{auditClient:ref,warn:_recipWarn});
+  var openIt=function(d){ _openDocEmailModal(d,toEmail,subject,body,{auditClient:ref,warn:_recipWarn,step:_is4676&&/^caregiver/.test(recipLabel)?MSA_TO_SIGN:''});
     var out={opened:true, to:toEmail, recipient:recipLabel, attached:(d?(d.displayName||d.name):'nothing')};
     // Tell the model what happens next so it can say it, rather than inventing a next step.
     if(_is4676&&/^caregiver/.test(recipLabel))

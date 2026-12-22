@@ -65,7 +65,8 @@ test('removing the authorization acts on the twin that was open, and only on it'
   w._clearAuth(); s.ok();
   assert.strictEqual(raw(w).c8.authorization, null);
   assert.ok(raw(w).c7.authorization, 'the namesake keeps hers');
-  assert.deepStrictEqual([s.saves[0].id, s.audits[0].id], [8, 8]);
+  assert.strictEqual(s.saves[0].id, 8);
+  assert.deepStrictEqual([w._auditLines('c:c8').length, w._auditLines('c:c7').length], [1, 0]);
 });
 
 test('a rename while the remove dialog is open still removes it from the same person', () => {

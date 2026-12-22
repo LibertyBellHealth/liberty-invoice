@@ -49,7 +49,8 @@
     // replaces could only attach once the SDK was already running.
     ai.addTelemetryInitializer(function(env){
       try{
-        var strip=function(u){ return typeof u==='string' ? u.split('#')[0].split('?')[0] : u; };
+        // Host and route only: storage paths end in the uploaded file's name, and API paths in record ids.
+        var strip=_aiUrl;
         var b=env&&env.baseData;
         if(b){ ['uri','name','data','target'].forEach(function(f){ if(b[f]) b[f]=strip(b[f]); }); }
       }catch(e){}
@@ -60,17 +61,30 @@
 })();
 // Helper: track HIPAA-relevant events with signed-in user context.
 // Uses AppInsights SDK v3 API (single-arg event with properties merged in).
-// HIPAA minimum-necessary: NEVER send patient/staff identifiers to telemetry. _aiScrub
-// drops any property whose key looks like a name/email/phone/address/file/recipient/PHI
-// field, keeping only opaque ids, counts, statuses, and flags — telemetry records that an
-// event happened without recording WHO. (The App Insights resource is BAA-covered, but
-// identity is not needed for telemetry, so we don't send it.)
-var _AI_PHI_KEY=/name|client|caregiver|caseworker|supervisor|recipient|email|phone|address|street|city|zip|dob|ssn|medicaid|file/i;
+// HIPAA minimum-necessary: only what is listed here is ever sent, in the shape listed here. A new property is
+// dropped until it is added; names, file names and typed categories never fit. (The App Insights resource is
+// BAA-covered, but identity is not needed for telemetry.)
+var _AI_ID=/^[A-Za-z0-9_-]{1,60}$/, _AI_OK={
+  clientId:_AI_ID, caregiverId:_AI_ID, caseworkerId:_AI_ID, invoiceDbId:/^\d{1,12}$/,
+  clientType:/^(homecare|caregiver)$/, clientStatus:/^(active|inactive|lost|terminated|archived)$/,
+  tab:/^[a-z0-9_-]{1,20}$/, reason:/^[a-z_-]{1,30}$/, method:/^(redirect|silent)$/, source:/^scan$/,
+  billingPeriod:/^\d{2}\/\d{4}$/, period:/^\d{2}\/\d{4}$/,
+  count:/^\d{1,6}$/, size:/^\d{1,12}$/, fullSSN:/^(true|false)$/, auto:/^(true|false)$/
+};
 function _aiScrub(props){
-  if(!props||typeof props!=='object')return {};
   var out={};
-  for(var k in props){ if(!_AI_PHI_KEY.test(k)) out[k]=props[k]; } // drop PHI-ish keys
+  for(var k in (props||{})){
+    if(k==='category') out[k]=(typeof DOC_CATS!=='undefined'&&DOC_CATS.some(function(c){return c[0]===props[k];}))?props[k]:'custom';
+    else if(Object.prototype.hasOwnProperty.call(_AI_OK,k)&&_AI_OK[k].test(String(props[k]))) out[k]=props[k];
+  }
   return out;
+}
+function _aiUrl(u){
+  if(typeof u!=='string')return u;
+  u=u.split('#')[0].split('?')[0];
+  var m=/^([A-Z]+ )?(https?:\/\/[^\/]+)?(\/.*)?$/.exec(u); if(!m||!m[3])return u.length>200?u.slice(0,200):u;
+  var api=/^\/api\/[A-Za-z0-9-]+/.exec(m[3]);
+  return (m[1]||'')+(m[2]||'')+(api?api[0]:/\/[^\/]*\.(js|css|html)$/.test(m[3])?m[3]:'/');
 }
 function aiTrack(name, props){
   try{

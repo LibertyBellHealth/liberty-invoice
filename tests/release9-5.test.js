@@ -39,8 +39,8 @@ test('both backups are one file: notes, database name and counts included', asyn
   w.saveClientNotesMap({ 7: [{ id: 3, body: 'No answer', author: 'k@x.com', created_at: '2026-12-08T10:00:00Z' }] });
   w.eval("_databaseId='db-1'");
   let cloud = null, local = null;
-  stub(w, '_oneDrivePut', async (p, c) => { cloud = JSON.parse(c); return { ok: true, json: async () => ({}) }; });
-  stub(w, 'Blob', function (parts) { local = parts.join(''); this.size = 1; }); w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {};
+  stub(w, '_oneDrivePut', async (p, c) => { cloud = JSON.parse(c); return { ok: true, json: async () => ({ id: 'f', size: Buffer.byteLength(c) }) }; });
+  stub(w, 'Blob', function (parts) { local = parts.join(''); this.size = Buffer.byteLength(local); }); w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {};
   await w.doBackupToOneDrive(false, true); await w.doExportProfiles(false); local = JSON.parse(local);
   for (const f of [cloud, local]) {
     assert.deepStrictEqual(f.clients.c7.notesLog, [{ id: 3, body: 'No answer', author: 'k@x.com', created_at: '2026-12-08T10:00:00Z', source: null }]);
@@ -66,7 +66,7 @@ test('a full backup counts what is stored but unreadable, and says so in the fil
   const sec = await w._backupSecrets();
   assert.deepStrictEqual(plain(sec.missing), ['1 MI Login password', '1 caregiver SSN', '1 client SSN']);
   assert.deepStrictEqual(plain(sec.manifest), { miloginPasswords: { expected: 1, included: 0 }, caregiverSsns: { expected: 2, included: 1 }, clientSsns: { expected: 2, included: 1 } });
-  let path = null, body = null; stub(w, '_encryptBackup', async (t) => t); stub(w, '_oneDrivePut', async (p, c) => { path = p; body = c; return { ok: true, json: async () => ({}) }; });
+  let path = null, body = null; stub(w, '_encryptBackup', async (t) => t); stub(w, '_oneDrivePut', async (p, c) => { path = p; body = c; return { ok: true, json: async () => ({ id: 'f', size: Buffer.byteLength(c) }) }; });
   stub(w, 'pruneOldOneDriveBackups', () => {});
   await w.doBackupToOneDrive(true, false, 'correct horse battery');
   assert.match(path, /_FULL_INCOMPLETE\.json$/); assert.match(s.shown.pop(), /Could not read 1 MI Login password and 1 caregiver SSN and 1 client SSN\. The file is marked INCOMPLETE/);

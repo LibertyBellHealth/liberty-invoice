@@ -221,7 +221,10 @@ migration is verified; it is a temporary limit, not a business rule.
 - 9.6 🔨 Screen lock and signing: an idle screen locks fully, survives a reload and needs a new sign-in; one
   Microsoft account for everything; a signing link follows the caregiver on file, one at a time, and names no
   one before the date of birth is right.
-- 9.7 Tasks, history accuracy and smaller items.
+- 9.7 🔨 Tasks, history and smaller items: a retried task is one task and a follow-up keeps its first step;
+  history is written only for what was saved, and a staff member's by their id; only Active MDHHS clients are
+  invoiced; the signature is chosen and kept on the invoice; uploads and backups are confirmed whole; email
+  subjects name no one; telemetry sends only listed values. The exact PDF that was sent is still not stored.
 
 ## Risks raised during the work
 
