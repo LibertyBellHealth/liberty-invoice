@@ -15,7 +15,7 @@ function app() {
   resetStorage(w);
   if (!w.document.getElementById('clientName')) {
     w.document.body.insertAdjacentHTML('beforeend',
-      '<input id="clientName"><input id="billingPeriod2x"><input id="activeAgentEmail">' +
+      '<input id="clientName"><input id="billingPeriod2x">' +
       '<input id="worker"><button id="sendEmailInvBtn"></button>');
   }
   w.alerts = [];
@@ -31,12 +31,11 @@ function app() {
   w.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ id: 1, row_version: '00000000000000AA' }) });
   w.sendMailGraph = async () => ({ ok: true });
   w.saveProfilesLS({
-    Alice: { clientName: 'Alice', clientStatus: 'active', invoices: [] },
+    Alice: { clientName: 'Alice', caseworkerId: 'cw1', clientStatus: 'active', invoices: [] },
     Bob:   { clientName: 'Bob',   clientStatus: 'active', invoices: [] },
   });
   w.saveCaseworkersLS([{ id: 'cw1', name: 'Casey', email: 'casey@example.com' }]);
   w.document.getElementById('clientName').value = 'Alice';
-  w.document.getElementById('activeAgentEmail').value = 'casey@example.com';
   w.document.getElementById('worker').value = 'Casey';
   return w;
 }

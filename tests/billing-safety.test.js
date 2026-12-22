@@ -17,7 +17,7 @@ const tick = () => new Promise(r => setTimeout(r, 20));
 function invoiceApp(opts) {
   opts = opts || {};
   const w = loadApp(); resetStorage(w);
-  ['clientName', 'billingPeriod', 'activeAgentEmail', 'worker'].forEach((id) => {
+  ['clientName', 'billingPeriod', 'worker'].forEach((id) => {
     if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
   });
   if (!w.document.getElementById('sendEmailInvBtn')) w.document.body.insertAdjacentHTML('beforeend', '<button id="sendEmailInvBtn"></button>');
@@ -49,7 +49,7 @@ function invoiceApp(opts) {
     return Promise.resolve(json({ id: body && body.id || 70, row_version: '00000000000000AA' }));
   });
   w.saveProfilesLS({
-    Alice: { clientName: 'Alice', clientStatus: opts.aliceStatus || 'active', _dbId: 1, _rowVersion: '0000000000000001',
+    Alice: { clientName: 'Alice', caseworkerId: 'cw1', clientStatus: opts.aliceStatus || 'active', _dbId: 1, _rowVersion: '0000000000000001',
       invoices: [{ billingPeriod: '08/2026', status: 'draft', dbId: 11, rowVersion: '0000000000000002', data: {} }] },
     Bob: { clientName: 'Bob', clientStatus: 'active', _dbId: 2,
       invoices: [{ billingPeriod: '08/2026', status: 'draft', dbId: 12, rowVersion: '0000000000000003', data: {} }] },
@@ -58,7 +58,6 @@ function invoiceApp(opts) {
   w.saveCaseworkersLS([{ id: 'cw1', name: 'Casey', email: 'casey@example.com' }]);
   w.document.getElementById('clientName').value = 'Alice';
   w.document.getElementById('billingPeriod').value = '08/2026';
-  w.document.getElementById('activeAgentEmail').value = 'casey@example.com';
   w.document.getElementById('worker').value = 'Casey';
   w.activeProfileName = 'Alice';
   return { w, s };

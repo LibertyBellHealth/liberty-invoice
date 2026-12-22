@@ -254,13 +254,13 @@ test('invoice captures run one at a time, so one cannot capture the invoice anot
 
 test('Email Worker sends nothing if the invoice on screen changed while it was saving', async () => {
   const w = fresh(); store(w, twins());
-  ['clientName', 'billingPeriod', 'activeAgentEmail', 'worker'].forEach((id) => {
+  ['clientName', 'billingPeriod', 'worker'].forEach((id) => {
     if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
   });
   w.document.getElementById('clientName').value = 'Jane Doe';
   w.document.getElementById('billingPeriod').value = '11/2026';
-  w.document.getElementById('activeAgentEmail').value = 'cw@example.com';
-  w.getClients().c7.clientStatus = 'active'; w.saveClients(w.getClients());
+  w.getClients().c7.clientStatus = 'active'; w.getClients().c7.caseworkerId = 'cw1'; w.saveClients(w.getClients());
+  w.saveCaseworkersLS([{ id: 'cw1', name: 'Casey', email: 'cw@example.com' }]);
   w._setActiveClient('c7');
   let screen = { svcHH: '10' };
   stub(w, 'captureFullInvoice', () => JSON.parse(JSON.stringify(screen)));

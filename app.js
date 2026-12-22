@@ -267,6 +267,13 @@ function formatSSN(el){
   if(d.length>5) el.value=d.slice(0,3)+'-'+d.slice(3,5)+'-'+d.slice(5);
   else if(d.length>3) el.value=d.slice(0,3)+'-'+d.slice(3);
   else el.value=d;
+  if(el.hasAttribute&&el.hasAttribute('data-ff-edited'))el.setAttribute('data-ff-edited',el.value);   // still what the user typed
+}
+// All nine digits or none: a partial number would replace the full one on file.
+function ffParseSsn(raw){
+  var s=String(raw==null?'':raw).trim(), d=s.replace(/\D/g,'');
+  if(!s||d.length===9)return {ok:true,value:s};
+  return {ok:false,value:s,msg:'Enter all 9 digits, or clear this to keep the number on file.'};
 }
 // DB2: keep a money field numeric — digits + a single decimal point, max 2 decimals.
 // So "$27/hr" or "twenty" can't be typed into pay_rate. Wired to oninput on rate fields.
@@ -283,6 +290,7 @@ var FF_FIELDS={
   phone:['nc-phone','nc-hphone','ei-phone','ei-home-phone','cg-phone','cgi-phone','cw-phone','cwi-phone','cw-fax','cwi-fax','sup-phone','supd-phone','ag-phone','qc-phone'],
   email:['nc-cemail','ei-cemail','cg-email','cgi-email','qc-email'],
   govEmail:['cw-email','cwi-email','sup-email','supd-email'],
+  ssn:['nc-ssn','ei-ssn','cg-ssn','cgi-ssn'],
   zip:['nc-zip','ei-zip','cg-zip','cgi-zip','cw-zip','cwi-zip','ag-zip'],
   money:['nc-rate','ei-rate','cg-pay','cgi-pay'],
   dob:['nc-dob','ei-dob','cg-dob','cgi-dob'],
@@ -410,6 +418,7 @@ function _ffParse(type,el){
     case 'dob':return ffParseDob(v);
     case 'name':return ffParseName(v);
     case 'text':return ffParseText(v);
+    case 'ssn':return (el.dataset&&el.dataset.fetched&&el.dataset.fetched===v)?{ok:true,value:v}:ffParseSsn(v);
   }
   return {ok:true,value:v};
 }
@@ -532,7 +541,29 @@ function bc(crumbs){
     el.appendChild(s);
   });
 }
-function navHome(){showPage('home');bc([{l:'Clients'}]);document.getElementById('topbarActions').innerHTML='';unsavedChanges=false;renderClientTable();updateStats();renderSidebarClients();if(typeof revalidate==='function')revalidate();}
+// The client whose forms are on the client page. Search, Billing or Back can open someone else while an
+// edit is unsaved, so leaving is settled BEFORE the open client changes.
+var _paneRef=null;
+function _paneIsFor(ref){
+  if(!_paneRef||ref==null)return false;
+  var a=_recOf(_paneRef); return _paneRef===ref||(!!a&&a===_recOf(ref));
+}
+// True when it is fine to go to nextRef (null: a page that is not a client). Otherwise asks, and runs
+// go() only if the user discards the edit.
+function _leaveEditsOk(nextRef,go){
+  if(!unsavedChanges||!_paneRef||_paneIsFor(nextRef))return true;
+  if(!_recOf(_paneRef)){ unsavedChanges=false; return true; }   // that client is gone: nothing left to save
+  var owner=_paneRef;
+  showConfirm('You have unsaved changes to '+_nameOfRef(owner)+'. Leave without saving them?',function(){
+    unsavedChanges=false; _paneRef=null; go();
+  },{title:'Unsaved Changes',okText:'Discard & Leave',cancelText:'Stay',danger:true,onCancel:function(){
+    // The address may already name the other page; put this client's back.
+    var pg=document.getElementById('page-detail');
+    if(pg&&pg.classList.contains('active')&&_isCurClient(owner))try{history.replaceState(null,'',buildClientUrl(owner));}catch(e){}
+  }});
+  return false;
+}
+function navHome(){if(!_leaveEditsOk(null,navHome))return;showPage('home');bc([{l:'Clients'}]);document.getElementById('topbarActions').innerHTML='';unsavedChanges=false;renderClientTable();updateStats();renderSidebarClients();if(typeof revalidate==='function')revalidate();}
 
 //  HASH ROUTER — #/client/<id>, #/caregiver/<id>, #/caseworker/<id>, #/forms, #/tasks, #/settings…
 // Clients route by dbId so the patient NAME never lands in the URL (name only before a save).
@@ -560,7 +591,6 @@ function routeFromHash(){
         for(var ck in _cv){ if(_cv[ck]&&String(_cv[ck]._dbId)===seg){ openClient(ck,parts[2]||null); return; } }
         if(!nm){ if(typeof navHome==='function')navHome(); return; }
       }
-      activeProfileName=nm;
       if(typeof navDetail==='function')navDetail(nm,parts[2]||null);
     } else if(route==='caregiver'&&parts[1]){
       if(typeof navCaregivers==='function')navCaregivers();
@@ -662,6 +692,7 @@ function navNewClient(){
 // ref: the client's store key, or a name from older callers.
 function navDetail(ref,tab){
   var _k=Object.prototype.hasOwnProperty.call(getClients(),ref)?ref:_clientKeyFor(ref);
+  if(!_leaveEditsOk(_k||ref,function(){navDetail(ref,tab);}))return;
   var prof=_k?getClients()[_k]:null, name=_k?clientNameOf(_k):ref;
   aiTrack('ClientRecordOpened',{tab:tab||'info'});
   activeProfileName=name;_activeKey=_k||null;if(!prof)return;
@@ -1177,6 +1208,7 @@ document.addEventListener('keydown',function(e){
 });
 function navDashboard(){
   if(!document.getElementById('page-dashboard')){navHome();return;}
+  if(!_leaveEditsOk(null,navDashboard))return;
   showPage('dashboard');bc([{l:'Home'}]);document.getElementById('topbarActions').innerHTML='';
   unsavedChanges=false;renderDashboard();if(typeof revalidate==='function')revalidate();
 }
@@ -1486,6 +1518,7 @@ function switchTab(tab){
   _doSwitchTab(tab);
 }
 function _doSwitchTab(tab){
+  _paneRef=_curRef();
   ['overview','info','auth','history','notes','docs','audit'].forEach(function(t){
     var dtab=document.getElementById('dtab-'+t);
     var dpane=document.getElementById('dpane-'+t);
@@ -1847,6 +1880,26 @@ function _markOpened(root){
   root.querySelectorAll('input,select,textarea').forEach(function(el){
     if(el.id) el.dataset.opened = el.type==='checkbox' ? String(el.checked) : String(el.value);
   });
+}
+// What is being saved becomes the "opened" value, so changing a field back afterwards counts as a change.
+// A save that fails puts the old one back.
+function _saveOpened(root,pr){
+  var was=[];
+  if(root&&root.querySelectorAll)root.querySelectorAll('input,select,textarea').forEach(function(el){
+    if(!el.id||el.dataset.opened===undefined)return;
+    var now=el.type==='checkbox'?String(el.checked):String(el.value);
+    if(now!==el.dataset.opened){ was.push([el,'opened',el.dataset.opened,now]); el.dataset.opened=now; }
+  });
+  _undoIfFailed(was,pr);
+}
+// The same for an SSN or password field, whose baseline is the value fetched from the server.
+function _saveFetched(el,value,pr){
+  if(!el||!value)return;
+  var old=el.dataset.fetched||''; el.dataset.fetched=value;
+  _undoIfFailed([[el,'fetched',old,value]],pr);
+}
+function _undoIfFailed(was,pr){
+  Promise.resolve(pr).catch(function(){ was.forEach(function(w){ if(w[0].dataset[w[1]]===w[3])w[0].dataset[w[1]]=w[2]; }); });
 }
 function _touched(el){
   if(!el)return false;
@@ -2309,6 +2362,10 @@ function saveClientInfo(opts){
   if(!ffCheck('ei-'))return;
   // The open client by key: the record on screen, whatever its name is now.
   var ref=_curRef(), rec=curClient(); if(!rec)return;
+  if(_paneRef&&!_paneIsFor(ref)){
+    showAlert('This form was opened for a different client, so nothing was saved. Reopen “'+activeProfileName+'” and make the change again.',{title:'Not saved',danger:true});
+    return;
+  }
   if(((document.getElementById('ei-status')||{}).value||'')==='active' && !((document.getElementById('ei-start-date')||{}).value||'').trim()){showAlert('Service Start Date is required when the status is Active.');return;}
   // Require a DHS-1210 only when TURNING a client active, so existing active clients stay editable
   // without importing an authorization first.
@@ -2395,6 +2452,7 @@ function saveClientInfo(opts){
   }
   saveClients(getClients()); delete rec._name;
   var _infoSave=saveProfileSP(activeProfileName,rec);
+  _saveOpened(document.getElementById('infoGrid'),_infoSave); _saveFetched(ssnEl,_ts,_infoSave);
   unsavedChanges=false;
   logActivity('edit','Profile updated for '+activeProfileName);
   _auditClientRef(_curRef(),'Profile information updated');
@@ -2425,7 +2483,7 @@ function archiveClient(ref){
     _auditClientRef(ref,'CLIENT ARCHIVED by '+currentUserEmail());
     logActivity('status','Client archived: '+name);
     showToast('✓ '+name+' archived');
-    if(_isCurClient(ref)){activeProfileName=null;_activeKey=null;navHome();}
+    if(_isCurClient(ref)){activeProfileName=null;_activeKey=null;unsavedChanges=false;navHome();}
     updateStats();renderSidebarClients();if(typeof renderClientTable==='function')renderClientTable();
   },function(e){
     var q=_recOf(ref); if(q){q.clientStatus=before;saveClients(getClients());}
@@ -3070,28 +3128,32 @@ function _dhsCwNameKey(n){
   if(t.length<2)return null;
   return {first:t[0], last:t[t.length-1]};
 }
-function _dhsMatchCaseworker(res, cws){
+// Do two names fit one person? "J Smith" fits "Jane Smith" either way round.
+function _dhsNamesFit(a,b){
+  var f=_dhsCwNameKey(a), r=_dhsCwNameKey(b); if(!f||!r||r.last!==f.last)return false;
+  return r.first===f.first||(f.first.length===1&&r.first.charAt(0)===f.first)||(r.first.length===1&&f.first.charAt(0)===r.first);
+}
+// → {cw, by:'email'|'phone'|'name', named} or null. An office shares one main line, so a phone (or a shared
+// email) counts only when it points at one caseworker, and never against the name printed on the form.
+function _dhsFindCaseworker(res, cws){
   cws=cws||[];
+  var named=!!_dhsCwNameKey(res&&res.aswName), fits=function(c){return _dhsNamesFit(res.aswName,c.name);};
   var em=String(res&&res.aswEmail||'').trim().toLowerCase();
-  var byEmail=em?cws.find(function(c){return String(c.email||'').trim().toLowerCase()===em;}):null;
-  if(byEmail)return byEmail;
+  var byEmail=em?cws.filter(function(c){return String(c.email||'').trim().toLowerCase()===em;}):[];
+  if(byEmail.length>1&&named)byEmail=byEmail.filter(fits);
+  if(byEmail.length===1)return {cw:byEmail[0],by:'email',named:named};
   var ph=String(res&&res.aswPhone||'').replace(/\D/g,'');
   if(ph.length>=10){
-    var byPhone=cws.find(function(c){return String(c.phone||'').replace(/\D/g,'').slice(-10)===ph.slice(-10);});
-    if(byPhone)return byPhone;
+    var byPhone=cws.filter(function(c){return String(c.phone||'').replace(/\D/g,'').slice(-10)===ph.slice(-10);});
+    if(named)byPhone=byPhone.filter(fits);
+    if(byPhone.length===1)return {cw:byPhone[0],by:'phone',named:named};
   }
-  var f=_dhsCwNameKey(res&&res.aswName);
-  if(!f)return null;
-  var hits=cws.filter(function(c){
-    var r=_dhsCwNameKey(c.name); if(!r||r.last!==f.last)return false;
-    // "J Smith" matches "Jane Smith"; "Jane" also matches "J".
-    return r.first===f.first ||
-           (f.first.length===1 && r.first.charAt(0)===f.first) ||
-           (r.first.length===1 && f.first.charAt(0)===r.first);
-  });
+  if(!named)return null;
   // By name only when one caseworker fits; two would be a guess between people.
-  return hits.length===1?hits[0]:null;
+  var hits=cws.filter(fits);
+  return hits.length===1?{cw:hits[0],by:'name',named:true}:null;
 }
+function _dhsMatchCaseworker(res, cws){ var m=_dhsFindCaseworker(res,cws); return m?m.cw:null; }
 // #5: fields the form suggests updating, only when its value DIFFERS from what's stored; never blanks a
 // field. The client NAME is excluded: renaming changes the record key.
 function _dhsSuggestedUpdates(res, prof, cw){
@@ -3123,7 +3185,7 @@ function showDhsReview(file,res,target){
   var targetName=target||_curRef();
   var prof=_recOf(targetName)||{};
   var cws=getCaseworkers();
-  var match=_dhsMatchCaseworker(res, cws);
+  var found=_dhsFindCaseworker(res, cws), match=found?found.cw:null;
   var hasCw=!!prof.caseworkerId;
   var row=function(l,v){return '<div style="display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:13px;"><span style="color:#5B5B5B;">'+l+'</span><span style="font-weight:600;color:#222222;text-align:right;">'+v+'</span></div>';};
   var warn=(res.warnings&&res.warnings.length)?'<div style="background:#FFF4DB;border:1px solid #ffeaa7;color:#92400E;font-size:12px;padding:6px 10px;border-radius:6px;margin:8px 0;">Couldn\'t read: '+esc(res.warnings.join(', '))+' — verify before saving.</div>':'';
@@ -3132,14 +3194,15 @@ function showDhsReview(file,res,target){
   }).join('');
   var cwSection='';
   if(match){
-    cwSection='<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;"><input type="checkbox" id="dhs-link-cw" '+(!hasCw?'checked':'')+' style="margin-top:3px;"><span>Set this client\'s caseworker to <b>'+esc(match.name)+'</b> <span style="color:#166534;">(matched by email)</span></span></label>';
+    cwSection='<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;"><input type="checkbox" id="dhs-link-cw" '+(!hasCw&&(found.by==='email'||found.named)?'checked':'')+' style="margin-top:3px;"><span>Set this client\'s caseworker to <b>'+esc(match.name)+'</b> <span style="color:#166534;">(matched by '+(found.by==='phone'?(found.named?'phone and name':'phone only — check the name'):found.by)+')</span></span></label>';
   } else if(res.aswName){
     cwSection='<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;"><input type="checkbox" id="dhs-add-cw" checked style="margin-top:3px;"><span>Add <b>'+esc(res.aswName)+'</b> ('+esc(res.aswEmail||'no email')+') as a caseworker and assign to this client</span></label>';
   }
-  // #5: the caseworker to potentially update is the client's current one (by id or name), or the
-  // email-matched one — NOT just the email match (a differing email wouldn't match at all).
-  var cwForUpdate=(prof.caseworkerId?cws.find(function(c){return String(c.id)===String(prof.caseworkerId);}):null) || match ||
-    _cwByUniqueName(res.aswName,cws);
+  // #5: the caseworker to potentially update is the client's current one (a differing email wouldn't match),
+  // unless the form names someone else: their contact details must not land on this one.
+  var cwNow=prof.caseworkerId?cws.find(function(c){return String(c.id)===String(prof.caseworkerId);}):null;
+  if(cwNow&&_dhsCwNameKey(res.aswName)&&!_dhsNamesFit(res.aswName,cwNow.name)) cwNow=null;
+  var cwForUpdate=cwNow||match||_cwByUniqueName(res.aswName,cws);
   var updates=_dhsSuggestedUpdates(res, prof, cwForUpdate);
   var updatesSection='';
   if(updates.length){
@@ -3852,7 +3915,18 @@ function _openDocEmailModal(d, to, subject, body, opts){
     attachP.then(function(atts){
       status.textContent='Sending…';
       return sendMailWithPDF(toV,subjV,bodyHtml,atts);
-    }).then(function(){
+    }).then(function(result){
+      var outcome=mailOutcome(result);
+      if(outcome!=='sent'){
+        // Not confirmed: stay open with everything typed, and never log it as emailed.
+        btn.disabled=false;btn.textContent='Send again';status.style.color='#B91C1C';
+        var code=(result&&result.status)?' (error '+result.status+')':'';
+        status.textContent=outcome==='uncertain'
+          ? 'Outlook did not confirm this email, so it may or may not have gone. Check Sent Items before sending again.'
+          : 'Not sent: Outlook refused it'+code+'. Sign in again if it has been a while, then retry.';
+        if(typeof addAuditEntry==='function')addAuditEntry(_auditClient,(outcome==='uncertain'?'Email not confirmed: “':'Email NOT sent: “')+_lbl+'” to '+toV,_auditCid||undefined);
+        return;
+      }
       if(typeof showToast==='function')showToast('✓ Emailed '+_lbl+' to '+toV,3500);
       if(typeof addAuditEntry==='function')addAuditEntry(_auditClient,'Emailed “'+_lbl+'” to '+toV,_auditCid||undefined);
       // Keys the _aiScrub scrubber recognizes: telemetry records that a document was emailed, never WHO or
@@ -3950,6 +4024,7 @@ function _showCardReview(fields,conf,targetName){
   var rows=[];
   Object.keys(fields).forEach(function(k){
     if(!_CARD_FIELD_LABEL[k])return;                      // only known, applyable fields (skips name)
+    if(k==='ssn'&&!ffParseSsn(fields[k]).ok)return;           // a partly read card never replaces a full SSN
     var ext=String(fields[k]||'').trim(); if(!ext)return;
     var cur=String(prof[k]||'').trim();
     var same=cur && _cardNorm(k,cur)===_cardNorm(k,ext);
@@ -5316,6 +5391,8 @@ function saveCgInfoPane(){
   // Empty means "not loaded", not "cleared": the field fills only on focus. Same guard as the SSN above.
   var cgiMip=_typedSecret(document.getElementById('cgi-milogin-pass'));if(cgiMip)cg.miloginPassword=cgiMip;
   saveCaregiversLS(cgs);var _cgSave=saveCaregiverAPI(activeCgId,cg);
+  _saveFetched(document.getElementById('cgi-ssn'),cgiSsn,_cgSave);
+  _saveFetched(document.getElementById('cgi-milogin-pass'),cgiMip,_cgSave);
   document.getElementById('cgDetailName').textContent=cg.name;
   var st=cg.status||'active';
   document.getElementById('cgDetailMeta').innerHTML=esc(cg.emptype||'')+(cg.payRate?' · $'+esc(cg.payRate)+'/hr':'')+' &nbsp;<span class="cs-badge cs-'+cssToken(st)+'">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+'</span>';
@@ -7871,8 +7948,6 @@ function loadProfileIntoForm(prof){
   document.getElementById('hourlyRate').value=clientInvoiceRate(prof);
   document.getElementById('showComplex').checked=prof.hasComplex||false;toggleComplex();
   if(prof.tasks){applyStates(prof.tasks);lastLoadedStates=prof.tasks;}
-  // Agent email from caseworker record
-  var ef=document.getElementById('activeAgentEmail');if(ef)ef.value=cwRec.email||'';
 }
 function captureFullInvoice(){
   var f=['clientName','medicaidId','billTo','worker','billingPeriod','hourlyRate','svcHH','svcMM','cplxHH','cplxMM','p1HH','p1MM','grandHH','grandMM','dateSubmitted','sigDate1','sigDate2'],d={};
@@ -9082,6 +9157,17 @@ function _apprecLine(seed,plural){return _emailSeed(seed+'|a',3)===0?(' I apprec
 function _emailSig(){return '<p>'+_emailClose()+'<br><b>Thomas Jaboro</b><br>Liberty Home Care Assistance<br>(248) 291-4106</p>';}
 
 // ── Send single invoice email ─────────────────────────────────
+// Shows who the invoice is about to go to. An email cannot be unsent.
+function _confirmInvoiceTo(recName,printed,bp,cw,to){
+  var onForm=((document.getElementById('worker')||{}).value||'').trim(), notes=[];
+  if(printed&&_cwNameKey(printed)!==_cwNameKey(recName))notes.push('the invoice is made out to “'+printed+'”');
+  if(onForm&&cw.name&&_cwNameKey(onForm)!==_cwNameKey(cw.name))notes.push('the invoice names “'+onForm+'” as the caseworker');
+  return new Promise(function(res){
+    showConfirm('Email '+recName+'’s '+(bp||'')+' invoice to:\n\n'+(cw.name||'Caseworker')+'\n'+to+
+      (notes.length?'\n\nCheck first:\n• '+notes.join('\n• '):''),
+      function(){res(true);},{title:'Send this invoice?',okText:'Send',danger:false,onCancel:function(){res(false);}});
+  });
+}
 async function sendEmail(){
   var cn=document.getElementById('clientName').value.trim();
   // cn is what prints on the PDF; forClient is whose record this invoice belongs to. They are not
@@ -9099,8 +9185,9 @@ async function sendEmail(){
   var bp=document.getElementById('billingPeriod').value.trim();
   // What is on screen now is what gets sent; if the form changes before the PDF is made, nothing is sent.
   var _formAtStart=JSON.stringify(captureFullInvoice());
-  var ae=document.getElementById('activeAgentEmail').value.trim();
-  var w=document.getElementById('worker').value.trim();
+  // The recipient is always this client's caseworker on file, never an address left on the form.
+  var cwTo=_clientCaseworker(_recOf(ref)||{})||{}, ae=(cwTo.email||'').trim();
+  var w=cwTo.name||document.getElementById('worker').value.trim();
   // Validate before sending so we don't email blank/incomplete invoices
   if(recName&&bp){
     var profSE=_recOf(ref)||{};
@@ -9122,19 +9209,13 @@ async function sendEmail(){
       if(!proceed)return;
     }
   }
+  if(ae&&!(await _confirmInvoiceTo(recName,cn,bp,cwTo,ae)))return;
   // forClient was captured before the dialog above, a real gap: Back/Forward reassigns activeProfileName
   // with no click. This path sends a document out of the building, so don't guess.
   if(forClient&&!stillOn('client',ref)){
     showAlert('The open client changed while this invoice was being prepared. Nothing has been sent.\n\nReopen “'+forClient+'” and send again.',
       {title:'Client changed'});
     return;
-  }
-  // If no email cached, try to look up from caseworker record
-  if(!ae&&forClient){
-    var prof2=_recOf(ref)||{};
-    var cwRec2=_clientCaseworker(prof2)||{};
-    ae=cwRec2.email||'';
-    if(ae){var ef=document.getElementById('activeAgentEmail');if(ef)ef.value=ae;}
   }
   if(!ae){showAlert('No caseworker email on file. Add an email to the caseworker record from the Caseworkers page.');return;}
   if(!spToken){
@@ -9203,6 +9284,11 @@ async function sendEmail(){
     if(!_invNow||!_invNow.dbId){
       if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
       showAlert('Nothing was sent: this invoice is not saved on the server yet. Save it, then send again.',{title:'Invoice not sent',danger:true});
+      return;
+    }
+    if(((_clientCaseworker(_recOf(ref)||{})||{}).email||'').trim().toLowerCase()!==ae.toLowerCase()){
+      if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
+      showAlert('Nothing was sent: this client’s caseworker or their email changed while the invoice was being prepared. Check it, then send again.',{title:'Caseworker changed'});
       return;
     }
     var _nm={}; _nm[_invNow.dbId]=recName;

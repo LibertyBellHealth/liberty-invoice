@@ -203,13 +203,12 @@ test('a first invoice from the authorization lands on that twin after the prorat
 
 test('Email Worker on a twin saves, reserves and sends that twin\'s invoice', async () => {
   const { w, s } = app(); open(w, 'c8');
-  ['clientName', 'billingPeriod', 'activeAgentEmail', 'worker'].forEach((id) => {
+  ['clientName', 'billingPeriod', 'worker'].forEach((id) => {
     if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
   });
   if (!w.document.getElementById('sendEmailInvBtn')) w.document.body.insertAdjacentHTML('beforeend', '<button id="sendEmailInvBtn"></button>');
   w.document.getElementById('clientName').value = 'Jane Doe';
   w.document.getElementById('billingPeriod').value = P;
-  w.document.getElementById('activeAgentEmail').value = 'casey@example.com';
   stub(w, 'validateInvoiceForSend', () => []); stub(w, 'captureFullInvoice', () => ({ svcHH: '10' }));
   stub(w, 'captureInvoicePDF', async () => 'PDF'); stub(w, 'logEmailSend', () => {});
   w.spToken = 'token';
