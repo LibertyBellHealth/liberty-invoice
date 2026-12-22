@@ -23,7 +23,7 @@ test('the disclosure names who exported it', () => {
 });
 
 test('the spreadsheet rate falls back to the CONFIGURED rate, not a hardcoded one', () => {
-  assert.ok(src.indexOf("'Hourly Rate':(inv.data&&inv.data.hourlyRate)||stateRate()") !== -1,
+  assert.ok(src.indexOf("'Hourly Rate':((_billedInv(inv)||{}).data||{}).hourlyRate||stateRate()") !== -1,
     'a hardcoded fallback disagrees with the PDF after a rate change');
   assert.strictEqual((src.match(/\|\|'27\.00'/g) || []).length, 0,
     'no export may invent a rate');

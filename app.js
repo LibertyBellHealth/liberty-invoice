@@ -250,11 +250,12 @@ async function claimInvoiceSend(items, recipient, resend, cc){
     rows: (r.data && r.data.invoices) || [], error: r.error, attemptId: attempt };
 }
 // Returns the server's updated rows, or null when the outcome could not be recorded.
-async function recordInvoiceSend(attemptId, outcome, errText){
+async function recordInvoiceSend(attemptId, outcome, errText, why){
   for (var i = 0; i < 3; i++){
     var r = await apiRequest('POST', '/invoices/send-result',
       { attempt_id: attemptId, outcome: outcome, error: String(errText || '').slice(0, 400) });
     if (r.ok) return (r.data && r.data.updated) || [];
+    if (why) why.status = r.status;
     if (r.stale || (r.status && r.status < 500 && r.status !== 429)) break;
     await new Promise(function(res){ setTimeout(res, SEND_RECORD_RETRY_MS * (i + 1)); });
   }
@@ -272,11 +273,49 @@ function applyInvoiceSendRows(rows){
       var r = inv && inv.dbId != null && byId[inv.dbId]; if (!r) return;
       if (r.status) inv.status = r.status;
       inv.sendState = r.send_state || '';
+      inv.sendClaimedAt = new Date().toISOString(); inv._claimLocal = true;   // this browser's clock until the next load
       if (r.row_version) inv.rowVersion = r.row_version;
       inv._synced = _invoiceSig(inv);
     });
   });
   saveClients(p);
+}
+// Compares records by content: key order, numbers as text, and blank or missing fields don't count.
+function _canon(o){
+  if (o == null || o === '') return '';
+  if (typeof o !== 'object') return String(o);
+  if (Array.isArray(o)) return '[' + o.map(_canon).join('|') + ']';
+  return '{' + Object.keys(o).sort().filter(function(k){ return _canon(o[k]) !== ''; }).map(function(k){ return JSON.stringify(k) + ':' + JSON.stringify(_canon(o[k])); }).join() + '}';
+}
+// The version the caseworker holds, when the invoice was changed after it was sent and the change has not
+// been emailed. Null otherwise. see DECISIONS.md#sent-version
+function _pendingSent(inv){
+  var ls = inv && inv.data && inv.data.lastSent;
+  if (!ls || !ls.data) return null;
+  if (inv.sendState !== 'sent') return ls;
+  if (ls.state !== 'sent') return null;
+  var now = Date.parse(inv.sendClaimedAt), then = Date.parse(ls.claimedAt);
+  return (isNaN(then) ? now > Date.parse(ls.at) : Math.abs(now - then) > 1000) ? null : ls;
+}
+// New content for an invoice, carrying the sent version along until the change itself is sent.
+function _keepSent(inv, data){
+  var ls = _pendingSent(inv), d = Object.assign({}, inv && inv.data); delete d.lastSent;
+  if (!ls) {
+    if (!inv || inv.status !== 'submitted' || !inv.data) return data;
+    ls = { data: d, savedAt: inv.savedAt || '', at: new Date().toISOString(), state: inv.sendState || '', claimedAt: inv._claimLocal ? '' : (inv.sendClaimedAt || '') };
+  }
+  return _canon(data) === _canon(ls.data) ? data : Object.assign({}, data, { lastSent: ls });
+}
+// The invoice as billed: a Submitted or Paid one counts what was sent, not a change still waiting to go out.
+function _billedInv(inv){
+  var ls = inv && (inv.status === 'submitted' || inv.status === 'paid') ? _pendingSent(inv) : null;
+  return ls ? Object.assign({}, inv, { data: ls.data }) : inv;
+}
+function _sentNote(inv){
+  if (!_pendingSent(inv)) return '';
+  var sent = Object.assign({}, inv, { data: inv.data.lastSent.data }), mine = Object.assign({}, inv, { status: 'draft' });
+  return 'Changed after it was sent. The caseworker has ' + _billHM(_billHours(sent)) + ' (' + _billAmount(sent) + '); the change to ' +
+    _billHM(_billHours(mine)) + ' (' + _billAmount(mine) + ') has not been emailed.';
 }
 // True when an invoice's last send is unconfirmed and needs the owner to check Outlook.
 function invoiceSendNeedsCheck(inv){
@@ -2110,10 +2149,28 @@ function _authHM(a){
 // Parse "HH:MM" (or plain hours) back to {hours,minutes}.
 function _parseHM(v){ v=String(v||'').trim(); if(!v)return {hours:null,minutes:null}; var p=v.split(':'); var h=parseInt(p[0]); var m=p.length>1?parseInt(p[1]):0; return {hours:isNaN(h)?null:h, minutes:isNaN(m)?0:m}; }
 // ── Authorization tab — read-only display by default; Edit reveals the form ──
+// The authorization the open editor was filled from. Posted carrier units are saved outside the form.
+var _authOpen=null;
+function _authSig(prof){
+  if(!isCarrierClient(prof))return _canon(prof.authorization);
+  var c=Object.assign({},prof.carrierAuth); delete c.posted; delete c.updatedAt; return _canon(c);
+}
+// True when someone else's change arrived while the editor was open; asks before replacing it.
+function _authChangedMeanwhile(ref,rec,again){
+  var o=_authOpen; if(!o||o.ref!==ref||o.sig===_authSig(rec))return false;
+  var a=isCarrierClient(rec)?null:(rec.authorization||{});
+  showConfirm('Someone else changed this authorization while you had it open.'+
+    (a?'\n\nOn file now: '+(_authHM(a)||'no hours')+' a month, effective '+(a.effectiveDate||'(no date)')+(a.reassessDate?', reassessment '+a.reassessDate:'')+'.':'')+
+    '\n\nNothing is saved yet. Use yours to replace theirs, or go back, copy down what you typed and reopen the client to see theirs.',
+    function(){ if(!stillOn('client',ref))return; var r=_recOf(ref); if(!r)return; _authOpen={ref:ref,sig:_authSig(r)}; again(); },
+    {title:'Changed by someone else',okText:'Use mine',danger:true,cancelText:'Go back'});
+  return true;
+}
 function renderAuthPane(edit){
   if(!activeProfileName)return;
   var host=document.getElementById('authContent'); if(!host)return;
   var prof=curClient(); if(!prof)return;
+  _authOpen=edit?{ref:_curRef(),sig:_authSig(prof)}:null;
   // Managed-care (carrier) clients don't use the DHS-1210 / CRM invoicing path — they get a weekly unit schedule.
   if(isCarrierClient(prof)){ host.innerHTML=edit?_carrierAuthEditHtml(prof):_carrierAuthViewHtml(prof); return; }
   var a=prof.authorization;
@@ -2200,6 +2257,7 @@ function _authNotSaved(e){
 function saveAuthPane(){
   if(!activeProfileName)return;
   var ref=_curRef(), rec=curClient(); if(!rec)return;
+  if(_authChangedMeanwhile(ref,rec,saveAuthPane))return;
   var tasks=[];
   document.querySelectorAll('#ei-auth-tasks .ei-auth-task-row').forEach(function(r){
     var tk=(r.querySelector('.ei-at-task').value||'').trim();
@@ -2223,8 +2281,13 @@ function saveAuthPane(){
     total:(function(v){return v!==''?parseFloat(v):'';})((document.getElementById('ei-auth-total').value||'').trim()),
     tasks:tasks,
   });
+  var wasSig=_canon(rec.authorization);
   var save=function(renewal){
     var r2=_recOf(ref); if(!r2){showAlert('That client is no longer in the list, so nothing was saved.');return;}
+    if(_canon(r2.authorization)!==wasSig){   // changed while the question was open
+      if(_isCurClient(ref)&&_authOpen)saveAuthPane(); else showAlert('Someone else changed this authorization just now, so yours was not saved. Reopen the client and check it.',{title:'Authorization not saved',danger:true});
+      return;
+    }
     if(renewal)next.prior=_priorApprovals(was,next);
     r2.authorization=next;
     _whenSaved(ref,_saveClientRef(ref),function(){
@@ -2460,6 +2523,7 @@ function _caEditTotals(){
 function saveCarrierAuthPane(){
   var forClient=_curRef(); if(!forClient)return;
   var rec=_recOf(forClient); if(!rec)return;
+  if(_authChangedMeanwhile(forClient,rec,saveCarrierAuthPane))return;
   var ca=_caReadEditForm();
   if(ca.week.some(function(u){return !(u>=0)||Math.floor(u)!==u;})){showAlert('Units per day must be whole numbers (0 or more).');return;}
   if(!_caWeekUnits(ca)){showAlert('Enter the units for at least one day.');return;}
@@ -2737,6 +2801,7 @@ function renderInvHistory(){
         '<div class="inv-file-period">'+esc(inv.billingPeriod)+overdueFlag+'</div>'+
         '<div class="inv-file-meta">Saved '+esc(inv.savedAt)+'</div>'+
         (inv.invoiceNote?'<div class="inv-file-note">'+esc(inv.invoiceNote)+'</div>':'')+
+        (_pendingSent(inv)?'<div class="bill-issue">'+esc(_sentNote(inv))+' <a href="#" onclick="event.preventDefault();event.stopPropagation();previewClientInvoice(\''+escJsAttr(_curRef())+'\',\''+escJsAttr(inv.billingPeriod||'')+'\',true)">See the sent version</a></div>':'')+
       '</div>'+
       '<div class="inv-file-actions">'+
         '<select class="status-select st-'+cssToken(st)+'" data-idx="'+idx+'" onchange="changeInvStatus(this)" onclick="event.stopPropagation()" title="Change status">'+
@@ -7903,10 +7968,10 @@ function exportClientsXLSX(){
         'Billing Period':inv.billingPeriod||'',
         'Status':inv.status||'draft',
         'Saved At':inv.savedAt||'',
-        'Hours (HH.MM)':(function(m){ return m==null?'':Math.floor(m/60)+'.'+_padMin(m%60); })(_billedMins(inv.data)),
+        'Hours (HH.MM)':(function(m){ return m==null?'':Math.floor(m/60)+'.'+_padMin(m%60); })(_billedMins((_billedInv(inv)||{}).data)),
         // The configured rate, not a hardcoded one — every reprint path falls back to stateRate().
         // Hardcoding 27.00 meant that after a rate change the spreadsheet and the PDF disagreed.
-        'Hourly Rate':(inv.data&&inv.data.hourlyRate)||stateRate(),
+        'Hourly Rate':((_billedInv(inv)||{}).data||{}).hourlyRate||stateRate(),
         'Caseworker':p.worker||'',
         'Note':inv.invoiceNote||''
       });
@@ -7973,7 +8038,7 @@ async function _doExportClientsAsPDFFolders(clientsWithInvoices,profiles){
         var inv=invoices[j];
         if(btn)btn.textContent='Generating '+(++done)+' of '+totalInvoices+'…';
         try{
-          var base64=await _captureInvoiceFor(key,inv,inv.billingPeriod||'');
+          var base64=await _captureInvoiceFor(key,_billedInv(inv),inv.billingPeriod||'');
           var bin=atob(base64);
           var bytes=new Uint8Array(bin.length);
           for(var k=0;k<bin.length;k++)bytes[k]=bin.charCodeAt(k);
@@ -8267,7 +8332,7 @@ function saveInvoiceToClient(){
       return;
     }
     var msg=existingStatus==='submitted'
-      ? 'Invoice '+bp+' has already been submitted. Are you sure you want to overwrite it?'
+      ? 'Invoice '+bp+' has already been submitted. Save this change?\n\nThe version you sent stays on record, and is the one billed, until you email the corrected one.'
       : 'Invoice for '+bp+' already exists. Overwrite?';
     // Don't pass `ex`/`existingStatus`: they were read before the dialog, which may stay open for minutes.
     // _doSaveInvoiceToClient re-finds the invoice by billing period when it writes.
@@ -8297,7 +8362,7 @@ function _doSaveInvoiceToClient(bp,ref){
       billingPeriod:bp,
       savedAt:new Date().toLocaleString(),
       status:existingStatus,
-      data:captureFullInvoice()
+      data:_keepSent(prevInv,captureFullInvoice())
     });
     _auditWithSave('i:'+(rec._key||ref)+'|'+bp,'Invoice '+bp+' overwritten');
   } else {
@@ -8597,11 +8662,13 @@ function _renderSaveFails(){
   _saveStatusEl.style.display='flex';_saveStatusEl.style.borderColor='#f0c0c0';_saveStatusEl.style.background='#FEECEC';
   _saveStatusEl.innerHTML='<div style="flex:1;max-height:40vh;overflow:auto;">'+keys.map(function(k,i){ var f=_saveFails[k];
     return '<div style="display:flex;align-items:center;gap:10px;'+(i?'margin-top:6px;':'')+'"><span style="color:#B91C1C;font-weight:700;">✗</span><span style="color:#B91C1C;flex:1;">Save failed: '+esc(f.text)+'</span>'+
-      (f.retry?'<button class="btn btn-secondary btn-sm" style="padding:4px 10px;" data-fail="'+i+'"'+(i?'':' id="_sstRetryBtn"')+'>Retry</button>':'')+'</div>'; }).join('')+'</div>'+
+      (f.retry?'<button class="btn btn-secondary btn-sm" style="padding:4px 10px;" data-fail="'+i+'"'+(i?'':' id="_sstRetryBtn"')+(f.busy?' disabled':'')+'>'+(f.busy?'Retrying…':'Retry')+'</button>':'')+'</div>'; }).join('')+'</div>'+
     '<button style="background:none;border:none;color:#B91C1C;cursor:pointer;font-size:14px;padding:0 4px;align-self:flex-start;" id="_sstDismiss" aria-label="Dismiss">✕</button>';
   _saveStatusEl.querySelectorAll('[data-fail]').forEach(function(b){ b.addEventListener('click',function(){
     var k=keys[+b.getAttribute('data-fail')], f=_saveFails[k]; if(!f)return;
-    delete _saveFails[k]; _renderSaveFails(); f.retry();
+    // The notice goes only when the retry worked. A retry that failed again may have put up its own newer one.
+    f.busy=true; _renderSaveFails();
+    new Promise(function(res){ res(f.retry()); }).then(function(){ if(_saveFails[k]===f)delete _saveFails[k]; },function(){ f.busy=false; }).then(_renderSaveFails);
   }); });
   // Dismissing hides the notice. One that can still be retried keeps asking before the page closes.
   _saveStatusEl.querySelector('#_sstDismiss').addEventListener('click',function(){
@@ -9273,6 +9340,10 @@ function saveEmailAuditLog(arr){
   if(arr.length>1000)arr=arr.slice(-1000);
   try{_store.setItem('lhca_email_audit',JSON.stringify(arr));}catch(e){console.error('Audit log save failed:',e);}
 }
+// sent, failed, uncertain, or the owner's answer after checking Outlook. Entries before 10.2 hold only yes/no.
+function _emailOutcome(r){ return r.outcome||(r.success?'sent':'failed'); }
+var _EMAIL_OUTCOME={sent:['✓','#166534','Sent','YES'],uncertain:['?','#92400E','Unconfirmed: check Outlook’s Sent Items','UNCONFIRMED'],failed:['✗','#B91C1C','Failed','NO'],
+  checked_sent:['✓','#166534','Checked in Outlook: it was sent','YES (CHECKED)'],checked_not_sent:['✗','#B91C1C','Checked in Outlook: it was not sent','NO (CHECKED)']};
 function renderEmailAuditTable(){
   var wrap=document.getElementById('emailAuditTableWrap');if(!wrap)return;
   // Instant render from LS cache, then refresh from DB (source of truth)
@@ -9295,8 +9366,9 @@ function _renderEmailAuditTableFromArray(arr){
   var rows=arr.slice().reverse().map(function(r){
     var dt=new Date(r.timestamp);var when=dt.toLocaleDateString()+' '+dt.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
     var clientList=Array.isArray(r.clientNames)?r.clientNames.join(', '):'';
-    var statusIcon=r.success?'<span style="color:#166534;">✓</span>':'<span style="color:#B91C1C;">✗</span>';
-    var detail=r.success?'Sent':('Failed: '+esc((r.errorMsg||'').toString().slice(0,80)));
+    var o=_EMAIL_OUTCOME[_emailOutcome(r)]||_EMAIL_OUTCOME.uncertain;
+    var statusIcon='<span style="color:'+o[1]+';">'+o[0]+'</span>';
+    var detail=esc(o[2]+(_emailOutcome(r)==='failed'?': '+(r.errorMsg||'').toString().slice(0,80):''));
     return '<tr>'+
       '<td style="padding:6px 8px;">'+statusIcon+'</td>'+
       '<td style="padding:6px 8px;white-space:nowrap;">'+when+'</td>'+
@@ -9305,7 +9377,7 @@ function _renderEmailAuditTableFromArray(arr){
       '<td style="padding:6px 8px;white-space:nowrap;">'+esc(r.billingPeriod||'')+'</td>'+
       '<td style="padding:6px 8px;text-align:center;">'+(parseInt(r.attachmentCount,10)||0)+'</td>'+
       '<td style="padding:6px 8px;">'+esc(clientList)+'</td>'+
-      '<td style="padding:6px 8px;color:'+(r.success?'#166534':'#B91C1C')+';">'+detail+'</td>'+
+      '<td style="padding:6px 8px;color:'+o[1]+';">'+detail+'</td>'+
     '</tr>';
   }).join('');
   wrap.innerHTML='<table style="width:100%;border-collapse:collapse;font-size:11px;">'+
@@ -9349,9 +9421,9 @@ function _doEmailAuditCSVDownload(arr){
     if(/^[=+\-@\t\r]/.test(s))s="'"+s;
     return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
   }
-  var header=['Timestamp','SentBy','Type','Recipient','CaseworkerName','BillingPeriod','AttachmentCount','ClientNames','Success','ErrorMsg'].join(',');
+  var header=['Timestamp','SentBy','Type','Recipient','CaseworkerName','BillingPeriod','AttachmentCount','ClientNames','Success','ErrorMsg','AttemptId'].join(',');
   var lines=arr.map(function(r){return [
-    r.timestamp,r.sentBy,r.type,r.recipient,r.caseworkerName,r.billingPeriod,r.attachmentCount,(r.clientNames||[]).join('; '),r.success?'YES':'NO',r.errorMsg||''
+    r.timestamp,r.sentBy,r.type,r.recipient,r.caseworkerName,r.billingPeriod,r.attachmentCount,(r.clientNames||[]).join('; '),(_EMAIL_OUTCOME[_emailOutcome(r)]||_EMAIL_OUTCOME.uncertain)[3],r.errorMsg||'',r.attemptId||''
   ].map(csvEscape).join(',');});
   // /audit-events caps at 1000 rows with no paging, so say on the file itself that the oldest entries may
   // be missing.
@@ -9367,13 +9439,13 @@ function _doEmailAuditCSVDownload(arr){
 }
 
 function logEmailSend(entry){
-  // entry: { recipient, caseworkerName, billingPeriod, clientNames[], attachmentCount, sentBy, success, errorMsg?, cc? }
+  // entry: { recipient, caseworkerName, billingPeriod, clientNames[], attachmentCount, sentBy, success, outcome, attemptId?, errorMsg?, cc? }
   var record=Object.assign({
     timestamp:new Date().toISOString(),
     sentBy:currentUserEmail()   // window.signedInEmail is never assigned anywhere — this logged "unknown" for every disclosure
   },entry);
   // HIPAA-critical — persist to DB FIRST, then mirror to LS as display cache
-  var summary='Email to '+(record.recipient||'?')+' · '+((record.clientNames||[]).length)+' client'+((record.clientNames||[]).length===1?'':'s')+' · '+(record.success?'sent':'failed');
+  var summary='Email to '+(record.recipient||'?')+' · '+((record.clientNames||[]).length)+' client'+((record.clientNames||[]).length===1?'':'s')+' · '+({sent:'sent',failed:'failed',uncertain:'not confirmed',checked_sent:'checked in Outlook, it was sent',checked_not_sent:'checked in Outlook, it was not sent'}[_emailOutcome(record)]||'not confirmed');
   // D13: this DB write is the authoritative HIPAA record (LS is a display cache), so check r.ok and surface
   // a failure loudly.
   var doAudit=function(){
@@ -9402,7 +9474,7 @@ function logEmailSend(entry){
     caseworker:record.caseworkerName,
     period:record.billingPeriod,
     clientCount:(record.clientNames||[]).length,
-    success:String(record.success),
+    success:String(record.success),outcome:_emailOutcome(record),
     errorMsg:record.errorMsg||''
   });}catch(e){}
   return record;
@@ -9416,7 +9488,12 @@ async function recordSendOutcome(attemptId,outcome,result,names,period,to){
   var rows=await recordInvoiceSend(attemptId,outcome,err);
   if(rows){applyInvoiceSendRows(rows);return rows;}
   var retry=function(){
-    return recordInvoiceSend(attemptId,outcome,err).then(function(r){
+    var why={};
+    return recordInvoiceSend(attemptId,outcome,err,why).then(function(r){
+      if(!r&&why.status===409){   // already settled on the Billing page: nothing left to record
+        showToast('This send was already settled. The Billing page shows the latest.',6000);
+        return _refreshBillingData().catch(function(){}).then(function(){if(_billingPageOpen())renderBillingPage();});
+      }
       if(!r)throw new Error('still not recorded');
       applyInvoiceSendRows(r);if(_billingPageOpen())renderBillingPage();
     });
@@ -9504,7 +9581,7 @@ async function sendEmail(){
     var _liveSE={ billingPeriod:bp, status:'draft', data:captureFullInvoice() };
     var _kinds=[], issuesSE=validateInvoiceForSend(recName,profSE,_liveSE,cwRecSE,_kinds);
     // Re-sending a Submitted invoice for the same time: its approval may have been replaced since.
-    var _again=!!invSE&&invSE.status==='submitted'&&_billedMins(invSE.data)===_billedMins(_liveSE.data);
+    var _again=!!invSE&&invSE.status==='submitted'&&_billedMins(_billedInv(invSE).data)===_billedMins(_liveSE.data);
     var _stops=issuesSE.filter(function(t,i){return _kinds[i]==='stop'||(_kinds[i]==='approval'&&!_again);});
     if(_stops.length){
       showAlert('Nothing was sent. Fix '+(_stops.length>1?'these':'this')+' first:\n\n• '+_stops.join('\n• '),{title:'Invoice can’t be sent yet',danger:true});
@@ -9555,7 +9632,7 @@ async function sendEmail(){
             return;
           }
           if(existing.status!=='paid'){
-            rSE.invoices[idxSE]=Object.assign({},existing,{savedAt:new Date().toLocaleString(),data:snapshot});
+            rSE.invoices[idxSE]=Object.assign({},existing,{savedAt:new Date().toLocaleString(),data:_keepSent(existing,snapshot)});
           }
         } else {
           rSE.invoices.unshift({billingPeriod:bp,savedAt:new Date().toLocaleString(),status:'draft',invoiceNote:'',data:snapshot});
@@ -9630,7 +9707,7 @@ async function sendEmail(){
       billingPeriod:bp,
       clientNames:[recName],
       attachmentCount:1,
-      success:!!result.ok,
+      success:!!result.ok,outcome:mailOutcome(result),attemptId:claim.attemptId,
       errorMsg:result.ok?null:(result.err||result.status||'unknown')
     });
     var _outcome=mailOutcome(result);
@@ -9648,6 +9725,7 @@ async function sendEmail(){
       if(result.status===401)msg='Authentication error (401) — please sign out and sign back in.';
       else if(result.status===403)msg='Permission denied (403) — sign out, sign back in, and accept the Mail.Send permission when prompted.';
       else if(result.err)msg='Error ('+( result.status||'?')+'):\n'+result.err.slice(0,300);
+      if(_pendingSent(_findInv((_recOf(ref)||{}).invoices,bp)))msg+='\n\nYour change is saved but was not emailed. The caseworker still has the version sent before, and that is the one billed until this goes out.';
       showAlert(msg);
     }
   }catch(e){showAlert('Error generating PDF: '+e.message);}
@@ -13828,13 +13906,14 @@ function closeMonthlyInvModal(){
   var modal=document.getElementById('monthlyInvModal');if(modal)modal.classList.remove('open');
 }
 // Generate the vector PDF for one client's invoice and open in new tab
-async function previewClientInvoice(clientName,period){
+async function previewClientInvoice(clientName,period,asSent){
   var ref=_clientRef(clientName);   // a key or a name
   clientName=_nameNow(ref)||clientName;
   var prof=_recOf(ref);
   if(!prof){showAlert('Client not found.');return;}
   var inv=_findInv(prof.invoices,period);
   if(!inv){showAlert('No invoice found for '+clientName+' in '+period+'.');return;}
+  if(asSent&&_pendingSent(inv))inv=Object.assign({},inv,{data:inv.data.lastSent.data});
   // Stage current state so we can restore (loadInvoiceForCapture mutates the form)
   var savedActive=document.querySelector('.page.active')&&document.querySelector('.page.active').id;
   var invPage=document.getElementById('page-invoice');
@@ -14131,9 +14210,9 @@ function _billedMins(d){
   var grand=_hmMins(d.grandHH,d.grandMM), cplx=_hmMins(d.cplxHH,d.cplxMM);
   return grand!=null?grand:(svc==null&&cplx==null?null:(svc||0)+(cplx||0));
 }
-function _billHours(inv){ var m=_billedMins(inv&&inv.data); return m==null?null:m/60; }
+function _billHours(inv){ inv=_billedInv(inv); var m=_billedMins(inv&&inv.data); return m==null?null:m/60; }
 function _billAmount(inv){
-  var h=_billHours(inv); if(h==null)return '—';
+  inv=_billedInv(inv); var h=_billHours(inv); if(h==null)return '—';
   var d=(inv&&inv.data)||{}, r=parseFloat(String(d.hourlyRate!=null&&String(d.hourlyRate).trim()!==''?d.hourlyRate:stateRate()).replace(/[^0-9.]/g,''));
   return isNaN(r)?'—':'$'+(h*r).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',');
 }
@@ -14204,6 +14283,8 @@ function billingResolveSend(n,period,resolution){
       return;
     }
     applyInvoiceSendRows([r.data]);
+    logEmailSend({type:'check',recipient:inv.sendRecipient||'',billingPeriod:period,clientNames:[n],attachmentCount:1,
+      success:resolution==='sent',outcome:resolution==='sent'?'checked_sent':'checked_not_sent'});
     showToast(resolution==='sent'?'✓ Marked as sent: '+n+' is Submitted':'✓ Marked as not sent: '+n+' can be sent again');
     if(_billingPageOpen())renderBillingPage();
   },{title:resolution==='sent'?'Mark as sent':'Mark as not sent',okText:resolution==='sent'?'Mark as sent':'Mark as not sent',danger:resolution!=='sent'});
@@ -14283,8 +14364,8 @@ function renderBillingPage(fresh){
     all.sort(function(a,b){return (a.inv.status===b.inv.status?0:a.inv.status==='submitted'?-1:1)||String(b.inv.billingPeriod).localeCompare(String(a.inv.billingPeriod))||a.name.localeCompare(b.name);});
     tb.innerHTML='<div class="bill-bar"><span class="bill-hint">Every invoice still waiting for payment (any month), plus those paid for '+esc(period)+'.</span></div>'+
       _billTable(['Client','Period','Amount','Status',''],all.map(function(x){
-        return '<tr><td>'+_billClientCell(x.key)+'</td><td>'+esc(x.inv.billingPeriod)+'</td><td>'+_billAmount(x.inv)+'</td><td>'+_billBadge(x.inv.status)+'</td><td class="bill-actions">'+
-          '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(x.key)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\')">View</button>'+
+        return '<tr><td>'+_billClientCell(x.key)+'</td><td>'+esc(x.inv.billingPeriod)+'</td><td>'+_billAmount(x.inv)+'</td><td>'+_billBadge(x.inv.status)+(_pendingSent(x.inv)?'<div class="bill-issue">'+esc(_sentNote(x.inv))+'</div>':'')+'</td><td class="bill-actions">'+
+          '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(x.key)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\',true)">View</button>'+
           (x.inv.status==='submitted'?'<button class="btn btn-primary btn-sm" onclick="billingMarkPaid(\''+escJsAttr(x.key)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\')">Mark paid</button>':'')+'</td></tr>';
       }),'Nothing is waiting for payment.');
   }
@@ -15407,7 +15488,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
     billingPeriod:period,
     clientNames:attachments.map(function(a){return a.clientName;}),
     attachmentCount:attachments.length,
-    success:!!result.ok,
+    success:!!result.ok,outcome:mailOutcome(result),attemptId:claim.attemptId,
     errorMsg:result.ok?null:(result.err||result.status||'unknown')
   });
 

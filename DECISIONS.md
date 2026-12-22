@@ -248,9 +248,21 @@ One invoice is held to the same checks as the monthly run (Release 10.1). The ow
 missing agency, signature or a different rate; never a wrong recipient, ID, total or approval. A Submitted
 invoice re-sent for the same time skips the approval check, since its approval may have been replaced.
 
+The email history keeps the same three answers. A lost answer reads Unconfirmed there and in its CSV, never
+Failed, and the owner's later check of Sent Items is its own entry.
+
 Staff may create and edit Draft invoices only. Submitting, marking Paid, unlocking and deleting are
 the owner's, and a Paid invoice's content cannot change, even by the owner, until it is unlocked
 back to Draft. The server enforces all of this.
+
+## sent-version
+
+Release 10.2, 2026-12. Saving a change to a Submitted invoice used to replace the only record of what the
+caseworker received, even when the new email was refused. The sent content now stays inside the invoice's
+data as `lastSent` until a later send is accepted (told by the send state and claim time, so no second write
+has to succeed). Until then Billing, the export and the PDF archive use the sent version, and the invoice
+says the change has not been emailed. Setting an invoice back to Draft is still a deliberate "this was not
+sent" and keeps no copy.
 
 ## memory-store
 
