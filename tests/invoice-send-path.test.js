@@ -2,7 +2,7 @@
 // The invoice send path — money going to MDHHS under the owner's certification.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { loadApp, resetStorage } = require('./harness');
+const { loadApp, resetStorage, serverSaved } = require('./harness');
 
 // ── Auto-generate silently billed a full month for a mid-month start ─────────────────────────
 // The manual path stops and ASKS full-month-or-prorate, because which is right depends on the case.
@@ -47,6 +47,7 @@ test('Send All skips a client with no invoice instead of emailing a blank certif
       invoices: [{ billingPeriod: '08/2026', status: 'draft', data: { svcHH: '20', svcMM: '00' } }] },
     'No Invoice': { clientName: 'No Invoice', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', invoices: [] },
   });
+  serverSaved(w);
   w.saveCaseworkersLS([{ id: 'cw1', name: 'Worker One', email: 'cw@mi.gov' }]);
   const realValidate = w.validateInvoiceForSend;
   w.validateInvoiceForSend = () => [];

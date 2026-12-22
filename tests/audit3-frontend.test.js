@@ -3,7 +3,7 @@
 // introduced by a recent "fix" and shipped green, because the suite had no coverage for the paths.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { loadApp, resetStorage } = require('./harness');
+const { loadApp, resetStorage, serverSaved } = require('./harness');
 
 // ── 1-2. Send All aborted after caseworker #1 ────────────────────────────────────────────────
 // `failedWorkers` was never declared and _doMonthlyEmailSendInner never returned, so the very first
@@ -191,6 +191,7 @@ function seedInner(w) {
   }
   w.saveProfilesLS({ 'Client A': { clientName: 'Client A', clientStatus: 'active', startDate: '2026-01-01',
     caseworkerId: 'cw1', invoices: [{ billingPeriod: '08/2026', status: 'draft', dbId: 1, data: {} }] } });
+  serverSaved(w);
   w.saveCaseworkersLS([{ id: 'cw1', name: 'Worker One', email: 'one@mi.gov' }]);
   if (!w._realValidate) w._realValidate = w.validateInvoiceForSend;
   w.validateInvoiceForSend = () => [];

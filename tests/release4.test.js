@@ -5,7 +5,7 @@ const { test, afterEach } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { loadApp, resetStorage } = require('./harness');
+const { loadApp, resetStorage, serverSaved } = require('./harness');
 
 const restore = [];
 function stub(w, name, fn) { restore.push([w, name, w[name]]); w[name] = fn; }
@@ -36,6 +36,7 @@ function monthly(opts) {
   w.saveProfilesLS({ Ann: { clientName: 'Ann', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1',
     invoices: [{ billingPeriod: '08/2026', status: 'draft', dbId: 7, data: {} }] } });
   w.saveCaseworkersLS([{ id: 'cw1', name: 'Casey', email: 'casey@example.com' }]);
+  serverSaved(w);
   const run = () => w._doMonthlyEmailSendInner('casey@example.com', 'Casey', '08/2026', [{ name: 'Ann' }], 0, [], []);
   return { w, s, run };
 }

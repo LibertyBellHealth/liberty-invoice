@@ -710,7 +710,10 @@ function navDetail(ref,tab){
   document.getElementById('topbarActions').innerHTML='';
   switchTab(tab||'overview');renderSidebarClients();
 }
-function navInvoice(loadSpecific){
+// forPeriod: the month the page asked for; the dialog then creates that month, not the usual next one.
+var _newInvFor=null;
+function navInvoice(loadSpecific,forPeriod){
+  _newInvFor=null;
   if(!activeProfileName){showAlert('Select a client first.');return;}
   var prof=curClient();
   // Only Active clients are invoiced; In Progress (stored 'inactive'), Lost and Terminated never are,
@@ -738,6 +741,8 @@ function navInvoice(loadSpecific){
     copyBtn.disabled=true;copyBtn.style.opacity='0.45';
     copyMeta.textContent='No previous invoices for this client';
   }
+  var want=_periodNorm(forPeriod); if(want)_newInvFor={key:_curRef(),period:want};
+  var lbl=document.getElementById('newInvFor'); if(lbl)lbl.textContent=want?'For '+activeProfileName+', '+want:'';
   document.getElementById('newInvChoiceModal').classList.add('open');
 }
 function confirmNewInvoice(mode){
@@ -747,6 +752,9 @@ function confirmNewInvoice(mode){
   if(isCarrierClient(prof)){showAlert('This is a managed-care (carrier) client — billing goes through the carrier’s software, so no invoice is created here.');return;}
   if(!isInvoiceableStatus(prof)){showAlert('“'+activeProfileName+'” is '+((prof&&prof.clientStatus==='inactive')?'In Progress':(prof&&prof.clientStatus)||'not active')+', so no invoice should be created. Set the client Active first if service has started.',{title:'Not an invoiceable client'});return;}
   document.getElementById('newInvChoiceModal').classList.remove('open');
+  var want=(_newInvFor&&_newInvFor.key===_curRef())?_newInvFor.period:''; _newInvFor=null;
+  var have=want&&_findInv(prof.invoices,want);
+  if(have){ navInvoice(have.data); showToast('An invoice for '+want+' already exists, so it was opened instead.',5000); return; }
   showPage('invoice');
   document.getElementById('invClientTag').textContent=activeProfileName;
   document.getElementById('saveInvoiceBtn').style.display='inline-block';
@@ -770,6 +778,9 @@ function confirmNewInvoice(mode){
         nextBP=String(lm).padStart(2,'0')+'/'+ly;
       }
     }
+    if(want)nextBP=want;
+    // A new invoice is for the client as they are now, not the ID printed last month.
+    if(prof.medicaidId)document.getElementById('medicaidId').value=prof.medicaidId;
     // A new invoice for a new period bills the CURRENT state rate: re-stamp the rate applyFullInvoice
     // restored from the copied invoice, as copyMonth() does.
     var _hrNew=document.getElementById('hourlyRate'); if(_hrNew)_hrNew.value=stateRate();
@@ -788,13 +799,13 @@ function confirmNewInvoice(mode){
       checkDuplicatePeriod(nextBP);
     }
     // Keep hours fields populated from last invoice (do NOT clear them)
-    document.getElementById('dupWarning').style.display='none';
   } else {
     loadProfileIntoForm(prof);
     // Default billing period to the previous month (invoices are billed in arrears)
     // instead of leaving it blank — saves re-typing MM/YYYY every cycle.
     var _pm=new Date();_pm=new Date(_pm.getFullYear(),_pm.getMonth()-1,1);
     var _mm=String(_pm.getMonth()+1).padStart(2,'0'),_yy=String(_pm.getFullYear());
+    if(want){_mm=want.slice(0,2);_yy=want.slice(3);}
     var _defBP=_mm+'/'+_yy;
     document.getElementById('billingPeriod').value=_defBP;
     document.getElementById('billingPeriod2').value=_defBP;
@@ -810,7 +821,7 @@ function confirmNewInvoice(mode){
 }
 function loadInvFromHistory(idx){
   // Open invoice as a file — no confirmation needed
-  var inv=curClient()&&curClient().invoices[idx];
+  var inv=_histInv(idx);
   if(!inv)return;
   navInvoice(inv.data);
 }
@@ -887,6 +898,41 @@ function clientDueForInvoice(prof, period){
   return !!(prof && prof.startDate) && !isCarrierClient(prof) && isInvoiceableStatus(prof) &&
          clientWasActiveInPeriod(prof, period);
 }
+// ── Billing month ── always 'MM/YYYY'. '' when it is not a real month.
+function _periodNorm(v){
+  var m=/^\s*(\d{1,2})\s*\/\s*(\d{4})\s*$/.exec(String(v==null?'':v)); if(!m)return '';
+  var mm=parseInt(m[1],10), yy=parseInt(m[2],10);
+  return (mm<1||mm>12||yy<2000||yy>2099)?'':_padMin(mm)+'/'+yy;
+}
+function _periodNum(v){ var n=_periodNorm(v); return n?(+n.slice(3))*12+(+n.slice(0,2)):null; }
+// '5/2026' and '05/2026' are one month.
+function _samePeriod(a,b){ return a===b||(!!_periodNorm(a)&&_periodNorm(a)===_periodNorm(b)); }
+// A client's invoice for a month: the exact spelling first, so an older '5/2026' row stays reachable.
+function _findInv(list,period){
+  list=list||[];
+  return list.find(function(i){return i&&i.billingPeriod===period;})||
+         list.find(function(i){return i&&_samePeriod(i.billingPeriod,period);})||null;
+}
+// ── Which approval covers a month ── a renewal keeps the one it replaced in authorization.prior.
+// see DECISIONS.md#approval-by-month
+function _authPeriodNum(a){ var d=_ymd(a&&a.effectiveDate); return d&&d.m>=1&&d.m<=12?d.y*12+d.m:null; }
+function _effectivePeriod(a){ var d=_ymd(a&&a.effectiveDate); return d?_periodNorm(d.m+'/'+d.y):''; }
+function _authHasHours(a){ return !!a&&a.hours!=null&&String(a.hours).trim()!==''&&!isNaN(parseFloat(a.hours)); }
+function authForPeriod(prof,period){
+  var a=prof&&prof.authorization; if(!a)return null;
+  var want=_periodNum(period), cur=_authPeriodNum(a);
+  if(want==null||cur==null||cur<=want)return a;   // undated: nothing says it doesn't cover the month
+  return (a.prior||[]).filter(function(x){var n=_authPeriodNum(x);return n!=null&&n<=want;})
+    .sort(function(x,y){return _authPeriodNum(y)-_authPeriodNum(x);})[0]||null;
+}
+// The approvals to keep once `next` replaces `prev`.
+function _priorApprovals(prev,next){
+  var n=_authPeriodNum(next); if(n==null)return (prev&&prev.prior)||[];
+  var all=((prev&&prev.prior)||[]).slice();
+  if(_authHasHours(prev)&&_authPeriodNum(prev)!=null)
+    all.unshift({hours:prev.hours,minutes:prev.minutes,effectiveDate:prev.effectiveDate,rate:prev.rate,tasks:prev.tasks||[],formType:prev.formType||''});
+  return all.filter(function(x){return _authPeriodNum(x)<n;}).slice(0,8);
+}
 // True when a client has a real DHS-1210 authorization on file (hours, tasks, or an effective date).
 // A DHS-1210 is what officially makes you the client's agency, so it gates the Active status.
 function hasAuthorization(prof){
@@ -895,10 +941,9 @@ function hasAuthorization(prof){
 }
 // Stricter than hasAuthorization: requires approved HOURS, so the invoice has a real Total Time.
 // see DECISIONS.md#authorization-gates
-function hasBillableAuthorization(prof){
-  var a=prof&&prof.authorization; if(!a)return false;
-  var h=a.hours; if(h==null||String(h).trim()==='')return false;
-  return !isNaN(parseFloat(h));
+// With a period: the approval that covers that month.
+function hasBillableAuthorization(prof,period){
+  return _authHasHours(period?authForPeriod(prof,period):(prof&&prof.authorization));
 }
 function renderAttentionPanel(){
   var panel=document.getElementById('attentionPanel');if(!panel)return;
@@ -908,7 +953,7 @@ function renderAttentionPanel(){
   var prev=new Date(d.getFullYear(),d.getMonth()-1,1);
   var prevPeriod=String(prev.getMonth()+1).padStart(2,'0')+'/'+prev.getFullYear();
   var active=Object.keys(p).filter(function(k){return !p[k].clientStatus||p[k].clientStatus==='active';});
-  var missingPrev=active.filter(function(k){return clientDueForInvoice(p[k],prevPeriod) && !((p[k].invoices)||[]).some(function(i){return i.billingPeriod===prevPeriod;});});
+  var missingPrev=active.filter(function(k){return clientDueForInvoice(p[k],prevPeriod) && !((p[k].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,prevPeriod);});});
   if(missingPrev.length){
     items.push({cls:'attn-warn',count:missingPrev.length,label:missingPrev.length+' active client'+(missingPrev.length>1?'s':'')+' missing invoice for '+prevPeriod,fn:'showMissingInvoicesModal(\''+prevPeriod+'\')'});
   }
@@ -1993,8 +2038,8 @@ function renderAuthPane(edit){
     return '<tr><td style="padding:4px 8px;">'+esc(t.task||'')+'</td><td style="padding:4px 8px;color:#5B5B5B;">'+esc(t.perDay||'—')+'</td><td style="padding:4px 8px;color:#5B5B5B;">'+esc(t.freq||'')+'</td><td style="padding:4px 8px;text-align:right;">'+esc(t.perMonth||'')+'</td><td style="padding:4px 8px;text-align:right;">'+(t.amount!=null?'$'+Number(t.amount).toFixed(2):'—')+'</td></tr>';
   }).join('');
   // First invoice: offer it when there's no invoice yet for the authorization's effective month.
-  var _effP=(a.effectiveDate||'').split('/'); var _effPeriod=(_effP.length===3)?(_effP[0]+'/'+_effP[2]):'';
-  var _canCreateInv=_effPeriod && !((prof.invoices||[]).some(function(i){return i.billingPeriod===_effPeriod;}));
+  var _effPeriod=_effectivePeriod(a);
+  var _canCreateInv=_effPeriod && !((prof.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,_effPeriod);}));
   host.innerHTML='<div class="form-card" style="max-width:720px;">'+
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px;flex-wrap:wrap;">'+
       '<h3 style="margin:0;">Authorization ('+esc(a.formType||'DHS-1210')+')</h3>'+
@@ -2010,6 +2055,7 @@ function renderAuthPane(edit){
       kv('Approved / month', _authHM(a)||'—')+
       kv('Provider rate', (a.rate!=null&&a.rate!=='')?'$'+esc(String(a.rate))+'/hr':'—')+
       kv('Effective', esc(a.effectiveDate||'—'))+
+      (a.prior||[]).map(function(x){return kv('Earlier approval, from '+esc(x.effectiveDate||'—'), esc(_authHM(x)||'—'));}).join('')+
       kv('Reassessment due', esc(a.reassessDate||'—')+dueTxt, dueColor)+
       kv('Monthly total', (a.total!=null&&a.total!=='')?'$'+esc(Number(a.total).toFixed(2)):'—')+
       kv('Caseworker (ASW)', esc(a.aswName||prof.worker||'—'))+
@@ -2063,18 +2109,37 @@ function saveAuthPane(){
   });
   var hm=_parseHM(document.getElementById('ei-auth-permonth').value);
   var re=(document.getElementById('ei-auth-reassess').value||'').trim();
-  rec.authorization=Object.assign({},rec.authorization||{},{
+  var eff=(document.getElementById('ei-auth-eff').value||'').trim(), ed=_ymd(eff);
+  if(eff&&(!ed||!_periodNorm(ed.m+'/'+ed.y)||ed.d<1||ed.d>daysIn(ed.m,ed.y))){
+    showAlert('“'+eff+'” is not a date. Enter the effective date as MM/DD/YYYY. Nothing was saved.',{title:'Check the effective date'});return;
+  }
+  if(ed)eff=_padMin(ed.m)+'/'+_padMin(ed.d)+'/'+ed.y;
+  var was=rec.authorization||{}, next=Object.assign({},was,{
     hours:hm.hours, minutes:hm.minutes,
-    effectiveDate:(document.getElementById('ei-auth-eff').value||'').trim(),
+    effectiveDate:eff,
     reassessDate:re, rate:(document.getElementById('ei-auth-rate').value||'').trim(),
     total:(function(v){return v!==''?parseFloat(v):'';})((document.getElementById('ei-auth-total').value||'').trim()),
     tasks:tasks,
   });
-  _saveClientRef(ref);
-  _syncReassessTask(ref, re);
-  if(typeof addAuditEntry==='function')_auditClientRef(ref,'Authorization (DHS-1210) updated');
-  renderAuthPane(false);
-  if(typeof showToast==='function')showToast('✓ Authorization saved');
+  var save=function(renewal){
+    var r2=_recOf(ref); if(!r2){showAlert('That client is no longer in the list, so nothing was saved.');return;}
+    if(renewal)next.prior=_priorApprovals(was,next);
+    r2.authorization=next;
+    _saveClientRef(ref);
+    _syncReassessTask(ref, re);
+    if(typeof addAuditEntry==='function')_auditClientRef(ref,'Authorization (DHS-1210) updated'+(renewal?' (renewal; earlier approval kept)':''));
+    if(_isCurClient(ref))renderAuthPane(false);
+    if(typeof showToast==='function')showToast('✓ Authorization saved');
+  };
+  // A later month is either a renewal or a corrected date, and only the owner knows which.
+  if(_authHasHours(was)&&_authPeriodNum(was)!=null&&_authPeriodNum(next)>_authPeriodNum(was)){
+    showConfirm('The effective date moved from '+was.effectiveDate+' to '+next.effectiveDate+'. Is this a new approval?\n\n'+
+      '• New approval: '+_authHM(was)+' a month stays on file for the months before '+_effectivePeriod(next)+'.\n'+
+      '• Fixing the date: the earlier date was a mistake and is replaced.',
+      function(){save(true);},{title:'New approval or a correction?',okText:'New approval',danger:false,extraText:'Fixing the date',onExtra:function(){save(false);}});
+    return;
+  }
+  save(false);
 }
 function _clearAuth(){
   // Capture the client before the dialog, or navigating away first would remove another client's
@@ -2532,9 +2597,22 @@ function deleteClient(){
 }
 
 //  INVOICE HISTORY
+// The invoice each history card was drawn for. The list behind the cards can change and re-sort.
+var _histCards=null;
+function _histInv(idx){
+  var rec=curClient(), list=(rec&&rec.invoices)||[], ref=_curRef();
+  if(!_histCards||_histCards.ref!==ref)return list[idx]||null;
+  var c=_histCards.cards[idx];
+  var inv=c&&list.find(function(x){return x&&(c.id&&x.dbId?x.dbId===c.id:(x.billingPeriod||'')===c.period&&x.savedAt===c.savedAt);});
+  if(inv&&(inv.status||'draft')===c.status&&(inv.billingPeriod||'')===c.period)return inv;
+  renderInvHistory();
+  showToast('This invoice list just changed, so nothing was done. Check it and try again.',5000);
+  return null;
+}
 function renderInvHistory(){
   if(!activeProfileName)return;
   var prof=curClient(),invoices=(prof&&prof.invoices)?prof.invoices:[],c=document.getElementById('invHistoryContent');
+  _histCards={ref:_curRef(),cards:invoices.map(function(i){return {id:i.dbId||null,period:i.billingPeriod||'',savedAt:i.savedAt,status:i.status||'draft'};})};
   if(!invoices.length){
     c.innerHTML='<div class="empty-state"><h3>No invoices yet</h3><p style="font-size:13px;">Click "+ New Invoice" to create one.</p></div>';
     return;
@@ -2568,8 +2646,12 @@ function renderInvHistory(){
 }
 function changeInvStatus(sel){
   var idx=parseInt(sel.dataset.idx),next=sel.value;
-  var rec=curClient();if(!rec||!rec.invoices||!rec.invoices[idx])return;
-  setInvoiceStatus(_curRef(), rec.invoices[idx].billingPeriod, next, sel);
+  var inv=_histInv(idx); if(!inv)return;
+  setInvoiceStatus(_curRef(), inv.billingPeriod, next, sel, function(){
+    if(_histCards&&_histCards.cards[idx]&&_findInv((curClient()||{}).invoices,inv.billingPeriod)){
+      _histCards.cards[idx].status=(_findInv(curClient().invoices,inv.billingPeriod).status)||'draft';
+    }
+  });
 }
 // Change one invoice's status from any surface. Keyed by client + billing period, both captured before
 // the confirmation. `sel` (optional) is restyled or reverted; `onDone` runs after success.
@@ -2578,10 +2660,11 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
   var ref=_clientRef(forClient);
   forClient=_nameNow(ref);
   var rec=_recOf(ref); if(!rec||!rec.invoices)return;
-  var inv=rec.invoices.find(function(i){return i&&i.billingPeriod===period;});
+  var inv=_findInv(rec.invoices,period);
   if(!inv)return;
   var prev=inv.status||'draft';
   if(prev===next)return;
+  var who='\n\n'+forClient+'\n'+_billId(ref)+'\nAmount: '+_billAmount(inv);
   if(!isInvoiceAdmin()){
     if(sel)sel.value=prev;
     showAlert('Only the account owner can change an invoice’s status.');
@@ -2592,19 +2675,19 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
   if(next==='paid'){
     needsConfirm={
       title:'Mark as Paid?',
-      message:'Mark invoice '+period+' as PAID?\n\nPaid invoices are locked from further edits. Only mark Paid after you have actually received payment.',
+      message:'Mark invoice '+period+' as PAID?'+who+'\n\nPaid invoices are locked from further edits. Only mark Paid after you have actually received payment.',
       okText:'Mark as Paid'
     };
   } else if(next==='submitted'&&prev==='draft'){
     needsConfirm={
       title:'Mark as Submitted?',
-      message:'Mark invoice '+period+' as SUBMITTED?\n\nThis indicates the invoice has been sent to the caseworker. Only do this if you have actually emailed/delivered it.',
+      message:'Mark invoice '+period+' as SUBMITTED?'+who+'\n\nThis indicates the invoice has been sent to the caseworker. Only do this if you have actually emailed/delivered it.',
       okText:'Mark as Submitted'
     };
   } else if(prev==='paid'&&next!=='paid'){
     needsConfirm={
       title:'Unlock Paid Invoice?',
-      message:'Invoice '+period+' is currently marked Paid. Changing it back to '+next+' will allow edits — only do this if the prior Paid status was a mistake.',
+      message:'Invoice '+period+' is currently marked Paid.'+who+'\n\nChanging it back to '+next+' will allow edits — only do this if the prior Paid status was a mistake.',
       okText:'Change to '+next.charAt(0).toUpperCase()+next.slice(1),
       danger:true
     };
@@ -2615,7 +2698,7 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
     forClient=_nameNow(ref); if(!forClient)return;   // renamed while the dialog was open: same client
     if(sel)sel.className='status-select st-'+cssToken(next);
     var rec2=_recOf(ref); if(!rec2||!rec2.invoices)return;
-    var inv2=rec2.invoices.find(function(i){return i&&i.billingPeriod===period;});
+    var inv2=_findInv(rec2.invoices,period);
     if(!inv2)return;
     inv2.status=next;
     // No separate status PATCH: saveProfileSP already persists status, and writing the row twice makes the
@@ -2627,7 +2710,7 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
     },function(e){
       forClient=_nameNow(ref)||forClient;
       var r3=_recOf(ref);
-      var i3=r3&&(r3.invoices||[]).find(function(i){return i&&i.billingPeriod===period;});
+      var i3=r3&&_findInv(r3.invoices,period);
       if(i3&&i3.status===next){i3.status=prev;i3._synced=_invoiceSig(i3);saveClients(getClients());_markClientUnsaved(ref,false);}
       if(sel){sel.value=prev;sel.className='status-select st-'+cssToken(prev);}
       showAlert('The '+period+' invoice for '+forClient+' is still '+prev+'. The server did not accept the change'+
@@ -2648,7 +2731,7 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
 }
 function promptInvNote(idx){
   // Held by key and invoice identity: the list can re-sort, and another client can be opened, while the box is up.
-  var ref=_curRef(), rec=curClient(), inv=rec&&rec.invoices&&rec.invoices[idx];if(!inv)return;
+  var ref=_curRef(), inv=_histInv(idx);if(!inv)return;
   var cur=inv.invoiceNote||'', invId=inv.dbId, period=inv.billingPeriod||'', savedAt=inv.savedAt;
   showPrompt('Note for this invoice:',cur,function(note){
     var r2=_recOf(ref), i2=r2&&(r2.invoices||[]).filter(function(x){return x&&(invId?x.dbId===invId:(!x.dbId&&(x.billingPeriod||'')===period&&x.savedAt===savedAt));})[0];
@@ -2666,7 +2749,7 @@ function promptInvNote(idx){
 }
 function deleteInv(idx){
   if(!isInvoiceAdmin()){showAlert('Only the account owner can delete an invoice.');return;}
-  var ref=_curRef(), rec=curClient(), inv=rec&&rec.invoices&&rec.invoices[idx];
+  var ref=_curRef(), inv=_histInv(idx);
   if(!inv)return;
   // The dialog can stay open while the list re-sorts or another client opens: delete this invoice of this client.
   showConfirm('Permanently delete the '+inv.billingPeriod+' invoice for '+activeProfileName+'? This cannot be undone.',function(){doDeleteInv(idx,ref,inv);},{title:'Delete Invoice',okText:'Delete'});
@@ -2694,7 +2777,7 @@ function doDeleteInv(idx,ref,inv){
   deleteInvoiceAPI(inv.dbId,clientName,inv.billingPeriod,removeLocally);
 }
 async function downloadInvoice(idx){
-  var inv=curClient().invoices[idx];if(!inv)return;
+  var inv=_histInv(idx);if(!inv)return;
   var clientName=activeProfileName, ref=_curRef();
   var period=inv.billingPeriod||'';
   // Use the same vector PDF path as Print/PDF and Email Worker — works whether or not the invoice page is currently open
@@ -3288,6 +3371,7 @@ function _applyDhsImport(file,res,opts){
   var ref=(opts&&opts.target)||_curRef();
   var prof=_recOf(ref), name=_nameOfRef(ref);
   if(!prof){ showAlert('That client is no longer available, so the authorization was NOT saved. Re-open the client and import the form again.'); return; }
+  var _wasAuth=prof.authorization;
   prof.authorization={
     hours:res.hours!=null?res.hours:null, minutes:res.minutes!=null?res.minutes:null,
     effectiveDate:res.effectiveDate||'', reassessDate:res.reassessDate||'',
@@ -3297,6 +3381,8 @@ function _applyDhsImport(file,res,opts){
     importedAt:new Date().toLocaleString(), sourceFile:file.name,
     formType:res.formType||'DHS-1210',   // tracks which form (older DHS-1210 vs newer MDHHS-6064)
   };
+  var _kept=_priorApprovals(_wasAuth,prof.authorization);
+  if(_kept.length)prof.authorization.prior=_kept;   // months before the renewal still bill the old approval
   // Caseworker verify/match/add (the "verify and match; if not there, add it" ask).
   if(opts.match && opts.link){ prof.caseworkerId=opts.match.id; prof.worker=opts.match.name; }
   else if(!opts.match && opts.add && res.aswName){
@@ -6784,7 +6870,7 @@ function renderReports(){
   // Also allow typing a period
   var missingNow=allClients.filter(function(name){
     if(!clientDueForInvoice(profiles[name],defaultPeriod))return false;   // #10: only clients actually due (start date on/before the period; excludes carriers/inactive)
-    return !((profiles[name].invoices)||[]).some(function(i){return i.billingPeriod===defaultPeriod;});
+    return !((profiles[name].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,defaultPeriod);});
   });
   s4.innerHTML='<h3>Clients Missing Invoice for Month</h3>'+
     '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">'+
@@ -6802,7 +6888,7 @@ function updateMissingReport(useCustom){
   if(!period||period.length<7)return;
   var missing=allClients.filter(function(name){
     if(!clientDueForInvoice(profiles[name],period))return false;   // start date, carrier AND status (see clientDueForInvoice)
-    return !((profiles[name].invoices)||[]).some(function(i){return i.billingPeriod===period;});
+    return !((profiles[name].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);});
   });
   var list=document.getElementById('missingReportList');if(!list)return;
   if(!missing.length){list.innerHTML='<div style="color:#166534;font-size:13px;font-weight:600;">✓ All clients have an invoice for '+esc(period)+'</div>';return;}
@@ -7994,11 +8080,18 @@ function applyFullInvoice(data){
   if(data.tasks){applyStates(data.tasks);lastLoadedStates=data.tasks;}
   document.getElementById('showComplex').checked=data.hasComplex||false;toggleComplex();
 }
+// The month on the form as MM/YYYY (written back), or '' after saying what is wrong.
+function _canonFormPeriod(){
+  var el=document.getElementById('billingPeriod'), v=el.value.trim(), bp=_periodNorm(v);
+  if(!bp){ showAlert(v?'“'+v+'” is not a billing month. Enter it as MM/YYYY.':'Enter a billing period first.'); return ''; }
+  if(v!==bp){ el.value=bp; document.getElementById('billingPeriod2').value=bp; }
+  return bp;
+}
 function saveInvoiceToClient(){
   if(!activeProfileName){showAlert('No client selected.');return;}
-  var bp=document.getElementById('billingPeriod').value.trim();if(!bp){showAlert('Enter a billing period first.');return;}
+  var bp=_canonFormPeriod(); if(!bp)return;
   var rec=curClient();if(!rec)return;if(!rec.invoices)rec.invoices=[];
-  var ex=rec.invoices.findIndex(function(i){return i.billingPeriod===bp;});
+  var ex=rec.invoices.indexOf(_findInv(rec.invoices,bp));
   if(ex>=0){
     var existingStatus=rec.invoices[ex].status||'draft';
     if(existingStatus==='paid'){
@@ -8022,7 +8115,7 @@ function _doSaveInvoiceToClient(bp,ref){
   var forClient=_nameNow(ref), rec=_recOf(ref); if(!forClient||!rec){showAlert('That client is no longer in the list, so the invoice was not saved.');return;}
   aiTrack('InvoiceSaved',{client:forClient,period:bp});
   if(!rec.invoices)rec.invoices=[];
-  var ex=rec.invoices.findIndex(function(i){return i&&i.billingPeriod===bp;});
+  var ex=rec.invoices.indexOf(_findInv(rec.invoices,bp));
   var existingStatus=(ex>=0)?(rec.invoices[ex].status||'draft'):null;
   // Re-assert the lock too — the row may have been marked Paid since the dialog opened.
   if(ex>=0&&existingStatus==='paid'){
@@ -8249,7 +8342,7 @@ function syncBillingPeriodFields(){
 function checkDuplicatePeriod(bp){
   var warn=document.getElementById('dupWarning');if(!warn||!activeProfileName)return;
   var rec=curClient();if(!rec)return;
-  var ex=((rec.invoices)||[]).find(function(i){return i.billingPeriod===bp;});
+  var ex=_findInv(rec.invoices,bp);
   if(ex){
     var st=ex.status||'draft';
     var msg=st==='paid'?
@@ -9182,7 +9275,7 @@ async function sendEmail(){
   // matching every bulk surface.
   if(recName&&isCarrierClient(_recOf(ref))){showAlert('This is a managed-care (carrier) client — invoices are handled in the carrier’s software, so there is nothing to email here.');return;}
   if(recName&&!isInvoiceableStatus(_recOf(ref))){showAlert('“'+recName+'” is not an Active client, so this invoice should not be sent to MDHHS. Set the client Active first if service has started.',{title:'Not an invoiceable client'});return;}
-  var bp=document.getElementById('billingPeriod').value.trim();
+  var bp=_canonFormPeriod(); if(!bp)return;
   // What is on screen now is what gets sent; if the form changes before the PDF is made, nothing is sent.
   var _formAtStart=JSON.stringify(captureFullInvoice());
   // The recipient is always this client's caseworker on file, never an address left on the form.
@@ -9191,7 +9284,7 @@ async function sendEmail(){
   // Validate before sending so we don't email blank/incomplete invoices
   if(recName&&bp){
     var profSE=_recOf(ref)||{};
-    var invSE=(profSE.invoices||[]).find(function(i){return i.billingPeriod===bp;});
+    var invSE=_findInv(profSE.invoices,bp);
     var cwRecSE=_clientCaseworker(profSE)||{};
     // Validate what will be SENT: the live form the PDF is built from, not the stored invoice. Status is
     // forced to 'draft' because validateInvoiceForSend skips submitted/paid, and a re-send must be checked.
@@ -9230,7 +9323,7 @@ async function sendEmail(){
       var rSE=_recOf(ref);
       if(rSE){
         if(!rSE.invoices)rSE.invoices=[];
-        var idxSE=rSE.invoices.findIndex(function(i){return i.billingPeriod===bp;});
+        var idxSE=rSE.invoices.indexOf(_findInv(rSE.invoices,bp));
         var snapshot=captureFullInvoice();
         if(idxSE>=0){
           var existing=rSE.invoices[idxSE];
@@ -9245,8 +9338,8 @@ async function sendEmail(){
         var saveErr=null;
         try{ await saveProfileSP(_nameNow(ref)||forClient,rSE); }catch(e){ saveErr=e; }
         if(!saveErr){
-          var _sv=((_recOf(ref)||{}).invoices||[]).find(function(i){return i.billingPeriod===bp;});
-          if(!_sv||!_sv.dbId)saveErr=new Error('the server did not confirm the invoice');
+          var _sv=_findInv((_recOf(ref)||{}).invoices,bp);
+          if(!_sv||!_sv.dbId||_sv._conflict)saveErr=new Error('the server did not confirm the invoice');
         }
         if(saveErr){
           if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
@@ -9280,7 +9373,7 @@ async function sendEmail(){
       '<p>Attached is the invoice for <b>'+esc(cn)+'</b> for <b>'+esc(bpLabel)+'</b>. Please review it at your convenience, and let me know if you have any questions or if anything needs adjusting.'+_apprecLine((ae||'')+'|'+(bp||''),false)+'</p>'+
       _emailSig();
     // Reserve the invoice on the server first (see claimInvoiceSend). A Submitted invoice is a deliberate re-send.
-    var _invNow=((_recOf(ref)||{}).invoices||[]).find(function(i){return i.billingPeriod===bp;});
+    var _invNow=_findInv((_recOf(ref)||{}).invoices,bp);
     if(!_invNow||!_invNow.dbId){
       if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
       showAlert('Nothing was sent: this invoice is not saved on the server yet. Save it, then send again.',{title:'Invoice not sent',danger:true});
@@ -9423,7 +9516,7 @@ function copyMonth(){
   // Smart fill: capture current task state to carry forward
   var states=captureStates();
   var cn=document.getElementById('clientName').value;
-  var mid=document.getElementById('medicaidId').value;
+  var mid=((activeProfileName&&curClient())||{}).medicaidId||document.getElementById('medicaidId').value;
   var hr=document.getElementById('hourlyRate').value;
   var bt=document.getElementById('billTo').value; // carries forward the address string
   var wk=document.getElementById('worker').value;
@@ -10067,6 +10160,8 @@ function loadProfilesAPI() {
       hideDbError(); // fresh data arrived — clear any stale connection-error banner
       var now = new Date().toLocaleString(); localStorage.setItem('lhca_last_synced', now);
       renderSidebarClients(); renderClientTable(); updateStats();
+      var _hp = document.getElementById('dpane-history');
+      if (_hp && _hp.classList.contains('active') && activeProfileName) renderInvHistory();
       var lsl = document.getElementById('lastSyncedLabel');
       if (lsl) lsl.textContent = 'Last synced: ' + now;
       _restoreRouteAfterLoad();
@@ -13436,7 +13531,7 @@ async function previewClientInvoice(clientName,period){
   clientName=_nameNow(ref)||clientName;
   var prof=_recOf(ref);
   if(!prof){showAlert('Client not found.');return;}
-  var inv=(prof.invoices||[]).find(function(i){return i.billingPeriod===period;});
+  var inv=_findInv(prof.invoices,period);
   if(!inv){showAlert('No invoice found for '+clientName+' in '+period+'.');return;}
   // Stage current state so we can restore (loadInvoiceForCapture mutates the form)
   var savedActive=document.querySelector('.page.active')&&document.querySelector('.page.active').id;
@@ -13463,6 +13558,25 @@ async function previewClientInvoice(clientName,period){
   }
 }
 
+function _idKey(v){ return String(v==null?'':v).replace(/[^a-z0-9]/gi,'').toUpperCase(); }
+// Every invoice bills the state rate. One that differs is held until the rate is fixed or the owner says
+// it is right for that month (a rate change lands between billing and sending).
+function _rateOkKey(period,rate){ return 'lhca_rate_ok_'+_periodNorm(period).replace('/','_')+'_'+rate.toFixed(2); }
+function _rateIssue(v,period){
+  var t=String(v==null?'':v).replace(/[$,\s]/g,''); if(t==='')return '';   // blank prints the Settings rate
+  var n=/^\d*\.?\d+$|^\d+\.$/.test(t)?parseFloat(t):NaN;
+  if(!(n>0))return 'The hourly rate “'+v+'” is not a valid amount.';
+  if(Math.round(n*100)===Math.round(parseFloat(stateRate())*100)||_store.getItem(_rateOkKey(period,n)))return '';
+  return 'The invoice bills $'+n.toFixed(2)+'/hr, but the rate in Settings is $'+stateRate()+'.';
+}
+function billingAcceptRate(period,rate){
+  if(!isInvoiceAdmin())return;
+  showConfirm('Is $'+rate+'/hr the right state rate for '+period+'?\n\nInvoices for '+period+' that bill $'+rate+' will no longer be held. The rate in Settings stays $'+stateRate()+'.',function(){
+    _store.setItem(_rateOkKey(period,parseFloat(rate)),'1');
+    logActivity('invoice','Rate $'+rate+'/hr accepted for '+period+' (Settings: $'+stateRate()+')');
+    renderBillingPage();
+  },{title:'Accept this rate?',okText:'It’s right',danger:false});
+}
 // Per-invoice validation — returns array of issue strings (empty = ready)
 function validateInvoiceForSend(name,prof,inv,cwRec){
   var issues=[];
@@ -13470,7 +13584,14 @@ function validateInvoiceForSend(name,prof,inv,cwRec){
   // Submitted/paid invoices are already done — no point flagging issues on them
   if(inv.status==='submitted'||inv.status==='paid')return [];
   var d=inv.data||{};
+  if(inv._conflict)issues.push('Someone else changed this invoice. Open the client and choose which version to keep first.');
   if(!prof.medicaidId)issues.push('Missing Medicaid ID');
+  // The PDF prints the ID saved on the invoice, so it has to be this client's.
+  else if(_idKey(d.medicaidId)&&_idKey(d.medicaidId)!==_idKey(prof.medicaidId))
+    issues.push('The invoice prints Medicaid ID '+d.medicaidId+', but the client’s file says '+prof.medicaidId+'. Correct whichever is wrong, then save.');
+  if(d.billingPeriod&&inv.billingPeriod&&!_samePeriod(d.billingPeriod,inv.billingPeriod))
+    issues.push('The invoice form says '+d.billingPeriod+' but it is filed under '+inv.billingPeriod+'. Open it and save it again.');
+  var _rate=_rateIssue(d.hourlyRate,inv.billingPeriod); if(_rate)issues.push(_rate);
   if(!cwRec||!cwRec.agency)issues.push('Caseworker has no Agency set (Bill To will be empty)');
   if(!cwRec||!cwRec.email)issues.push('Caseworker has no email');
   if(!prof.worker&&!prof.caseworkerId)issues.push('No caseworker assigned');
@@ -13497,7 +13618,7 @@ function validateInvoiceForSend(name,prof,inv,cwRec){
   // Cross-check against the authorization: billing more than MDHHS approved is the error that costs the
   // agency a recoupment, and nothing else in the app compares these two numbers.
   try{
-    var a=prof&&prof.authorization;
+    var a=inv.billingPeriod?authForPeriod(prof,inv.billingPeriod):(prof&&prof.authorization);
     // Compare what is CERTIFIED, 'Total Time for Billing Period' (service + complex care), not service alone.
     var _mins=function(hh,mm){ hh=String(hh==null?'':hh).trim();
       return /^\d{1,3}$/.test(hh) ? (parseInt(hh,10)*60+(parseInt(mm,10)||0)) : -1; };
@@ -13527,6 +13648,8 @@ function validateInvoiceForSend(name,prof,inv,cwRec){
   // shouldn't stop billing a client who is authorised.
   if(!hasAuthorization(prof))
     issues.push('No DHS-1210 on file — nothing authorises this billing, and the hours could not be checked against anything.');
+  else if(inv.billingPeriod&&!authForPeriod(prof,inv.billingPeriod))
+    issues.push('No approval on file covers '+inv.billingPeriod+'. The one on file starts '+prof.authorization.effectiveDate+'.');
   // Signature: at least one must exist locally so the PDF auto-places it
   if(!getSigs().length)issues.push('Missing signature — PDF will export with no signature on it');
   return issues;
@@ -13566,7 +13689,7 @@ function _previewMonthlyInvoicesRender(period,target,invoicedOnly){
     // Group key: stable caseworker ID if known, else normalized name. Display name comes from the caseworker record so typo'd `prof.worker` strings still merge.
     var groupKey=cwRec.id?'cw:'+cwRec.id:(rawWorker?'nm:'+rawWorker.toLowerCase():'(No Worker Assigned)');
     var displayName=(cwRec.name||rawWorker||'(No Worker Assigned)').trim();
-    var inv=(prof.invoices||[]).find(function(i){return i.billingPeriod===period;})||null;
+    var inv=_findInv(prof.invoices,period);
     if(invoicedOnly&&!inv)return;   // the Billing page lists those on its Generate tab
     if(!groups[groupKey])groups[groupKey]={clients:[],cwName:displayName,cwRec:cwRec,email:cwRec.email||''};
     var issues=validateInvoiceForSend(name,prof,inv,cwRec);
@@ -13685,9 +13808,10 @@ function _billingRows(period){
     var p=profiles[n];
     return isInvoiceableStatus(p)&&!isCarrierClient(p)&&clientWasActiveInPeriod(p,period);
   }).map(function(n){
-    var p=profiles[n], inv=(p.invoices||[]).find(function(i){return i&&i.billingPeriod===period;})||null;
+    var p=profiles[n], inv=_findInv(p.invoices,period);
     var cw=_billingCaseworker(p,cws)||null, blocker='';
     if(!hasBillableAuthorization(p))blocker='No authorized hours';
+    else if(!hasBillableAuthorization(p,period))blocker='Approval starts '+_effectivePeriod(p.authorization);
     else if(gen[n]&&gen[n].partialMonth)blocker='Starts mid-month';
     else if(!cw||!cw.email)blocker='No caseworker email';
     return {key:n,name:clientNameOf(n),prof:p,inv:inv,cw:cw,blocker:blocker,canGen:!inv&&!!gen[n]};
@@ -13706,6 +13830,9 @@ function _billAmount(inv){
 function _billHM(h){if(h==null)return '—';var t=Math.round(h*60);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');}
 function _billBadge(st){st=st||'draft';return '<span class="inv-badge st-'+esc(st)+'">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+'</span>';}
 function _billNote(txt,tone){return '<span class="bill-note'+(tone?' bill-'+tone:'')+'">'+esc(txt)+'</span>';}
+// Two clients can share a name, so money questions name the client by ID too.
+function _billId(key){ var r=_recOf(key)||{}; return r.medicaidId?'Medicaid ID '+r.medicaidId:(r._dbId?'client no. '+r._dbId:'no Medicaid ID'); }
+function _billClientCell(key){ return _billClientLink(key)+'<div class="page-subtitle" style="margin:0;font-size:11px;">'+esc(_billId(key))+'</div>'; }
 function _billTable(head,rows,empty){
   if(!rows.length)return '<div class="bill-empty">'+esc(empty)+'</div>';
   return '<div class="client-table-wrap bill-table"><table class="client-table"><thead><tr>'+
@@ -13715,8 +13842,8 @@ function _billTable(head,rows,empty){
 function _billClientLink(k){return '<a class="link-plain" href="'+buildClientUrl(k)+'">'+esc(_nameNow(k)||k)+'</a>';}
 function billingOpenInvoice(n,period){
   var p=_recOf(n); if(!p){showToast('That client is no longer in the list.',3000);return;}
-  var inv=p&&(p.invoices||[]).find(function(i){return i&&i.billingPeriod===period;});
-  _setActiveClient(p._key||n); navInvoice(inv?inv.data:undefined);
+  var inv=p&&_findInv(p.invoices,period);
+  _setActiveClient(p._key||n); navInvoice(inv?inv.data:undefined,period);
 }
 function billingGenerateOne(n){
   var k=_clientRef(n);
@@ -13739,19 +13866,20 @@ function _billSendChecksHtml(){
     '<div class="bill-hint">The connection dropped while these were being emailed. Look in Outlook → Sent Items, then say what happened. They can’t be sent again until you do.</div>'+
     _billTable(['Client','Period','Sent to','',''],rows.map(function(x){
       var a='\''+escJsAttr(x.key)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\'';
-      return '<tr><td>'+_billClientLink(x.key)+'</td><td>'+esc(x.inv.billingPeriod)+'</td><td>'+esc(x.inv.sendRecipient||'—')+'</td>'+
+      return '<tr><td>'+_billClientCell(x.key)+'</td><td>'+esc(x.inv.billingPeriod)+'</td><td>'+esc(x.inv.sendRecipient||'—')+'</td>'+
         '<td>'+_billNote('Check Sent Items','warn')+'</td><td class="bill-actions">'+
         '<button class="btn btn-primary btn-sm" onclick="billingResolveSend('+a+',\'sent\')">It was sent</button>'+
         '<button class="btn btn-secondary btn-sm" onclick="billingResolveSend('+a+',\'not_sent\')">It wasn’t sent</button></td></tr>';
     }),'')+'</div>';
 }
 function billingResolveSend(n,period,resolution){
-  var inv=((_recOf(n)||{}).invoices||[]).find(function(i){return i&&i.billingPeriod===period;});
+  var inv=_findInv((_recOf(n)||{}).invoices,period);
   if(!inv||!inv.dbId){renderBillingPage();return;}
+  var who='\n\n'+_billId(n)+'\nSent to: '+(inv.sendRecipient||'—');
   n=_nameNow(n)||n;   // n arrives as the client's key; messages show the name
   var msg=resolution==='sent'
-    ? 'Mark the '+period+' invoice for '+n+' as sent?\n\nOnly do this if you found the email in Outlook’s Sent Items. It will be set to Submitted.'
-    : 'Mark the '+period+' invoice for '+n+' as NOT sent?\n\nOnly do this if the email is not in Outlook’s Sent Items. It stays Draft and can be sent again.';
+    ? 'Mark the '+period+' invoice for '+n+' as sent?'+who+'\n\nOnly do this if you found the email in Outlook’s Sent Items. It will be set to Submitted.'
+    : 'Mark the '+period+' invoice for '+n+' as NOT sent?'+who+'\n\nOnly do this if the email is not in Outlook’s Sent Items. It stays Draft and can be sent again.';
   showConfirm(msg,async function(){
     var r=await apiRequest('POST','/invoices/'+encodeURIComponent(inv.dbId)+'/send-resolve',{resolution:resolution});
     if(r.stale)return;
@@ -13804,7 +13932,7 @@ function renderBillingPage(fresh){
     tb.innerHTML='<div class="bill-bar"><span class="bill-hint">Drafts are built from each client’s authorization. Clients with no authorized hours can’t be generated; fix them on their Authorization tab.</span>'+
         (nGen?'<button class="btn btn-primary btn-sm" onclick="autoGenerateMonthlyInvoices(\''+escJsAttr(period)+'\')">Generate '+nGen+' draft'+(nGen>1?'s':'')+'</button>':'')+'</div>'+
       _billTable(['Client','Authorized / month','Caseworker','Prerequisites','Invoice'],rows.map(function(r){
-        var a=r.prof.authorization||{}, auth=(a.hours||a.minutes)?(a.hours||0)+':'+String(a.minutes||0).padStart(2,'0'):'—';
+        var a=authForPeriod(r.prof,period)||{}, auth=(a.hours||a.minutes)?(a.hours||0)+':'+String(a.minutes||0).padStart(2,'0'):'—';
         var act=r.inv?'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Open</button> '+_billBadge(r.inv.status)
           :r.canGen?'<button class="btn btn-primary btn-sm" onclick="billingGenerateOne(\''+escJsAttr(r.key)+'\')">Generate</button>'
           :'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Create manually</button>';
@@ -13812,7 +13940,11 @@ function renderBillingPage(fresh){
           (r.blocker?_billNote(r.blocker,'warn'):_billNote('Ready','ok'))+'</td><td>'+act+'</td></tr>';
       }),'No active MDHHS clients were in service during '+period+'.');
   } else if(_billTab==='review'){
-    tb.innerHTML=_billTable(['Client','Caseworker','Hours','Amount','Problems',''],drafts.map(function(r){
+    var odd={}; drafts.forEach(function(r){var v=(r.inv.data||{}).hourlyRate; if(/^The invoice bills/.test(_rateIssue(v,period))){var k=parseFloat(String(v).replace(/[$,\s]/g,'')).toFixed(2);odd[k]=(odd[k]||0)+1;}});
+    tb.innerHTML=Object.keys(odd).map(function(k){
+      return '<div class="bill-bar"><span class="bill-hint">⚠ '+odd[k]+' draft'+(odd[k]>1?'s bill':' bills')+' $'+k+'/hr; Settings says $'+esc(stateRate())+'.</span>'+
+        '<button class="btn btn-secondary btn-sm" onclick="billingAcceptRate(\''+escJsAttr(period)+'\',\''+k+'\')">$'+k+' is right for '+esc(period)+'</button></div>';
+    }).join('')+_billTable(['Client','Caseworker','Hours','Amount','Problems',''],drafts.map(function(r){
       var iss=validateInvoiceForSend(r.name,r.prof,r.inv,r.cw||{});
       return '<tr><td>'+_billClientLink(r.key)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+_billHM(_billHours(r.inv))+'</td><td>'+_billAmount(r.inv)+'</td><td>'+
         (iss.length?iss.map(function(s){return '<div class="bill-issue">'+esc(s)+'</div>';}).join(''):_billNote('Ready to send','ok'))+'</td><td class="bill-actions">'+
@@ -13828,13 +13960,13 @@ function renderBillingPage(fresh){
     Object.keys(_all).forEach(function(n){
       var p=_all[n]; if(isCarrierClient(p))return;
       (p.invoices||[]).forEach(function(i){
-        if(i&&(i.status==='submitted'||(i.status==='paid'&&i.billingPeriod===period)))all.push({key:n,name:clientNameOf(n),inv:i});
+        if(i&&(i.status==='submitted'||(i.status==='paid'&&_samePeriod(i.billingPeriod,period))))all.push({key:n,name:clientNameOf(n),inv:i});
       });
     });
     all.sort(function(a,b){return (a.inv.status===b.inv.status?0:a.inv.status==='submitted'?-1:1)||String(b.inv.billingPeriod).localeCompare(String(a.inv.billingPeriod))||a.name.localeCompare(b.name);});
     tb.innerHTML='<div class="bill-bar"><span class="bill-hint">Every invoice still waiting for payment (any month), plus those paid for '+esc(period)+'.</span></div>'+
       _billTable(['Client','Period','Amount','Status',''],all.map(function(x){
-        return '<tr><td>'+_billClientLink(x.key)+'</td><td>'+esc(x.inv.billingPeriod)+'</td><td>'+_billAmount(x.inv)+'</td><td>'+_billBadge(x.inv.status)+'</td><td class="bill-actions">'+
+        return '<tr><td>'+_billClientCell(x.key)+'</td><td>'+esc(x.inv.billingPeriod)+'</td><td>'+_billAmount(x.inv)+'</td><td>'+_billBadge(x.inv.status)+'</td><td class="bill-actions">'+
           '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(x.key)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\')">View</button>'+
           (x.inv.status==='submitted'?'<button class="btn btn-primary btn-sm" onclick="billingMarkPaid(\''+escJsAttr(x.key)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\')">Mark paid</button>':'')+'</td></tr>';
       }),'Nothing is waiting for payment.');
@@ -13888,7 +14020,7 @@ function showMissingInvoicesModal(period){
     var st=profiles[name].clientStatus||'active';
     if(st!=='active')return false;
     if(!clientDueForInvoice(profiles[name],period))return false; // #10: respect the service start date
-    return !((profiles[name].invoices)||[]).some(function(i){return i.billingPeriod===period;});
+    return !((profiles[name].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);});
   }).sort(_byClientName);
   var ov=document.createElement('div');
   ov.id='missingInvModal';ov.className='modal-overlay open';
@@ -13896,7 +14028,7 @@ function showMissingInvoicesModal(period){
     var prof=profiles[key], name=clientNameOf(key)||'';
     return '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);">'+
       '<a href="'+buildClientUrl(key)+'" class="link-plain" style="font-size:13px;font-weight:600;" onclick="closeMissingInvModal()">'+esc(name)+(prof.medicaidId?' <span style="font-weight:400;color:var(--text-muted);font-size:11px;">'+esc(prof.medicaidId)+'</span>':'')+'</a>'+
-      '<button class="btn btn-primary btn-sm" style="font-size:11px;padding:4px 10px;white-space:nowrap;" onclick="_setActiveClient(_recOf(\''+escJsAttr(key)+'\')?\''+escJsAttr(key)+'\':null);closeMissingInvModal();navInvoice()">+ Invoice</button>'+
+      '<button class="btn btn-primary btn-sm" style="font-size:11px;padding:4px 10px;white-space:nowrap;" onclick="_setActiveClient(_recOf(\''+escJsAttr(key)+'\')?\''+escJsAttr(key)+'\':null);closeMissingInvModal();navInvoice(null,\''+escJsAttr(period)+'\')">+ Invoice</button>'+
     '</div>';
   }).join('');
   ov.innerHTML='<div class="modal-box" style="max-width:520px;">'+
@@ -14328,10 +14460,9 @@ function createFirstInvoiceFromAuth(){
   // Approved hours are the billed amount — without them the invoice would certify a blank Total Time.
   if(!hasBillableAuthorization(prof)){ showAlert('This authorization has no approved HOURS on file, so an invoice built from it would have a blank Total Time.\n\nAdd the approved hours on the Authorization tab (or re-import the DHS-1210), then generate.'); return; }
   var a=prof.authorization;
-  var eff=(a.effectiveDate||'').split('/');
-  var period=(eff.length===3)?(eff[0]+'/'+eff[2]):'';
-  if(!period){ showAlert('The authorization has no effective date, so the billing period can’t be set. Add one on the Authorization tab first.'); return; }
-  if((prof.invoices||[]).some(function(i){return i.billingPeriod===period;})){ showAlert('An invoice for '+period+' already exists for this client.'); return; }
+  var period=_effectivePeriod(a);
+  if(!period){ showAlert('The authorization has no valid effective date, so the billing period can’t be set. Add one on the Authorization tab first.'); return; }
+  if((prof.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);})){ showAlert('An invoice for '+period+' already exists for this client.'); return; }
   // A mid-month start can be billed either way, so ASK; billing the full month silently over-bills MDHHS
   // when service didn't cover it.
   var _pro=_proratedFirstMonth(a, a.effectiveDate);
@@ -14358,7 +14489,7 @@ function _createFirstInvoice(store,prof,a,period,pro,ref){
   if(ref){
     prof=_recOf(ref);
     if(!prof){ showAlert('That client is no longer in the list, so no invoice was created.'); return; }
-    if((prof.invoices||[]).some(function(i){return i&&i.billingPeriod===period;})){ showAlert('An invoice for '+period+' already exists for this client.'); return; }
+    if((prof.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);})){ showAlert('An invoice for '+period+' already exists for this client.'); return; }
   }
   var _nm=ref?_nameNow(ref):activeProfileName;
   var built=_dhsBuildFirstInvoice({hours:(pro?pro.hours:a.hours), minutes:(pro?pro.minutes:a.minutes),
@@ -14401,8 +14532,8 @@ function findClientsEligibleForAutoGen(period){
     if(!isInvoiceableStatus(p))return;   // In Progress / Lost / Terminated are never invoiced
     if(isCarrierClient(p))return;     // managed-care clients are billed by the carrier — never auto-generate
     if(!clientWasActiveInPeriod(p,period))return;
-    if(!hasBillableAuthorization(p))return;   // need APPROVED HOURS — never generate a blank-total invoice
-    var hasCurrent=(p.invoices||[]).some(function(i){return i.billingPeriod===period;});
+    if(!hasBillableAuthorization(p,period))return;   // need HOURS approved for THIS month — never a blank total or a later approval
+    var hasCurrent=(p.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);});
     if(hasCurrent)return;
     // Service STARTS inside this period → partial month → the owner must choose full-month or
     // prorate. Never make that call automatically in either direction.
@@ -14419,7 +14550,7 @@ function findClientsEligibleForAutoGen(period){
 function autoGenerateMonthlyInvoices(period){
   var eligible=findClientsEligibleForAutoGen(period);
   if(!eligible.length){
-    showAlert('No clients need auto-generation. Either everyone active already has an invoice for '+period+', or the active clients don’t have a DHS authorization with approved hours to build from (an authorization with no hours parsed is skipped — fix it on the Authorization tab).',{title:'Nothing to Generate'});
+    showAlert('No clients need auto-generation. Either everyone active already has an invoice for '+period+', or the active clients don’t have a DHS authorization with approved hours to build from (skipped when no hours were read, or when the approval on file starts after '+period+' — fix it on the Authorization tab).',{title:'Nothing to Generate'});
     return;
   }
   var names=eligible.map(function(e){return '• '+e.name;}).join('\n');
@@ -14427,7 +14558,7 @@ function autoGenerateMonthlyInvoices(period){
   var rateNote=stateRateIsDefault()
     ? '⚠ No state rate has been saved on this device, so these will bill at the built-in default $'+
       STATE_RATE_DEFAULT+'/hr. Confirm it in Settings if MDHHS has changed the rate.\n\n'
-    : '';
+    : 'They will bill at $'+stateRate()+'/hr, the rate in Settings.\n\n';
   showConfirm(
     'Auto-generate '+eligible.length+' invoice'+(eligible.length>1?'s':'')+' for '+period+'?\n\n'+
     names+'\n\n'+rateNote+
@@ -14453,7 +14584,7 @@ function _doAutoGenerateInvoices(eligible,period){
   var alreadyHas=[];
   eligible=eligible.filter(function(e){
     var p2=profiles[_k(e)];
-    if(p2&&(p2.invoices||[]).some(function(i){return i&&i.billingPeriod===period;})){ alreadyHas.push(e.name); return false; }
+    if(p2&&(p2.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);})){ alreadyHas.push(e.name); return false; }
     return true;
   });
   if(!eligible.length&&alreadyHas.length){
@@ -14465,8 +14596,8 @@ function _doAutoGenerateInvoices(eligible,period){
     // Partial first month: held back so the owner makes the full-month-or-prorate call on the
     // Authorization tab.
     if(e.partialMonth){ partialMonth.push(e.name); return; }
-    var prof=profiles[_k(e)], a=prof&&prof.authorization, newInv=null;
-    var built=(a && hasBillableAuthorization(prof)) ? _dhsBuildFirstInvoice({hours:a.hours,minutes:a.minutes,rate:a.rate,tasks:a.tasks||[]}, prof, period) : null;
+    var prof=profiles[_k(e)], a=authForPeriod(prof,period), newInv=null;
+    var built=_authHasHours(a) ? _dhsBuildFirstInvoice({hours:a.hours,minutes:a.minutes,rate:a.rate,tasks:a.tasks||[]}, prof, period) : null;
     if(built) newInv={ billingPeriod:period, savedAt:new Date().toLocaleString(), status:'draft', invoiceNote:'', data:built.data };
     if(!newInv){skipped++;return;}
     // Surface tasks that matched no service column — parity with createFirstInvoiceFromAuth. Silently
@@ -14522,7 +14653,7 @@ async function sendAllCaseworkerEmails(period){
     var groupKey=cwRec.id?'cw:'+cwRec.id:(rawWorker?'nm:'+rawWorker.toLowerCase():'(No Worker Assigned)');
     var displayName=(cwRec.name||rawWorker||'(No Worker Assigned)').trim();
     if(!groups[groupKey])groups[groupKey]={email:cwRec.email,cwName:displayName,clients:[]};
-    var inv=(prof.invoices||[]).find(function(i){return i.billingPeriod===period;})||null;
+    var inv=_findInv(prof.invoices,period);
     var issues=validateInvoiceForSend(name,prof,inv,cwRec);
     groups[groupKey].clients.push({key:key,name:name,medicaidId:prof.medicaidId||'',invStatus:inv?(inv.status||'draft'):'none',hasIssues:issues.length>0,issues:issues});
   });
@@ -14677,12 +14808,14 @@ function _billingRecheck(prof,name,period,email,cws){
   if(isCarrierClient(prof))return 'now a managed-care (carrier) client';
   if(!isInvoiceableStatus(prof))return 'no longer Active';
   if(!clientWasActiveInPeriod(prof,period))return 'not active in '+period;
-  var inv=(prof.invoices||[]).find(function(i){return i.billingPeriod===period;});
+  var inv=_findInv(prof.invoices,period);
   if(inv&&(inv.status==='submitted'||inv.status==='paid'))return 'already sent';
   if(inv&&(inv.sendState==='sending'||inv.sendState==='uncertain'))return 'its last send is unconfirmed; settle it on the Billing page first';
   // Billing reads only what the server holds (ENGINEERING-RULES.md #4). A copy edited on this device but
   // not saved could carry a caseworker or address the server never accepted.
-  var _dirtyInv=inv&&inv._synced&&inv._synced!==_invoiceSig(inv);
+  if(inv&&inv._conflict)return 'someone else changed its invoice; open the client and choose which version to keep';
+  // No saved baseline or version means the server never confirmed this copy.
+  var _dirtyInv=inv&&(!inv.dbId||!inv.rowVersion||!_invoiceSynced(inv));
   if(prof._unsaved===true||(prof._clientSynced!=null&&prof._clientSynced!==_clientSig(prof))||_dirtyInv)
     return 'has changes on this device that are not saved; open the client, save, then send';
   var cw=_billingCaseworker(prof,cws);
@@ -14738,7 +14871,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
     if(pb)pb.style.width=Math.round(((i)/withInv.length)*100)+'%';
     if(pl)pl.textContent='Processing: '+c.name+' ('+(i+1)+' of '+withInv.length+')';
     var prof=profiles[_pk(c)]||{};
-    var inv=(prof.invoices||[]).find(function(inv2){return inv2.billingPeriod===period;});
+    var inv=_findInv(prof.invoices,period);
     if(!inv||!inv.data){
       // No invoice for this period any more (deleted, or its period was edited after the preview
       // was built). Substituting {} here produced a signed, certified, COMPLETELY BLANK MSA-1904.
@@ -14836,7 +14969,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
   // Reserve these invoices on the server before Outlook is asked to send. A second tab, a double click or
   // a crash can then never email them twice.
   var _nameById={}, _ids=attachments.map(function(a){
-    var iv=((profiles[a.clientKey]||{}).invoices||[]).find(function(x){return x.billingPeriod===period;});
+    var iv=_findInv((profiles[a.clientKey]||{}).invoices,period);
     if(iv&&iv.dbId)_nameById[iv.dbId]=a.clientName;
     return iv&&iv.dbId;
   });
@@ -15238,7 +15371,7 @@ function _asstQueryBilling(args){
     var per=period||_asstPrevPeriod(); var missing=[];
     Object.keys(profs).forEach(function(k){ var p=profs[k];
       if(!clientDueForInvoice(p,per))return;   // excludes carriers, inactive, and pre-start-date
-      if(!((p.invoices||[]).some(function(i){return i.billingPeriod===per;}))) missing.push(_asstLabel(k));
+      if(!((p.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,per);}))) missing.push(_asstLabel(k));
     });
     var mrows=(args.no_cap===true)?missing:missing.slice(0,80);
     return {what:'unbilled', period:per, count:missing.length, clients:mrows, truncated:missing.length>mrows.length};
@@ -15469,7 +15602,7 @@ function _asstRosterDigest(){
     if(!isCarrier){
       if(isActive && !(p.medicaidId&&String(p.medicaidId).trim())) missingMedicaid.push(k);
       if(isActive && cwRec && !(cwRec.email||'')) noCwEmail.push(k);
-      if(clientDueForInvoice(p,period) && !((p.invoices||[]).some(function(i){return i.billingPeriod===period;}))) unbilled.push(k);
+      if(clientDueForInvoice(p,period) && !((p.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);}))) unbilled.push(k);
     } else if(isActive && (!(p.carrier&&String(p.carrier).trim()) || !(p.memberId&&String(p.memberId).trim()))){
       carrierGaps.push(k);
     }

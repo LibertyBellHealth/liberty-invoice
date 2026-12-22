@@ -5,7 +5,7 @@
 // put duplicates in directly.
 const { test, afterEach } = require('node:test');
 const assert = require('node:assert');
-const { loadApp, resetStorage } = require('./harness');
+const { loadApp, resetStorage, serverSaved } = require('./harness');
 
 const restore = [];
 function stub(w, name, fn) { restore.push([w, name, w[name]]); w[name] = fn; }
@@ -261,6 +261,7 @@ test('an undo record from before 7.12 (name only) still finds its client', () =>
 test('the monthly send attaches each twin\'s own invoice under a distinct file name', async () => {
   const { w, s } = app();
   w.document.body.insertAdjacentHTML('beforeend', '<div id="page-invoice" class="page"></div>');
+  serverSaved(w);
   stub(w, '_refreshBillingData', async () => true);
   stub(w, 'validateInvoiceForSend', () => []); stub(w, 'logEmailSend', () => {}); stub(w, 'closeMonthlyInvModal', () => {});
   const caps = [];

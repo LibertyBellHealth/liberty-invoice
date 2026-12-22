@@ -136,4 +136,17 @@ function resetStorage(win) {
 // assert.deepStrictEqual fails on prototype identity vs a Node-realm literal. Compare by value.
 function jsonEqual(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
-module.exports = { loadApp, resetStorage, jsonEqual };
+// Marks every stored invoice as the server holds it (id, version, saved baseline), as a load would.
+// Billing refuses to email anything else.
+function serverSaved(win) {
+  let n = 900;
+  const p = win.getClients();
+  Object.keys(p).forEach((k) => (p[k].invoices || []).forEach((i) => {
+    if (i.dbId == null) i.dbId = ++n;
+    if (!i.rowVersion) i.rowVersion = 'v' + i.dbId;
+    i._synced = win._invoiceSig(i);
+  }));
+  win.saveClients(p);
+}
+
+module.exports = { loadApp, resetStorage, jsonEqual, serverSaved };
