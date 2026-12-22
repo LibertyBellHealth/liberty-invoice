@@ -187,10 +187,12 @@ migration is verified; it is a temporary limit, not a business rule.
 - 7.8 remove the duplicate-name block, after the migration is verified.
 - Later, after stability: multiple caregivers and coverage history.
 
-## Release 8: cleanup ⬜
+## Release 8: cleanup (in progress)
 
-Redundant requests, a single connection-pool promise, the dialog open-order stack, backup-format
-bounds, the 36-month cap, remaining indicators, and measured performance work.
+- 8.1 ✅ Escape/Tab act on the dialog opened last; restore refuses oversized files, absurd round counts
+  and non-record entries; the carrier schedule keeps its latest 36 months (this month was cut off after 3 years).
+- Single connection-pool promise: already done (db.js keeps one promise, cleared on failure).
+- Still to do: redundant requests, remaining "Saved" indicators, measured performance work, comment trim.
 
 ## Risks raised during the work
 

@@ -2111,6 +2111,10 @@ function _carrierAuthMonths(ca){
     end=new Date(Date.UTC(b.getUTCFullYear(),b.getUTCMonth()+2,0)); }
   if(end<start)return out;
   var week=ca.week||[], rate=_caRate(ca), y=start.getUTCFullYear(), mo=start.getUTCMonth();
+  // At most 36 months, the latest ones: capping from the start hid this month (and its billing) once an
+  // open-ended schedule had run three years.
+  var span=(end.getUTCFullYear()-y)*12+(end.getUTCMonth()-mo)+1;
+  if(span>36){ var skip=span-36; out.earlier=skip; mo+=skip; y+=Math.floor(mo/12); mo%=12; start=new Date(Date.UTC(y,mo,1)); }
   for(var guard=0; guard<36; guard++){
     var mStart=new Date(Date.UTC(y,mo,1)); if(mStart>end)break;
     var mEnd=new Date(Date.UTC(y,mo+1,0));
@@ -2159,7 +2163,9 @@ function _carrierAuthViewHtml(prof){
   var nowYm=new Date().getFullYear()+'-'+('0'+(new Date().getMonth()+1)).slice(-2);
   var clientArg=escJsAttr(_curRef());
   var posted=ca.posted||{};
-  var monthRows=_carrierAuthMonths(ca).map(function(m){
+  var caMonths=_carrierAuthMonths(ca);
+  var monthRows=(caMonths.earlier?'<tr><td colspan="7" style="padding:4px 8px;font-size:11px;color:#5B5B5B;">Showing the latest 36 months; '+
+    caMonths.earlier+' earlier '+(caMonths.earlier===1?'month is':'months are')+' not shown.</td></tr>':'')+caMonths.map(function(m){
     var pv=posted[m.ym], cur=m.ym===nowYm;
     return '<tr style="'+(cur?'background:#FAFAFA;':'')+'border-bottom:1px solid #F3F3F3;">'+
       '<td style="'+th+'font-weight:600;">'+esc(m.label)+(cur?' <span style="font-size:10px;color:#55232C;">(this month)</span>':'')+'</td>'+
@@ -6996,6 +7002,10 @@ function _encryptBackup(text,password){
   });
 }
 function _isEncryptedBackup(obj){return !!(obj&&obj._lhcEncryptedBackup===1&&obj.ct&&obj.iv&&obj.salt);}
+// A file's own round count is used only within sane bounds: a huge one would freeze the tab, a tiny one is
+// not a file this app made.
+function _backupIterOk(n){ return n===undefined||(Number.isInteger(n)&&n>=Math.min(100000,_BACKUP_KDF_ITER)&&n<=5000000); }
+var _BACKUP_MAX_BYTES=100*1024*1024;
 // Rejects with {wrongPassword:true} on a bad password (GCM tag mismatch).
 function _decryptBackup(env,password){
   return _backupKey(password,_unb64(env.salt),env.iter||_BACKUP_KDF_ITER).then(function(key){
@@ -7630,7 +7640,10 @@ function _parseBackupFile(raw){
   // Newer files key clients by store key with the name inside; older ones key them by name.
   var byStore=imp._clientsKeyedBy==='store';
   var nameOf=function(clients){ return function(k){ var r=clients[k]; return byStore?String((r&&(r._name||r.clientName))||k):k; }; };
+  // Only objects can be records; anything else in the file is skipped.
+  var objs=function(m){ var o={}; Object.keys(m||{}).forEach(function(k){ var v=m[k]; if(v&&typeof v==='object'&&!Array.isArray(v))o[k]=v; }); return o; };
   if(wrapped){
+    imp.clients=objs(imp.clients);
     return { clients:imp.clients, keyedBy:byStore?'store':'name', nameOf:nameOf(imp.clients), caregivers:imp.caregivers||null, caseworkers:imp.caseworkers||null,
              supervisors:imp.supervisors||null,
              signatures:imp.signatures||null,
@@ -7638,14 +7651,17 @@ function _parseBackupFile(raw){
                     apiBase:imp._apiBase||'' } };
   }
   // Flat export. Drop any underscore-prefixed metadata defensively so it can never become a client.
-  var clients={}; Object.keys(imp).forEach(function(k){ if(k.charAt(0)!=='_')clients[k]=imp[k]; });
+  var clients={}; Object.keys(objs(imp)).forEach(function(k){ if(k.charAt(0)!=='_')clients[k]=imp[k]; });
   return { clients:clients, keyedBy:byStore?'store':'name', nameOf:nameOf(clients), caregivers:null, caseworkers:null, supervisors:null, signatures:null, meta:{} };
 }
 function importProfiles(ev){
   var file=ev.target.files[0];if(!file)return;
+  var bad=function(msg){ ev.target.value=''; showConfirm(msg,function(){},{title:'Can\u2019t restore this file',okText:'OK',danger:false}); };
+  if(file.size>_BACKUP_MAX_BYTES){ bad('This file is too large to be a backup from this app.'); return; }
   var r=new FileReader();r.onload=function(e){
     var raw0=e.target.result, env=null;
     try{ env=JSON.parse(raw0); }catch(x){}
+    if(_isEncryptedBackup(env)&&!_backupIterOk(env.iter)){ bad('This locked file wasn\u2019t made by this app, so it can\u2019t be restored.'); return; }
     if(_isEncryptedBackup(env)){
       var tryPw=function(msg){
         _askBackupPassword({title:'Unlock backup',message:msg,okText:'Unlock',onCancel:function(){ev.target.value='';}},function(pw){
@@ -12573,6 +12589,12 @@ function _dlgSync(){
     _dlgFocusInto(m);
   });
 }
+// The dialog on top is the one opened last (the stack), not the one last in the page.
+function _dlgTop(){
+  _dlgSync();
+  for(var i=_dlgStack.length-1;i>=0;i--){ if(_dlgStack[i].m.isConnected&&_dlgStack[i].m.classList.contains('open'))return _dlgStack[i].m; }
+  var open=_dlgOpenList(); return open[open.length-1]||null;
+}
 var _dlgPending=false;
 function _dlgSchedule(){ if(_dlgPending)return; _dlgPending=true; setTimeout(function(){_dlgPending=false;_dlgSync();},0); }
 if(typeof MutationObserver!=='undefined'){
@@ -12580,8 +12602,8 @@ if(typeof MutationObserver!=='undefined'){
 }
 document.addEventListener('keydown',function(e){
   if(e.key!=='Tab')return;
-  var open=_dlgOpenList(); if(!open.length)return;
-  var top=open[open.length-1], f=_dlgFocusables(top);
+  var top=_dlgTop(); if(!top)return;
+  var f=_dlgFocusables(top);
   if(!f.length){e.preventDefault();_dlgFocusInto(top);return;}
   var first=f[0], last=f[f.length-1], ae=document.activeElement, inside=top.contains(ae);
   if(e.shiftKey&&(ae===first||!inside)){e.preventDefault();last.focus();}
@@ -12592,8 +12614,8 @@ document.addEventListener('keydown',function(e){
 document.addEventListener('keydown',function(e){
   // a11y: Escape dismisses the topmost open modal (keyboard users had no way to close one).
   if(e.key==='Escape'){
-    var open=document.querySelectorAll('.modal-overlay.open');
-    if(open.length){ open[open.length-1].classList.remove('open'); e.preventDefault(); return; }
+    var top=_dlgTop();
+    if(top){ top.classList.remove('open'); e.preventDefault(); return; }
   }
   if((e.ctrlKey||e.metaKey)&&e.key==='s'){
     e.preventDefault();
