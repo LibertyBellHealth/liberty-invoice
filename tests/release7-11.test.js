@@ -5,6 +5,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { loadApp, resetStorage } = require('./harness');
+loadApp().REASSESS_ON = true;   // off in the app for now; kept working for when it returns
 
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const raw = (w) => JSON.parse(w._store.getItem('lhca_clients') || '{}');

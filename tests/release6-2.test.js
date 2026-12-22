@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
 const { loadApp, resetStorage } = require('./harness');
+loadApp().REASSESS_ON = true;   // off in the app for now; kept working for when it returns
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms || 10));
 const res = (status, body) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });

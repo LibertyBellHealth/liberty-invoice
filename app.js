@@ -1056,7 +1056,7 @@ function renderAttentionPanel(){
   }
   var stale=[];Object.keys(p).forEach(function(k){(p[k].invoices||[]).forEach(function(inv){if(inv.status==='submitted'){var age=(new Date()-new Date(inv.savedAt))/(1000*60*60*24);if(age>30)stale.push(1);}});});
   if(stale.length)items.push({cls:'attn-danger',count:stale.length,label:stale.length+' submitted invoice'+(stale.length>1?'s':'')+' pending 30+ days — follow up on payment',fn:'openAllInvoicesModal(\'outstanding\')'});
-  var overdueTasks=getTodos().filter(function(t){return !t.done&&t.due&&_isOverdueYmd(t.due);});
+  var overdueTasks=shownTodos().filter(function(t){return !t.done&&t.due&&_isOverdueYmd(t.due);});
   if(overdueTasks.length)items.push({cls:'attn-warn',count:overdueTasks.length,label:overdueTasks.length+' overdue task'+(overdueTasks.length>1?'s':''),fn:'navTasks()'});
   if(!items.length)items.push({cls:'attn-ok',count:'',label:'No items require attention today',fn:null});
   panel.innerHTML=items.map(function(it){
@@ -1075,6 +1075,12 @@ function _dashYmd(offsetDays){
   var d=new Date(); d.setDate(d.getDate()+(offsetDays||0));
   return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);
 }
+// MDHHS reassessments are off (owner, 2026-12-22): the calculated dates are not right and nothing is done with
+// them. true brings back every screen, list and task; the saved dates and tasks were kept. See DECISIONS.md.
+var REASSESS_ON=false;
+function _isReassessTask(t){return !!t&&(/^renew-dhs:/.test(t.sourceKey||'')||t.kind==='dhs-reassess'||/^DHS-1210 reassessment due \(/.test(t.text||''));}
+// The tasks to show or count. Code that changes tasks reads getTodos(), so hidden ones are never lost.
+function shownTodos(){var t=getTodos();return REASSESS_ON?t:t.filter(function(x){return x&&(x.done||!_isReassessTask(x));});}
 function dashboardData(today){
   today=today||_dashYmd(0);
   var t=new Date(today+'T12:00:00'); t.setDate(t.getDate()+30);
@@ -1101,14 +1107,14 @@ function dashboardData(today){
       else{ if(ca.endDate<=soon)d.authSoon.push(k); d.renewals.push({name:clientNameOf(k),key:k,date:ca.endDate,kind:'Authorization ends'}); }
     } else {
       if(!hasAuthorization(c)){d.authMissing.push(k);return;}
-      var r=_mdyToYmd((c.authorization||{}).reassessDate||'');
+      var r=REASSESS_ON?_mdyToYmd((c.authorization||{}).reassessDate||''):'';
       if(!r)return;
       if(r<today)d.reassessOverdue.push(k);
       else{ if(r<=soon)d.reassessSoon.push(k); d.renewals.push({name:clientNameOf(k),key:k,date:r,kind:'Reassessment'}); }
     }
   });
   d.renewals.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0;});
-  var open=getTodos().filter(function(x){return !x.done;});
+  var open=shownTodos().filter(function(x){return !x.done;});
   d.tasksOverdue=open.filter(function(x){var u=String(x.due||'').slice(0,10);return u&&u<today;});
   d.tasksToday=open.filter(function(x){return String(x.due||'').slice(0,10)===today;});
   return d;
@@ -1118,7 +1124,7 @@ var _DASH_LISTS={
   reassessOverdue:'MDHHS reassessment overdue', authSoon:'Carrier authorization ending in 30 days',
   authExpired:'Carrier authorization expired', authMissing:'Active, no authorization on file',
   noCaregiver:'Active, no caregiver assigned', noCaseworker:'Active, no caseworker or coordinator',
-  renewSoon:'Renewal due in 30 days (MDHHS reassessment or carrier authorization)'
+  renewSoon:REASSESS_ON?'Renewal due in 30 days (MDHHS reassessment or carrier authorization)':'Carrier authorization ending in 30 days'
 };
 var _dashLast=null;
 function dashOpen(key){
@@ -1191,12 +1197,12 @@ function renderDashboard(){
   var cards=
     big('active',d.active.length,'Active clients',d.champs+' MDHHS · '+d.carrier+' managed care')+
     big('onboarding',d.onboarding.length,'Clients onboarding','In Progress')+
-    big('renewSoon',d.renewSoon.length,'Upcoming renewals','Next 30 days','warn')+
+    big('renewSoon',d.renewSoon.length,'Upcoming renewals',REASSESS_ON?'Next 30 days':'Managed care · next 30 days','warn')+
     big('tasks',nTasks,'Tasks needing attention','Overdue and due today',d.tasksOverdue.length?'danger':'warn');
   var att=[['reassessOverdue','Reassessment overdue','MDHHS','danger'],['authExpired','Authorization expired','Managed care','danger'],
     ['authMissing','Authorization missing','Active clients','danger'],['noCaregiver','No caregiver','Active clients','warn'],
     ['noCaseworker','No caseworker','Active clients','warn'],['reassessSoon','Reassessment due soon','MDHHS · next 30 days','warn'],
-    ['authSoon','Authorization ending soon','Managed care · next 30 days','warn']];
+    ['authSoon','Authorization ending soon','Managed care · next 30 days','warn']].filter(function(x){return REASSESS_ON||!/^reassess/.test(x[0]);});
   var attHtml=att.map(function(x){
     var n=d[x[0]].length;
     return '<button type="button" class="dash-att'+(n?'':' dash-zero')+'"'+(n?' onclick="dashOpen(\''+x[0]+'\')"':' disabled')+'>'+
@@ -1219,7 +1225,7 @@ function renderDashboard(){
     return '<a class="dash-row dash-link" href="'+esc(buildClientUrl(r.key||r.name))+'"><span class="dash-av">'+esc(_initials(r.name))+'</span>'+
       '<span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span><span class="dash-row-sub">'+esc(r.kind==='Reassessment'?'MDHHS · Reassessment':'Managed care · Authorization ends')+'</span></span>'+
       '<span class="dash-due"><b>'+_dashMdy(r.date)+'</b>'+(n<0?'<span class="late">'+(-n)+' days ago</span>':n+' day'+(n===1?'':'s'))+'</span></a>';
-  }).join(''):'<div class="dash-empty">No upcoming reassessments or authorization end dates.</div>';
+  }).join(''):'<div class="dash-empty">'+(REASSESS_ON?'No upcoming reassessments or authorization end dates.':'No managed care authorizations have an end date coming up.')+'</div>';
   var bd=upcomingBirthdays(today,14);
   var bdHtml=bd.length?bd.slice(0,8).map(function(b){
     var open=b.kind==='Client'?' href="'+esc(buildClientUrl(b.id))+'"':' href="#" onclick="dashOpenCaregiver(\''+escJsAttr(b.id)+'\');return false;"';
@@ -1292,7 +1298,7 @@ function gsResults(q){
     if(hit(w.name,w.email,w.org)||_phoneMatch(w.phone,q))out.push({kind:'Caseworkers',label:w.name||'Caseworker',meta:w.org||'',go:function(){openCwDetail(w.id);}});});
   Object.keys(sups).forEach(function(id){var s=sups[id];
     if(hit(s.name,s.email)||_phoneMatch(s.phone,q))out.push({kind:'Supervisors',label:s.name||'Supervisor',meta:s.org||'',go:function(){openSupDetail(id);}});});
-  getTodos().forEach(function(t){
+  shownTodos().forEach(function(t){
     if(!t.done&&hit(t.text,t.note))out.push({kind:'Tasks',label:t.text,meta:t.client||'',go:function(){navTasks();_taskView.tab='open';_taskView.q=t.text;var s=document.getElementById('taskSearch');if(s)s.value=t.text;renderTodos();}});});
   var per={}; return out.filter(function(r){per[r.kind]=(per[r.kind]||0)+1;return per[r.kind]<=5;});
 }
@@ -1691,7 +1697,7 @@ function renderOverviewPane(){
   var cwRec=_clientCaseworker(prof);
   var cwName=cwRec?cwRec.name:(prof.worker||'');
   var addrStr=(prof.street||'')+( prof.city?', '+prof.city:'')+(prof.state?' '+prof.state:'')+(prof.zip?' '+prof.zip:'');
-  var clientTasks=getTodos().filter(function(t){return _taskIsFor(t,_curRef())&&!t.done;});
+  var clientTasks=shownTodos().filter(function(t){return _taskIsFor(t,_curRef())&&!t.done;});
   var tasksHtml='';
   if(clientTasks.length){
     tasksHtml=clientTasks.slice(0,4).map(function(t){
@@ -1729,7 +1735,7 @@ function renderOverviewPane(){
     authCardHtml='<div class="ov-card" style="cursor:pointer;" onclick="switchTab(\'auth\')" title="Open Authorization tab">'+
       '<h4>Authorization (DHS-1210)</h4>'+
       '<div class="ov-row"><span class="ov-label">Approved / mo</span><span class="ov-value">'+(auth.hours!=null?auth.hours+'h '+(auth.minutes||0)+'m':'—')+'</span></div>'+
-      '<div class="ov-row"><span class="ov-label">Reassess due</span><span class="ov-value" style="color:'+dueColor+';">'+esc(auth.reassessDate||'—')+dueTxt+'</span></div>'+
+      (!REASSESS_ON?'':'<div class="ov-row"><span class="ov-label">Reassess due</span><span class="ov-value" style="color:'+dueColor+';">'+esc(auth.reassessDate||'—')+dueTxt+'</span></div>')+
       '<div style="margin-top:6px;font-size:10px;color:#5B5B5B;">Click to open the Authorization tab</div>'+
     '</div>';
   }
@@ -2210,7 +2216,7 @@ function renderAuthPane(edit){
       kv('Provider rate', (a.rate!=null&&a.rate!=='')?'$'+esc(String(a.rate))+'/hr':'—')+
       kv('Effective', esc(a.effectiveDate||'—'))+
       (a.prior||[]).map(function(x){return kv('Earlier approval, from '+esc(x.effectiveDate||'—'), esc(_authHM(x)||'—'));}).join('')+
-      kv('Reassessment due', esc(a.reassessDate||'—')+dueTxt, dueColor)+
+      (REASSESS_ON?kv('Reassessment due', esc(a.reassessDate||'—')+dueTxt, dueColor):'')+
       kv('Monthly total', (a.total!=null&&a.total!=='')?'$'+esc(Number(a.total).toFixed(2)):'—')+
       kv('Caseworker (ASW)', esc(a.aswName||prof.worker||'—'))+
     '</div>'+
@@ -2231,7 +2237,7 @@ function _authEditHtml(a){
     '</div>'+
     '<div class="info-field-row" style="grid-template-columns:1fr 1fr;margin-bottom:16px;">'+
       '<div class="info-field"><label for="ei-auth-eff">Effective <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MM/DD/YYYY)</span></label><input id="ei-auth-eff" placeholder="MM/DD/YYYY" value="'+esc(a.effectiveDate||'')+'" onchange="_autoReassessFromEff()"></div>'+
-      '<div class="info-field"><label for="ei-auth-reassess">Reassessment due <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MM/DD/YYYY)</span></label><input id="ei-auth-reassess" placeholder="MM/DD/YYYY" value="'+esc(a.reassessDate||'')+'">'+
+      '<div class="info-field"'+(REASSESS_ON?'':' style="display:none;"')+'><label for="ei-auth-reassess">Reassessment due <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MM/DD/YYYY)</span></label><input id="ei-auth-reassess" placeholder="MM/DD/YYYY" value="'+esc(a.reassessDate||'')+'">'+
         '<button type="button" onclick="_fillReassess()" style="margin-top:5px;font-size:10px;background:none;border:none;color:#55232C;text-decoration:underline;cursor:pointer;padding:0;">Set to 6 months after effective</button></div>'+
     '</div>'+
     '<div class="info-field" style="margin-bottom:16px;"><label for="ei-auth-total">Monthly Total ($)</label><input id="ei-auth-total" value="'+esc(a.total!=null?String(a.total):'')+'" inputmode="decimal"></div>'+
@@ -2339,7 +2345,7 @@ function _findRenewalTask(todos,kind,clientRef,open){
 }
 // Keep a single "reassessment due" task per client in sync with the authorization date.
 function _syncReassessTask(clientRef, reassessMdy){
-  if(!reassessMdy)return; // don't auto-delete existing tasks if the date is cleared
+  if(!REASSESS_ON||!reassessMdy)return; // don't auto-delete existing tasks if the date is cleared
   var todos=getTodos(), clientName=_nameOfRef(clientRef);
   var dueYmd=_mdyToYmd(reassessMdy);
   var text='DHS-1210 reassessment due ('+reassessMdy+')';
@@ -3525,7 +3531,7 @@ function showDhsReview(file,res,target){
     '<div style="background:#F3F3F3;border-radius:8px;padding:10px 12px;">'+
       row('Approved / month', (res.hours!=null?res.hours+'h '+res.minutes+'m':'—'))+
       row('Effective', esc(res.effectiveDate||'—'))+
-      row('Reassessment due', esc(res.reassessDate||'—'))+
+      (REASSESS_ON?row('Reassessment due', esc(res.reassessDate||'—')):'')+
       row('Provider rate', (res.rate!=null?'$'+res.rate+'/hr':'—'))+
       row('Monthly total', (res.total!=null?'$'+res.total.toFixed(2):'—'))+
       row('Adult Services Worker', esc((res.aswName||'—')+(res.aswEmail?' · '+res.aswEmail:'')))+
@@ -3721,7 +3727,7 @@ function exportCaregiverTaskSheet(){
 
   var clientName=_caregiverClientLabel(prof, activeProfileName);  // first name + last initial (PHI-minimized)
   var effective=a.effectiveDate||'';
-  var reassess=a.reassessDate||'';
+  var reassess=REASSESS_ON?(a.reassessDate||''):'';
   var totalHours=(a.hours!=null)? a.hours+'h '+(a.minutes||0)+'m' : '';
 
   // The padded schedule, the same rows the Authorization tab shows.
@@ -6781,7 +6787,7 @@ function _taskRow(t,today,filterClient){
     '</div></div>';
 }
 function renderTodos(filterClient){
-  var all=getTodos(), today=_todayYmd();
+  var all=shownTodos(), today=_todayYmd();
   if(filterClient)all=all.filter(function(t){return _taskIsFor(t,filterClient);});
   var v=_taskView, b=taskBuckets(all,today);
   var tabs=[['today','Today'],['upcoming','Upcoming'],['waiting','Waiting'],['open','All open'],['done','Completed']];
@@ -6892,7 +6898,7 @@ function autoTaskPlan(profiles,cgs,cws,todos,today){
     var openRenewal=(todos||[]).find(function(t){return t&&!t.done&&(t.sourceKey===rk+cid||(cnt[name]===1&&t.sourceKey===rk+name));})
       ||(todos||[]).find(function(t){return t&&!t.done&&!t.sourceKey&&cnt[name]===1&&t.client===name&&rx.test(t.text||'');});
     var date=carrier?String((c.carrierAuth||{}).endDate||''):_mdyToYmd((c.authorization||{}).reassessDate||'');
-    if(!date||!openRenewal)return;
+    if(!date||!openRenewal||(!carrier&&!REASSESS_ON))return;
     if(date<today&&openRenewal.priority!=='high')plan.escalate.push({task:openRenewal,why:carrier?'Carrier authorization has expired':'MDHHS reassessment date has passed'});
     if(date>=today&&openRenewal.priority==='high'&&openRenewal.autoReason)plan.deescalate.push(openRenewal);
   });
@@ -6929,11 +6935,11 @@ function runAutoTasks(force){
   return plan;
 }
 function updateTaskBadge(){
-  var overdue=getTodos().filter(function(t){
+  var overdue=shownTodos().filter(function(t){
     return !t.done&&t.due&&_isOverdueYmd(t.due);
   }).length;
   // Badge = everything needing attention today (overdue + due today); red when anything is overdue.
-  var today=_todayYmd(), due=getTodos().filter(function(t){return !t.done&&t.due&&String(t.due).slice(0,10)<=today;}).length;
+  var today=_todayYmd(), due=shownTodos().filter(function(t){return !t.done&&t.due&&String(t.due).slice(0,10)<=today;}).length;
   var badge=document.getElementById('taskBadge');
   if(badge){badge.style.display=due?'inline-block':'none';badge.textContent=due;badge.classList.toggle('late',overdue>0);
     badge.setAttribute('aria-label',due+' task'+(due===1?'':'s')+' due'+(overdue?', '+overdue+' overdue':''));}
