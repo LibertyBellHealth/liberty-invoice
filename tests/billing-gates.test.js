@@ -43,7 +43,7 @@ test('navInvoice still opens for an Active client', () => {
 
 test('Email Worker refuses a terminated client', async () => {
   const w = loadApp(); resetStorage(w); const alerts = quiet(w);
-  ['clientName','billingPeriod','activeAgentEmail','worker'].forEach((id) => {
+  ['clientName','billingPeriod','worker'].forEach((id) => {
     if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
   });
   w.document.getElementById('clientName').value = 'Jane';

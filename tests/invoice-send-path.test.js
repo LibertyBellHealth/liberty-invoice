@@ -78,14 +78,13 @@ test('Send All skips a client with no invoice instead of emailing a blank certif
 // certified 800 hours to MDHHS with no warning.
 test('Email Worker validates what is on the form, not the last saved version', async () => {
   const w = loadApp(); resetStorage(w);
-  ['clientName','billingPeriod','activeAgentEmail','worker'].forEach((id) => {
+  ['clientName','billingPeriod','worker'].forEach((id) => {
     if (!w.document.getElementById(id)) {
       w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
     }
   });
   w.document.getElementById('clientName').value = 'Jane Doe';
   w.document.getElementById('billingPeriod').value = '08/2026';
-  w.document.getElementById('activeAgentEmail').value = 'cw@mi.gov';
   w.document.getElementById('worker').value = 'Worker One';
   // SAVED invoice is clean and within the authorization...
   w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', medicaidId: '1', worker: 'Worker One',

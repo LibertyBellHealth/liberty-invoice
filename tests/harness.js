@@ -59,6 +59,9 @@ function loadApp() {
   window.isInvoiceAdmin = () => true;
   // The monthly send re-reads the server first; suites that test that refresh replace this.
   window._refreshBillingData = async () => true;
+  // Email Worker asks who it is going to; suites that test that question put the real one back.
+  window._realConfirmInvoiceTo = window._confirmInvoiceTo;
+  window._confirmInvoiceTo = async () => true;
   // Release 7.14 retired the app's name-keyed client view and name→id map. Older suites still set up
   // and read clients by name, so the harness (never the app) supplies those helpers over the key store.
   // A name held by two clients shows the first, as the old view did.

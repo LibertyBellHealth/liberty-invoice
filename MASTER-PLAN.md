@@ -199,6 +199,21 @@ migration is verified; it is a temporary limit, not a business rule.
   save). Now ~0.5 s: saves reuse the stored names, and a confirmed save writes the store once.
 - 8.4 ✅ Comment trim: 27 blocks of 4+ comment lines shortened (115 → 60 lines); no code changed.
 
+## Release 9: third outside review (2026-12-22) 🔨
+
+72 findings checked against the code: 48 real, 22 partly, 2 owner choices, none false.
+
+- 9.1 🔨 Leaving an edited client asks before the open client changes, and Save refuses a form opened for
+  someone else; Email Worker always uses the client's own caseworker and shows the recipient first; a
+  refused or unconfirmed form email is never reported as sent; changing a field back after a save is
+  saved; an SSN needs all nine digits; a shared office phone never overrides the caseworker's name.
+- 9.2 Billing: check hours, Medicaid ID and month before sending; name the client when marking Paid.
+- 9.3 Server guards: signing templates and files, invoice deletes and versions, send records, SSN length.
+- 9.4 Saves: overwritten, lost or duplicated changes.
+- 9.5 Backup and restore, starting with the missing dated notes.
+- 9.6 Screen lock and signing.
+- 9.7 Tasks, history accuracy and smaller items.
+
 ## Risks raised during the work
 
 - **Dev backend uses the production encryption key** (found 2026-12-19). Dev runs with sign-in off

@@ -69,6 +69,13 @@ function runImport(w, payload, saveImpl) {
   return shown;
 }
 
+// Waits for the completion dialog itself (a busy machine can take longer than any fixed pause), then a
+// moment more so a second, unwanted dialog would be seen.
+async function dialogShown(shown) {
+  for (let i = 0; i < 300 && !shown.length; i++) await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 30));
+}
+
 const BACKUP = { _exportedAt: '2026-08-01T00:00:00.000Z', _includesFullSSN: true,
   clients: { 'Jane Doe': { clientName: 'Jane Doe', invoices: [] },
              'John Roe': { clientName: 'John Roe', invoices: [] } } };
@@ -76,7 +83,7 @@ const BACKUP = { _exportedAt: '2026-08-01T00:00:00.000Z', _includesFullSSN: true
 test('restore reports success only after every write is confirmed', async () => {
   const w = loadApp(); resetStorage(w);
   const shown = runImport(w, BACKUP, () => Promise.resolve({}));
-  await new Promise(r => setTimeout(r, 60));
+  await dialogShown(shown);
   assert.strictEqual(shown.length, 1, 'exactly one completion dialog');
   assert.strictEqual(shown[0].title, 'Import Complete');
   assert.match(shown[0].msg, /All 2 records confirmed saved to the database/);
@@ -86,7 +93,7 @@ test('THE BUG: a restore whose writes FAIL must not report success', async () =>
   const w = loadApp(); resetStorage(w);
   const shown = runImport(w, BACKUP, (name) =>
     name === 'John Roe' ? Promise.reject(new Error('HTTP 500')) : Promise.resolve({}));
-  await new Promise(r => setTimeout(r, 60));
+  await dialogShown(shown);
   assert.strictEqual(shown.length, 1);
   assert.strictEqual(shown[0].title, 'Import INCOMPLETE',
     'this said "Import Complete" while the record existed only in this browser');
@@ -102,6 +109,6 @@ test('the completion dialog waits — it does not fire before the writes settle'
   await new Promise(r => setTimeout(r, 40));
   assert.strictEqual(shown.length, 0, 'nothing may be claimed while the writes are still in flight');
   release({});
-  await new Promise(r => setTimeout(r, 40));
+  await dialogShown(shown);
   assert.strictEqual(shown.length, 1, 'and it reports once they settle');
 });
