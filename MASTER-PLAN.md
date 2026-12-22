@@ -137,12 +137,17 @@ migration is verified; it is a temporary limit, not a business rule.
     a time, "same person?" (yes fills by id, no skips). Name-only audit rows also must not predate
     the client. Home Care document audit rows carry the id; migrate-release7-9.sql links the older
     ones by the id in their own text (owner runs it on prod).
-  - 7.10 client page: every tab, saving, archive/delete, SSN reveal, by key. Built: the page reads the open client by key
+  - 7.10 ✅ LIVE 2026-12-21 (invoice#225) client page: every tab, saving, archive/delete, SSN reveal, by key. Built: the page reads the open client by key
     (`curClient()`, `_curRef()`), finding a twin hidden from the name view too. Dialogs and imports
     hold the key across the wait (remove authorization, delete, archive, DHS-1210 and card imports,
     notes, history tab, document emails), and saves, audit entries, tasks and the SSN fetch go by
     that client's id. Invoice actions on the page stay for 7.12; workflows for 7.13.
-  - 7.11 lists: dashboard, search, reports, exports, caregiver/caseworker pages, sidebar.
+  - 7.11 lists: dashboard, search, reports, exports, caregiver/caseworker pages, sidebar. Built: every list walks all
+    clients by store key, so a same-name pair is two rows that each open, count, select and export
+    as their own person: client table and bulk status/delete, dashboard cards and attention panel,
+    search, birthdays, recently viewed, caregiver/caseworker/supervisor pages, activity feed, reports,
+    roster spreadsheet, invoice-PDF folders (namesakes get their Medicaid ID). Opening a client
+    (`openClient`/`navDetail`) now goes by key end to end.
   - 7.12 invoices and billing: invoice page, history, auto-generate, monthly send, forms.
   - 7.13 tasks, documents, assistant, workflows, backup export/import.
   - 7.14 retire the name view and the name→id map; end-to-end identical-name tests across every
