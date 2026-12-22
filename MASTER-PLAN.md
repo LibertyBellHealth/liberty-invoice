@@ -129,7 +129,7 @@ migration is verified; it is a temporary limit, not a business rule.
     with the name view; the server load and its merge go by database id (`_mergeClientsLoad`), so two
     same-name clients load as two; saving the name view never drops a client it couldn't show; the
     id map takes ids from the records; the open page follows its key first.
-  - 7.9 backend restore and audit: restore by id; old backups with no ids handled explicitly (never
+  - 7.9 ✅ LIVE 2026-12-21 (backend#46/#47, invoice#224; prod migration run) backend restore and audit: restore by id; old backups with no ids handled explicitly (never
     matched to an existing client by name alone); audit rows linked only by name shown only when
     exactly one client has that name. Built: the server restores into a client by id only
     (the owner's choice, or the backup's id for a backup of this database, which new backups mark);
@@ -137,7 +137,11 @@ migration is verified; it is a temporary limit, not a business rule.
     a time, "same person?" (yes fills by id, no skips). Name-only audit rows also must not predate
     the client. Home Care document audit rows carry the id; migrate-release7-9.sql links the older
     ones by the id in their own text (owner runs it on prod).
-  - 7.10 client page: every tab, saving, archive/delete, SSN reveal, by key.
+  - 7.10 client page: every tab, saving, archive/delete, SSN reveal, by key. Built: the page reads the open client by key
+    (`curClient()`, `_curRef()`), finding a twin hidden from the name view too. Dialogs and imports
+    hold the key across the wait (remove authorization, delete, archive, DHS-1210 and card imports,
+    notes, history tab, document emails), and saves, audit entries, tasks and the SSN fetch go by
+    that client's id. Invoice actions on the page stay for 7.12; workflows for 7.13.
   - 7.11 lists: dashboard, search, reports, exports, caregiver/caseworker pages, sidebar.
   - 7.12 invoices and billing: invoice page, history, auto-generate, monthly send, forms.
   - 7.13 tasks, documents, assistant, workflows, backup export/import.
