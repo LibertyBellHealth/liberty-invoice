@@ -60,24 +60,51 @@ function apiHeaders() {
 function authUploadHeaders() {
   return _apiToken ? { 'Authorization': 'Bearer ' + _apiToken } : {};
 }
+// The one Microsoft account this browser signed in with. Email, OneDrive, the server and the owner check all
+// use it, so a second account in the same browser can never supply one of them. see DECISIONS.md#screen-lock
+var _acct = null;
+function _account() {
+  if (_acct) return _acct;
+  var all = (msalInstance && msalInstance.getAllAccounts()) || [], id = '';
+  try { id = localStorage.getItem('lhca_acct') || ''; } catch (e) {}
+  var pick = all.filter(function(a){ return id && a.homeAccountId === id; });
+  if (pick.length !== 1 && all.length > 1) pick = all.filter(_accountAllowed);
+  if (pick.length !== 1) pick = all;
+  return pick.length === 1 ? pick[0] : null;
+}
+function _accountAllowed(a) {
+  var email = String((a && a.username) || '').toLowerCase();
+  return ALLOWED_USERS.some(function(u){ return u.toLowerCase() === email; });
+}
+function _useAccount(a) {
+  _acct = a;
+  try { localStorage.setItem('lhca_acct', a.homeAccountId || ''); } catch (e) {}
+}
+// Every token request goes through here. An answer that lands after a lock or sign-out is dropped.
+function _getToken(scopes) {
+  var a = _account(), gen = _authGen;
+  if (!msalInstance || !a) return Promise.reject(new Error('Not signed in'));
+  return msalInstance.acquireTokenSilent({ scopes: scopes, account: a, redirectUri: REDIRECT_URI }).then(function(res){
+    if (gen !== _authGen) { var e = new Error('Locked'); e.locked = true; throw e; }
+    return res;
+  }, function(e){ if (gen !== _authGen) e.locked = true; throw e; });
+}
+function _keepApiToken(res) {
+  _apiToken = res.accessToken;
+  // Refresh 10 min before expiry (tokens last about an hour).
+  var ttl = res.expiresOn ? (res.expiresOn.getTime() - Date.now() - 600000) : 3000000;
+  clearTimeout(_apiTokenTimer);
+  _apiTokenTimer = setTimeout(refreshApiToken, Math.max(ttl, 60000));
+}
 async function refreshApiToken() {
-  if (!msalInstance) return;
-  var accounts = msalInstance.getAllAccounts();
-  if (!accounts.length) return;
-  try {
-    var res = await msalInstance.acquireTokenSilent({
-      scopes: [API_SCOPE],
-      account: accounts[0]
-    });
-    _apiToken = res.accessToken;
-    // Auto-refresh 10 min before expiry (tokens last ~1 hour)
-    var ttl = res.expiresOn ? (res.expiresOn.getTime() - Date.now() - 600000) : 3000000;
-    _apiTokenTimer = setTimeout(refreshApiToken, Math.max(ttl, 60000));
-  } catch(e) {
+  if (!msalInstance || !_account()) return;
+  try { _keepApiToken(await _getToken([API_SCOPE])); }
+  catch(e) {
+    if (e && e.locked) return;
     console.warn('API token silent refresh failed, falling back to redirect:', e);
     // Redirect works on mobile (popup is blocked on iOS Safari)
     try {
-      await msalInstance.acquireTokenRedirect({ scopes: [API_SCOPE] });
+      await msalInstance.acquireTokenRedirect({ scopes: [API_SCOPE], account: _account() });
     } catch(e2) { console.warn('API token redirect failed:', e2); }
   }
 }
@@ -102,7 +129,7 @@ function _showAuthExpiredBanner(){
 }
 function _hideAuthExpiredBanner(){ _authBannerShown = false; var b=document.getElementById('authExpiredBar'); if(b) b.style.display='none'; }
 function _reauthNow(){
-  try{ if(msalInstance){ msalInstance.acquireTokenRedirect({ scopes:[API_SCOPE] }); return; } }
+  try{ if(msalInstance){ msalInstance.acquireTokenRedirect({ scopes:[API_SCOPE], account:_account()||undefined }); return; } }
   catch(e){ console.warn('reauth redirect failed:', e); }
   try{ location.reload(); }catch(e2){}
 }
@@ -112,10 +139,8 @@ function _onApiAuthFail(){
   _showAuthExpiredBanner();
   if(_authRecovering) return; _authRecovering = true;
   Promise.resolve().then(function(){
-    if(!msalInstance) return;
-    var accounts = msalInstance.getAllAccounts();
-    if(!accounts.length) return;
-    return msalInstance.acquireTokenSilent({ scopes:[API_SCOPE], account:accounts[0] })
+    if(!msalInstance || !_account()) return;
+    return _getToken([API_SCOPE])
       .then(function(res){ if(res && res.accessToken) _apiToken = res.accessToken; })
       .catch(function(){ /* leave the banner up; the worker must click Sign in again */ });
   }).catch(function(){}).then(function(){ _authRecovering = false; });
@@ -5197,8 +5222,7 @@ async function resendSigningRequest(id){
     var _mail=buildSigningEmail({name:data.recipientName||cg.name,docName:data.templateName||data.documentName||'',signUrl:data.signUrl,expiresAt:data.expiresAt,isReminder:true});
     var subject=_mail.subject;
     var body=_mail.html;
-    // The address recorded ON THE REQUEST, not the caregiver's current record: a signature request
-    // must keep going where it was originally sent.
+    // The server made this link for the caregiver on file and says who that is; this page may be older.
     var emailResp=await sendMailWithPDF(data.recipientEmail,subject,body,[]);
     if(!emailResp.ok){showAlert('Created the new link but email send failed: '+(emailResp.err||emailResp.status||'unknown')+'\n\nManual link:\n'+data.signUrl);loadCgSigningRequests();return;}
     showToast('✓ New link emailed',4000);
@@ -5310,11 +5334,12 @@ async function doSendForSignature(){
     if(!resp.ok){throw new Error(data.error||'HTTP '+resp.status);}
     // 2. Frontend uses existing Graph email infra to deliver it
     btn.textContent='Sending email…';
-    var _mail=buildSigningEmail({name:cg.name,docName:(document.getElementById('sendSigTemplate').selectedOptions[0].textContent||'').trim(),signUrl:data.signUrl,expiresAt:data.expiresAt,isReminder:false});
+    var _to=data.recipientEmail||cg.email;   // the address the server made the link for
+    var _mail=buildSigningEmail({name:data.recipientName||cg.name,docName:(document.getElementById('sendSigTemplate').selectedOptions[0].textContent||'').trim(),signUrl:data.signUrl,expiresAt:data.expiresAt,isReminder:false});
     var subject=_mail.subject;
     var body=_mail.html;
     if(spToken){
-      var emailResp=await sendMailWithPDF(cg.email,subject,body,[]);
+      var emailResp=await sendMailWithPDF(_to,subject,body,[]);
       if(!emailResp.ok){
         // Backend already created the request — show the URL so admin can copy/paste
         errEl.innerHTML='Created the request, but email failed to send: '+esc(emailResp.err||emailResp.status||'unknown')+'<br><br>You can manually share this link:<br><a href="'+esc(safeUrl(data.signUrl))+'" target="_blank">'+esc(safeUrl(data.signUrl))+'</a>';
@@ -5330,7 +5355,7 @@ async function doSendForSignature(){
     }
     closeSendSigModal();
     var _expTxt=data.expiresAt?('The link expires '+new Date(data.expiresAt).toLocaleDateString()+'.'):'The link expires in 14 days.';
-    showAlert('✓ Signing link emailed to '+cg.email+'.\n\n'+_expTxt+' You can track status from the caregiver detail page.',{title:'Sent'});
+    showAlert('✓ Signing link emailed to '+_to+'.\n\n'+_expTxt+' You can track status from the caregiver detail page.',{title:'Sent'});
     logActivity('signing','Sent signing request to '+cg.name+' for template #'+tplId);
   } catch(e){
     errEl.textContent='Error: '+(e.message||e);
@@ -5804,7 +5829,7 @@ function showPrompt(message,initialValue,onSave,opts){
 function _revealSecret(inp){ if(!inp)return; if(inp._maskTimeout){clearTimeout(inp._maskTimeout);inp._maskTimeout=null;} inp.type='text'; }
 // Re-mask a few seconds after blur, not instantly, so the value can be pasted into another window.
 // Cancelled if the field regains focus.
-function _maskSecretSoon(inp,ms){ if(!inp)return; if(inp._maskTimeout)clearTimeout(inp._maskTimeout); inp._maskTimeout=setTimeout(function(){ if(inp&&inp.type==='text')inp.type='password'; if(inp)inp._maskTimeout=null; },ms||4000); }
+function _maskSecretSoon(inp,ms){ if(!inp)return; if(inp._maskTimeout)clearTimeout(inp._maskTimeout); inp._maskTimeout=setTimeout(function(){ inp._maskTimeout=null; if(inp.type==='text')inp.type='password'; _dropFetched(inp); },ms||4000); }
 // MI Login password and SSN: fetched on focus (never preloaded; audited server-side), then revealed.
 // Only a value the user typed is saved, so opening a record and saving never re-sends either secret;
 // empty on save keeps the stored value.
@@ -5813,6 +5838,8 @@ function _typedSecret(el){
   var v=String(el.value||'').trim(), f=String((el.dataset&&el.dataset.fetched)||'').trim();
   return v&&v!==f?v:'';
 }
+// Once masked, a value that was only looked at leaves the page too; it is fetched again when needed.
+function _dropFetched(inp){ if(inp.dataset.fetched&&inp.value===inp.dataset.fetched){ inp.value=''; inp.dataset.fetched=''; } }
 function _showFetched(inp,v){ inp.value=v; inp.dataset.fetched=v; }
 function _revealCgSsnField(inp,id){
   if(!inp)return;
@@ -5975,12 +6002,12 @@ function toggleMask(inputId,btn){
     if(inp._maskTimeout)clearTimeout(inp._maskTimeout);
     inp._maskTimeout=setTimeout(function(){
       if(inp.type==='text'){
-        inp.type='password';
+        inp.type='password'; _dropFetched(inp);
         if(btn){btn.textContent='Show';btn.classList.remove('btn-danger');btn.classList.add('btn-secondary');}
       }
     },8000);
   } else {
-    inp.type='password';
+    inp.type='password'; _dropFetched(inp);
     if(btn){btn.textContent='Show';btn.classList.remove('btn-danger');btn.classList.add('btn-secondary');}
     if(inp._maskTimeout){clearTimeout(inp._maskTimeout);inp._maskTimeout=null;}
   }
@@ -6280,7 +6307,7 @@ function renderActivityFeed(){
 }
 //  AUDIT TRAIL
 function currentUserEmail(){
-  return (msalInstance&&msalInstance.getAllAccounts().length?msalInstance.getAllAccounts()[0].username:null)||'Local User';
+  return (_account()||{}).username||'Local User';
 }
 // Only this account may generate invoices or send the monthly emails.
 var INVOICE_ADMIN_EMAIL='tommy@mybellcare.com';
@@ -9989,56 +10016,43 @@ function initMSAL() {
   msalInstance = new msal.PublicClientApplication(cfg);
   msalInstance.initialize().then(function () {
     msalInstance.handleRedirectPromise().then(function (r) {
-      if (r && r.accessToken) {
-        var email = (r.account && r.account.username || '').toLowerCase();
-        if (!ALLOWED_USERS.map(function(u){return u.toLowerCase();}).includes(email)) {
-          msalInstance.logoutRedirect(); return;
-        }
-        window._aiUser = email;
-        if(window.appInsights&&window.appInsights.setAuthenticatedUserContext)window.appInsights.setAuthenticatedUserContext(email);
-        aiTrack('UserSignIn',{method:'redirect'});
-        // Detect whether this redirect returned a Graph token or an API token
-        var isApiToken = (r.scopes||[]).some(function(s){return String(s).indexOf('user_impersonation')>=0;});
-        if (isApiToken) {
-          _apiToken = r.accessToken;
-          var ttl = r.expiresOn ? (r.expiresOn.getTime() - Date.now() - 600000) : 3000000;
-          _apiTokenTimer = setTimeout(refreshApiToken, Math.max(ttl, 60000));
-          // Now also need Graph token for email — try silent
-          msalInstance.acquireTokenSilent({ scopes: GRAPH_SCOPES, account: r.account })
-            .then(function(g){ spToken = g.accessToken; setTimeout(maybeAutoBackupOneDrive,8000); }).catch(function(){});
-          updateAuthUI(true); loadProfilesAPI();
-        } else {
-          spToken = r.accessToken;
-          refreshApiToken().then(function(){ updateAuthUI(true); loadProfilesAPI(); setTimeout(maybeAutoBackupOneDrive,8000); });
-        }
-        return;
+      var back = !!(r && r.accessToken), who = back ? r.account : null;
+      // Locked: a reload, or Microsoft's own remembered sign-in, does not open the app. Only a new sign-in does.
+      if (!back && _lockedWhy()) { updateAuthUI(false); return; }
+      if (!who) who = _account();
+      if (!who) { updateAuthUI(false); return; }
+      if (!_accountAllowed(who)) { msalInstance.logoutRedirect({ account: who }); return; }
+      _useAccount(who); _setLocked('');
+      var email = String(who.username || '').toLowerCase();
+      window._aiUser = email;
+      if(window.appInsights&&window.appInsights.setAuthenticatedUserContext)window.appInsights.setAuthenticatedUserContext(email);
+      aiTrack('UserSignIn',{method:back?'redirect':'silent'});
+      var open = function(){ updateAuthUI(true); loadProfilesAPI(); };
+      var gen = _authGen, later = function(){ if (gen === _authGen) setTimeout(maybeAutoBackupOneDrive,8000); };
+      if (back && (r.scopes||[]).some(function(x){return String(x).indexOf('user_impersonation')>=0;})) {
+        _keepApiToken(r);
+        // Email needs its own token too; without it the app still opens.
+        _getToken(GRAPH_SCOPES).then(function(g){ spToken = g.accessToken; later(); }).catch(function(){});
+        open(); return;
       }
-      var acc = msalInstance.getAllAccounts();
-      if (acc.length) {
-        var email2 = (acc[0].username || '').toLowerCase();
-        if (!ALLOWED_USERS.map(function(u){return u.toLowerCase();}).includes(email2)) {
-          msalInstance.logoutRedirect(); return;
-        }
-        window._aiUser = email2;
-        if(window.appInsights&&window.appInsights.setAuthenticatedUserContext)window.appInsights.setAuthenticatedUserContext(email2);
-        msalInstance.acquireTokenSilent({
-          scopes: GRAPH_SCOPES, // Graph only — API token fetched separately in refreshApiToken()
-          account: acc[0], redirectUri: REDIRECT_URI,
-        }).then(function (r2) { spToken = r2.accessToken; aiTrack('UserSignIn',{method:'silent'}); refreshApiToken().then(function(){ updateAuthUI(true); loadProfilesAPI(); setTimeout(maybeAutoBackupOneDrive,8000); }); })
-          .catch(function () {
-            msalInstance.loginRedirect({ scopes: GRAPH_SCOPES, redirectUri: REDIRECT_URI });
-          });
-      } else { updateAuthUI(false); }
+      (back ? Promise.resolve(r) : _getToken(GRAPH_SCOPES)).then(function(g){
+        spToken = g.accessToken;
+        return refreshApiToken().then(function(){ if (gen !== _authGen) return; open(); later(); });
+      }).catch(function(e){
+        if (e && e.locked) return;
+        msalInstance.loginRedirect({ scopes: GRAPH_SCOPES, redirectUri: REDIRECT_URI, loginHint: who.username });
+      });
     }).catch(function () { updateAuthUI(false); });
   });
 }
 function signIn() {
   // Only Graph scopes here — mixing API_SCOPE causes 400 on token endpoint (different resource).
   // refreshApiToken() acquires API token silently after login (admin consent already granted).
-  msalInstance.loginRedirect({
-    scopes: GRAPH_SCOPES,
-    redirectUri: REDIRECT_URI,
-  });
+  var req = { scopes: GRAPH_SCOPES, redirectUri: REDIRECT_URI };
+  // After a lock Microsoft must ask for the password again; with several accounts it must ask which one.
+  if (_lockedWhy()) req.prompt = 'login';
+  else if (!_account()) req.prompt = 'select_account';
+  msalInstance.loginRedirect(req);
 }
 function clearPHIFromStorage() {
   // F4: before wiping, fire any pending note save (it reads the note from LS synchronously),
@@ -10046,7 +10060,7 @@ function clearPHIFromStorage() {
   try{ if(typeof _flushPendingNoteSaves==='function') _flushPendingNoteSaves(); }catch(_){}
   // Remove ALL PHI/PII from localStorage (HIPAA idle-wipe / sign-out). Pending note saves are
   // flushed FIRST so a note typed just before the wipe still reaches the backend.
-  var KEEP = /(_col_widths|_page_size)$|^lhca_state_rate$|^lhca_pdf_mode$|^lhca_last_onedrive_backup$|^lhca_agency$/;
+  var KEEP = /(_col_widths|_page_size)$|^lhca_state_rate$|^lhca_pdf_mode$|^lhca_last_onedrive_backup$|^lhca_agency$|^lhca_(locked|acct|active)$/;
   _store.clear();
   Object.keys(localStorage)
     .filter(function(k){ return k.indexOf('lhca_') === 0 && !KEEP.test(k); })
@@ -10057,7 +10071,7 @@ function clearPHIFromStorage() {
   _clientSyncedMem = Object.create(null);
   _clientCacheOk = null;   // the client store was just wiped — drop the read cache too
   _authGen++;   // loads still in flight must not write their answers back
-  _formOpen={}; _saveFails={}; _afterSave={}; _invForm=null;
+  _formOpen={}; _saveFails={}; _afterSave={}; _invForm=null; _asstMessages=[];
   if (typeof _cgSsnMem !== 'undefined') _cgSsnMem = Object.create(null);
   // PHI also sits in the OPEN FORM. Wiping storage while an SSN / MiLogin password / client detail
   // stayed readable in an input behind the login wall left PHI on screen after "sign out".
@@ -10078,26 +10092,42 @@ function clearPHIFromStorage() {
     }
   }catch(e){}
 }
-function signOut() {
-  // Cover the screen FIRST, before anything that can throw, so rendered PHI never stays visible if the
-  // logout popup is blocked or a later step fails.
-  try { var _wall = document.getElementById('loginWall'); if (_wall) _wall.style.display = 'flex'; }
-  catch (e) { console.error('sign-out: could not raise the lock wall', e); }
-  // Each remaining step is independent and every one of them must be ATTEMPTED: a failure in any
-  // single step used to abort the rest of sign-out, which is the opposite of failing safe.
-  try { aiTrack('UserSignOut'); } catch (e) {}
-  try { clearPHIFromStorage(); } catch (e) { console.error('sign-out: PHI wipe failed', e); }
-  spToken = null;
-  _apiToken = null;
+// Why the app is locked: 'idle' or 'out', kept in this browser so a reload cannot open it again.
+function _lockedWhy() { try { return localStorage.getItem('lhca_locked') || ''; } catch (e) { return ''; } }
+function _setLocked(why) { try { if (why) localStorage.setItem('lhca_locked', why); else localStorage.removeItem('lhca_locked'); } catch (e) {} }
+// Ends this page's session. Everything but the sign-in wall is removed from the page: a wipe field by field
+// misses copies in links, titles and hidden inputs. Signing in reloads the page, so nothing is needed after.
+function _lockApp(why) {
+  // The wall first, before anything that can throw. Each step is then attempted even if another fails.
+  var wall = document.getElementById('loginWall');
+  if (wall) wall.style.display = 'flex';
+  var step = function(what, f){ try { f(); } catch (e) { console.error('lock: ' + what + ' failed', e); } };
+  _locking = true;
+  _setLocked(why);
+  step('wipe', clearPHIFromStorage);
+  spToken = null; _apiToken = null;
   clearTimeout(_apiTokenTimer); _apiTokenTimer = null;
-  try { updateAuthUI(false); } catch (e) { console.error('sign-out: auth UI reset failed', e); }
-  try { msalInstance.logoutPopup({ redirectUri: REDIRECT_URI }); }
-  catch (e) {
-    // Local session is already dead, but the Microsoft session is not — say so rather than
-    // letting the user believe they signed out everywhere.
-    console.error('sign-out: logout popup failed', e);
-    try { showToast('Signed out of this app, but the Microsoft sign-out did not complete. Close the browser to finish.', 8000); } catch (e2) {}
-  }
+  step('sign-in state', function(){ updateAuthUI(false); });
+  step('page', function(){
+    if (!wall) return;
+    Array.prototype.slice.call(document.body.children).forEach(function(el){ if (el !== wall && el.tagName !== 'SCRIPT') el.remove(); });
+    document.title = 'Liberty Home Care';
+  });
+}
+var _locking = false;
+function _reloadPage() { try { location.reload(); } catch (e) {} }
+function signOut() {
+  try { aiTrack('UserSignOut'); } catch (e) {}
+  _lockApp('out');   // before anything that can throw
+  var who = null; try { who = _account(); } catch (e) {}
+  // The Microsoft session is separate: if that window is blocked or closed, say so.
+  var unfinished = function(e){
+    console.error('sign-out: Microsoft sign-out did not finish', e);
+    var m = document.getElementById('loginWallMsg');
+    if (m) m.textContent = 'Signed out of this app, but the Microsoft sign-out did not finish. Close the browser to finish.';
+  };
+  try { Promise.resolve(msalInstance.logoutPopup({ account: who || undefined, redirectUri: REDIRECT_URI })).then(_reloadPage, unfinished); }
+  catch (e) { unfinished(e); }
 }
 function updateAuthUI(on) {
   applyInvoiceAdminVisibility();
@@ -10113,7 +10143,7 @@ function updateAuthUI(on) {
     clearTimeout(_sessionTimer); clearTimeout(_sessionWarnTimer);
     clearPHIFromStorage();
     if (wall) wall.style.display = 'flex';
-    if (wallMsg) wallMsg.textContent = 'Sign in with your Microsoft account to access client data.';
+    if (wallMsg) wallMsg.textContent = _lockedWhy()==='idle' ? 'Locked after 45 minutes without activity. Sign in again to continue.' : 'Sign in with your Microsoft account to access client data.';
     if (wallBtn) wallBtn.style.display = 'block';
   }
   var b = document.getElementById('authBtn'), s = document.getElementById('authStatus');
@@ -11297,6 +11327,7 @@ function saveCaregiverAPI(id, cg, quiet) {
         cg._rowVersion = result.row_version; cg._base = _rosterBaseOf(full);
         var cgs = getCaregivers(); if (cgs[id]) { cgs[id]._rowVersion = result.row_version; cgs[id]._base = cg._base; saveCaregiversLS(cgs); }
       }
+      if (result && result.links_revoked) showToast('The email or date of birth changed, so '+(result.links_revoked===1?'the open signing link was':result.links_revoked+' open signing links were')+' cancelled. Send a new one from Documents.', 9000);
       if (result && result._rebased) _rosterReloadSoon(loadCaregiversAPI);
       // The server now holds this SSN: drop it from memory so later saves don't send it again.
       if (body.ssn) {
@@ -12960,7 +12991,7 @@ document.addEventListener('keydown',function(e){
   }
 });
 window.addEventListener('beforeunload',function(e){
-  if(_hasUnsavedWork()){e.preventDefault();e.returnValue='';}
+  if(!_locking&&_hasUnsavedWork()){e.preventDefault();e.returnValue='';}
 });
 // HIPAA: wipe cached PHI (lhca_* and in-memory SSN/signature caches) on a real unload, so the roster
 // doesn't sit in the browser after the session. Hash navigation doesn't fire pagehide; skip bfcache.
@@ -12973,30 +13004,50 @@ window.addEventListener('pagehide',function(e){
 var SESSION_TIMEOUT_MS  = 45 * 60 * 1000; // sign out after 45 min idle
 var SESSION_WARN_MS     = 43 * 60 * 1000; // warn at 43 min
 var _sessionTimer, _sessionWarnTimer;
+// Last activity in any tab of this browser: work in one tab keeps the others open.
+var _activeAt=0;
+function _idleFor(){
+  var t=0; try{t=Number(localStorage.getItem('lhca_active'))||0;}catch(e){}
+  t=Math.min(Math.max(t,_activeAt),Date.now());
+  return t?Date.now()-t:0;
+}
+function _signedIn(){ return !!(spToken||_apiToken); }
 
 function resetSessionTimer(){
+  if(!_signedIn())return;   // client data opens with either token, so either one starts the clock
+  _activeAt=Date.now();
+  try{localStorage.setItem('lhca_active',String(_activeAt));}catch(e){}
+  _armSessionTimer();
+}
+function _armSessionTimer(){
   clearTimeout(_sessionTimer);
   clearTimeout(_sessionWarnTimer);
-  if(!spToken) return; // only enforce when signed in
-  _sessionWarnTimer = setTimeout(function(){
-    showToast('Warning: Session expiring in 2 minutes due to inactivity. Click anywhere to stay signed in.', 9000);
-  }, SESSION_WARN_MS);
-  _sessionTimer = setTimeout(function(){
-    aiTrack('SessionTimeout',{reason:'inactivity'});
-    clearPHIFromStorage();
-    spToken = null;
-    // Kill the API bearer token AND stop its auto-refresh, otherwise the pending
-    // refresh timer silently re-acquires it and the "sign-out" isn't real.
-    _apiToken = null;
-    clearTimeout(_apiTokenTimer); _apiTokenTimer = null;
-    updateAuthUI(false);
-    showToast('Signed out automatically due to inactivity.', 5000);
-  }, SESSION_TIMEOUT_MS);
+  var idle=_idleFor();
+  if(idle<SESSION_WARN_MS)_sessionWarnTimer=setTimeout(function(){
+    if(_signedIn()&&_idleFor()>=SESSION_WARN_MS-1000)showToast('Warning: Session expiring in 2 minutes due to inactivity. Click anywhere to stay signed in.', 9000);
+  },SESSION_WARN_MS-idle);
+  _sessionTimer=setTimeout(_checkIdle,Math.max(0,SESSION_TIMEOUT_MS-idle));
+}
+// Locks when the time is really up. Returns true if it did. Another tab may have been in use; a computer
+// that slept stopped the timer but not the clock.
+function _checkIdle(){
+  if(!_signedIn())return false;
+  if(_idleFor()<SESSION_TIMEOUT_MS-1000){ _armSessionTimer(); return false; }
+  aiTrack('SessionTimeout',{reason:'inactivity'});
+  _lockApp('idle');
+  _reloadPage();
+  return true;
 }
 // Restart the timer on GENUINE interaction only: cursor drift or an animated element must not keep an
-// unattended session alive.
+// unattended session alive. The first click after a sleep locks instead of extending.
 ['mousedown','keydown','touchstart','click'].forEach(function(ev){
-  document.addEventListener(ev, resetSessionTimer, {passive:true});
+  document.addEventListener(ev, function(){ if(!_checkIdle())resetSessionTimer(); }, {passive:true,capture:true});
+});
+document.addEventListener('visibilitychange',function(){ if(!document.hidden)_checkIdle(); });
+window.addEventListener('focus',function(){ _checkIdle(); });
+// A lock or sign-out in one tab ends the others.
+window.addEventListener('storage',function(e){
+  if(e&&e.key==='lhca_locked'&&e.newValue&&_signedIn()){ _lockApp(e.newValue); _reloadPage(); }
 });
 
 //  INIT
@@ -15829,6 +15880,7 @@ async function _asstSend(text){
   _asstMessages.push({role:'user',content:text});
   _asstRenderMsg('user',text);
   _asstBusy=true; _asstSetTyping(true);
+  var gen=_authGen;   // after a lock or sign-out nothing more is asked, kept or shown
   try{
     var guard=0, answered=false;
     while(guard++<6){
@@ -15836,6 +15888,7 @@ async function _asstSend(text){
         body:JSON.stringify({messages:_asstMessages,context:_asstContext()})});
       if(!resp.ok){ var je=await resp.json().catch(function(){return{};}); throw new Error(je.error||('HTTP '+resp.status)); }
       var msg=(await resp.json()).message;
+      if(gen!==_authGen)return;
       _asstMessages.push(msg);
       if(msg.tool_calls&&msg.tool_calls.length){
         if(msg.content)_asstRenderMsg('assistant',msg.content);
@@ -15843,6 +15896,7 @@ async function _asstSend(text){
           var tc=msg.tool_calls[i], a={}; try{a=JSON.parse(tc.function.arguments||'{}');}catch(e){a={};}
           _asstToolNote(tc.function.name,a);
           var result=await _asstRunTool(tc.function.name,a);
+          if(gen!==_authGen)return;
           _asstMessages.push({role:'tool',tool_call_id:tc.id,name:tc.function.name,content:JSON.stringify(result)});
         }
         continue;
@@ -15854,7 +15908,7 @@ async function _asstSend(text){
     // The loop can hit its turn limit while the model is still calling tools — say so rather than
     // leaving the user staring at a typing indicator that resolved into nothing.
     if(!answered)_asstRenderMsg('assistant','I ran several steps but didn’t reach a final answer. Try asking for one thing at a time, or narrowing the question.');
-  }catch(e){ _asstRenderMsg('assistant','⚠️ '+((e&&e.message)||e)); }
+  }catch(e){ if(gen===_authGen)_asstRenderMsg('assistant','⚠️ '+((e&&e.message)||e)); }
   finally{ _asstBusy=false; _asstSetTyping(false); }
 }
 

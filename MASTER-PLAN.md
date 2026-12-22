@@ -218,7 +218,9 @@ migration is verified; it is a temporary limit, not a business rule.
 - 9.5 🔨 Backup and restore: both backups hold the dated notes and say when something could not be read; a
   restore matches people only on proof, can add a separate same-name client, never changes a record that is
   here, and reports every failure to the owner; the weekly backup is the owner's only.
-- 9.6 Screen lock and signing.
+- 9.6 🔨 Screen lock and signing: an idle screen locks fully, survives a reload and needs a new sign-in; one
+  Microsoft account for everything; a signing link follows the caregiver on file, one at a time, and names no
+  one before the date of birth is right.
 - 9.7 Tasks, history accuracy and smaller items.
 
 ## Risks raised during the work

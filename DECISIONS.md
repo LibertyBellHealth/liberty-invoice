@@ -476,3 +476,18 @@ Its status is left out: sending an invoice changes that, and is no one else's ed
 Release 9.4, 2026-12. A new client carries a key made and stored here before the request. A retry after a
 lost answer sends the same key and gets the first row back, so one person is never two. Restoring a client
 someone deleted works the same way and sends the whole record; the old look-up by name is gone.
+
+## screen-lock
+
+Release 9.6, 2026-12. After 45 minutes without a click or key in any tab, the app locks: its data and its
+whole page are removed, and `lhca_locked` stays in the browser so a reload cannot reopen it. Microsoft must
+then ask for the password again (`prompt: login`). The clock is read, not only a timer, so a computer that
+slept past the limit locks on waking. A lock or sign-out in one tab ends the others. Every token comes from
+one remembered account (`_account`), never from whichever account is listed first.
+
+## signing-links
+
+Release 9.6, 2026-12. A signing link goes to the caregiver as they are on file; the server reads the name,
+address and birth date itself and allows one live link per caregiver and document. Correcting the address or
+birth date cancels open links. Before the birth date is right the page names no one and no document. The page
+cannot see whether a document inside its frame was read, so the signer says so, and can open it in a new tab.
