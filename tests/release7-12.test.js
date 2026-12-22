@@ -279,7 +279,7 @@ test('the monthly send attaches each twin\'s own invoice under a distinct file n
 
 test('the send preview and Send All carry each twin\'s key', () => {
   const { w } = app();
-  const target = w.document.createElement('div');
+  const target = w.document.createElement('div'); stub(w, 'validateInvoiceForSend', () => []);
   w._previewMonthlyInvoicesRender(P, target, true);
   const btn = Array.from(target.querySelectorAll('button')).find((b) => /sendMonthlyEmail/.test(b.getAttribute('onclick') || ''));
   let got = null; stub(w, 'sendMonthlyEmail', (e, n, clients) => { got = clients; });

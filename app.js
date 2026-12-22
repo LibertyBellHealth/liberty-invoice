@@ -2811,7 +2811,8 @@ function renderInvHistory(){
         '</select>'+
         '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();promptInvNote('+idx+')" title="Add or edit a note for this invoice">'+(inv.invoiceNote?'Edit Note':'+ Note')+'</button>'+
         '<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();downloadInvoice('+idx+')" title="Download as PDF">Download</button>'+
-        '<button class="btn btn-danger btn-sm" onclick="event.stopPropagation();deleteInv('+idx+')" title="Delete this invoice">Delete</button>'+
+        // Only a Draft can be deleted; a Submitted or Paid one is part of the billing record.
+        (st==='draft'?'<button class="btn btn-danger btn-sm act-gap" onclick="event.stopPropagation();deleteInv('+idx+')" title="Delete this draft">Delete</button>':'')+
       '</div>';
     card.addEventListener('click',function(){loadInvFromHistory(idx);});
     c.appendChild(card);
@@ -5663,7 +5664,7 @@ function renderCgInfoPane(){
 
   var actions=document.createElement('div');actions.style.cssText='margin-top:16px;display:flex;gap:8px;';
   actions.innerHTML='<button class="btn btn-primary" id="cgSaveInfoBtn" onclick="saveCgInfoPane()">Save Changes</button>'+
-    '<button class="btn btn-danger btn-sm" onclick="deleteCaregiverFromDetail()" style="padding:6px 14px;">Delete Caregiver</button>';
+    '<button class="btn btn-danger btn-sm act-apart" onclick="deleteCaregiverFromDetail()" style="padding:6px 14px;">Delete Caregiver</button>';
   c.appendChild(actions);
   wireCopyableFields('cgInfoContent');
   _formOpened('caregiver',activeCgId,cg);
@@ -5873,7 +5874,7 @@ function showConfirm(message,onConfirm,opts){
   } else {
     okBtn.style.display='';
     okBtn.textContent=opts.okText||'Confirm';
-    okBtn.className='btn '+(opts.danger!==false?'btn-danger':'btn-primary');
+    okBtn.className='btn '+(opts.equal?'btn-secondary':opts.danger!==false?'btn-danger':'btn-primary');   // equal: neither choice is suggested
   }
   cancelBtn.textContent=opts.cancelText||'Cancel';
   // Optional third button (e.g., 'Send Anyway')
@@ -12932,7 +12933,7 @@ function renderCwInfoPane(){
 
   var actions=document.createElement('div');actions.style.cssText='margin-top:16px;display:flex;gap:8px;';
   actions.innerHTML='<button class="btn btn-primary" id="cwSaveInfoBtn" onclick="saveCwInfoPane()">Save Changes</button>'+
-    '<button class="btn btn-danger btn-sm" onclick="deleteCaseworkerFromDetail()" style="padding:6px 14px;">Delete Caseworker</button>';
+    '<button class="btn btn-danger btn-sm act-apart" onclick="deleteCaseworkerFromDetail()" style="padding:6px 14px;">Delete Caseworker</button>';
   c.appendChild(actions);
   _formOpened('caseworker',activeCwId,cw);
 }
@@ -13968,6 +13969,7 @@ function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
   var d=inv.data||{};
   if(inv._refused)issues.push('This invoice has changes the server refused. Open the client and save it to settle them first.');
   else if(inv._conflict)issues.push('Someone else changed this invoice. Open the client and choose which version to keep first.');
+  if(inv.sendState==='sending'||inv.sendState==='uncertain')issues.push('Its last send was not confirmed. Check Outlook’s Sent Items, then settle it at the top of this page.');
   if(!prof.medicaidId)issues.push('Missing Medicaid ID');
   // The PDF prints the ID saved on the invoice, so it has to be this client's.
   else if(_idKey(d.medicaidId)&&_idKey(d.medicaidId)!==_idKey(prof.medicaidId))
@@ -13979,7 +13981,7 @@ function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
   if(!cwRec||!cwRec.email)issues.push('Caseworker has no email');
   if(!prof.worker&&!prof.caseworkerId)issues.push('No caseworker assigned');
   else if(!cwRec||!cwRec.name)
-    issues.push('Assigned caseworker "'+(prof.worker||prof.caseworkerId)+'" no longer exists — reassign this client, or Send All will skip it silently.');
+    issues.push('Assigned caseworker "'+(prof.worker||prof.caseworkerId)+'" no longer exists — reassign this client. Nothing is sent for them until then.');
   // Total Time HH must be present
   if(!d.svcHH||String(d.svcHH).trim()===''){
     var hasTask=d.tasks&&d.tasks.svc&&d.tasks.svc.some(function(r){return r&&r.some(function(c){return c;});});
@@ -14045,118 +14047,67 @@ function previewMonthlyInvoices(){
   ]).catch(function(e){console.warn('Fresh fetch failed, using LS cache:',e);});
   freshFetch.then(function(){_previewMonthlyInvoicesRender(period);});
 }
-function _previewMonthlyInvoicesRender(period,target,invoicedOnly){
-  target=target||document.getElementById('monthlyInvResults');
-  var profiles=getClients();   // by key: namesakes are separate clients in the send
-  var cws=getCaseworkers();
-  // Group ALL active clients by worker name
-  var groups={};
+// One group per caseworker for the month, by caseworker name. The Send tab and Send All both use it, so the page
+// and the emails agree. Each client's state: ready, blocked, sent or missing.
+function _sendGroups(period){
+  var profiles=getClients(), cws=getCaseworkers(), groups={};   // by key: namesakes are separate clients
   Object.keys(profiles).sort(_byClientName).forEach(function(key){
     var prof=profiles[key], name=clientNameOf(key);
     if(!isInvoiceableStatus(prof))return;   // In Progress / Lost / Terminated are never invoiced
-    if(isCarrierClient(prof))return;   // managed-care clients are billed by the carrier — never invoiced here
-    // Skip clients whose service started AFTER this billing period
+    if(isCarrierClient(prof))return;   // managed-care clients are billed by the carrier
     if(!clientWasActiveInPeriod(prof,period))return;
-    // Resolve the caseworker identity. Prefer caseworkerId; fall back to fuzzy name match.
     var rawWorker=(prof.worker||'').trim();
     var cwRec=cws.find(function(c){return c.id&&prof.caseworkerId&&String(c.id)===String(prof.caseworkerId);})||
-              cws.find(function(c){return (c.name||'').trim().toLowerCase()===rawWorker.toLowerCase()&&rawWorker;})||
-              {};
-    // Group key: stable caseworker ID if known, else normalized name. Display name comes from the caseworker record so typo'd `prof.worker` strings still merge.
-    var groupKey=cwRec.id?'cw:'+cwRec.id:(rawWorker?'nm:'+rawWorker.toLowerCase():'(No Worker Assigned)');
-    var displayName=(cwRec.name||rawWorker||'(No Worker Assigned)').trim();
-    var inv=_findInv(prof.invoices,period);
-    if(invoicedOnly&&!inv)return;   // the Billing page lists those on its Generate tab
-    if(!groups[groupKey])groups[groupKey]={clients:[],cwName:displayName,cwRec:cwRec,email:cwRec.email||''};
-    var issues=validateInvoiceForSend(name,prof,inv,cwRec);
-    groups[groupKey].clients.push({key:key,name:name,prof:prof,inv:inv,issues:issues});
+              cws.find(function(c){return (c.name||'').trim().toLowerCase()===rawWorker.toLowerCase()&&rawWorker;})||{};
+    // The caseworker's id if known, else the name typed on the client.
+    var gk=cwRec.id?'cw:'+cwRec.id:(rawWorker?'nm:'+rawWorker.toLowerCase():'(No Worker Assigned)');
+    if(!groups[gk])groups[gk]={cwName:(cwRec.name||rawWorker||'(No Worker Assigned)').trim(),cwRec:cwRec,email:cwRec.email||'',clients:[]};
+    var inv=_findInv(prof.invoices,period), st=inv?(inv.status||'draft'):'none', issues=validateInvoiceForSend(name,prof,inv,cwRec);
+    groups[gk].clients.push({key:key,name:name,medicaidId:prof.medicaidId||'',inv:inv,invStatus:st,hasIssues:issues.length>0,issues:issues,
+      dollars:inv?_billDollars(inv):null,state:st==='none'?'missing':(st==='submitted'||st==='paid')?'sent':issues.length?'blocked':'ready'});
   });
-  var groupKeys=Object.keys(groups).sort(function(a,b){return (groups[a].cwName||'').localeCompare(groups[b].cwName||'');});
-  if(!groupKeys.length){
-    target.innerHTML='<div style="color:#5B5B5B;font-size:13px;text-align:center;padding:20px;">'+(invoicedOnly?'No invoices for '+esc(period)+' yet. Generate them on the Generate tab.':'No active clients found.')+'</div>';
+  return Object.keys(groups).map(function(k){return groups[k];}).sort(function(a,b){return a.cwName.localeCompare(b.cwName);});
+}
+function _sum(list){ return _money(list.reduce(function(s,c){return s+(c.dollars||0);},0)); }
+function _plural(n,one){ return n+' '+one+(n===1?'':'s'); }
+// Who gets what, for the question asked before any email goes out.
+function _sendLines(email,name,ready){
+  return name+' ('+email+')\n'+ready.map(function(c){return '   • '+c.name+(c.medicaidId?', ID '+c.medicaidId:'')+(c.dollars!=null?': '+_money(c.dollars):'');}).join('\n');
+}
+function _previewMonthlyInvoicesRender(period,target,invoicedOnly){
+  target=target||document.getElementById('monthlyInvResults');
+  var groups=_sendGroups(period), all={ready:[],blocked:[],sent:[],missing:[]};
+  groups.forEach(function(g){ g.clients.forEach(function(c){ c.g=g; all[c.state].push(c); }); });
+  if(!groups.length||(invoicedOnly&&all.missing.length===groups.reduce(function(n,g){return n+g.clients.length;},0))){
+    target.innerHTML='<div class="bill-empty">'+(invoicedOnly?'No invoices for '+esc(period)+' yet. Generate them on the Generate tab.':'No active clients found.')+'</div>';
     return;
   }
-  // Pre-compute global "send all" eligibility
-  var totalReady=0,totalIssues=0,totalSent=0,totalEmpty=0,totalCaseworkersSendable=0;
-  groupKeys.forEach(function(gk){
-    var g=groups[gk];if(!g.email)return;
-    var ready=g.clients.filter(function(c){return c.inv && c.inv.status!=='submitted' && c.inv.status!=='paid' && (!c.issues||c.issues.length===0);}).length;
-    var iss=g.clients.filter(function(c){return c.inv && c.inv.status!=='submitted' && c.inv.status!=='paid' && c.issues && c.issues.length;}).length;
-    var sent=g.clients.filter(function(c){return c.inv && (c.inv.status==='submitted'||c.inv.status==='paid');}).length;
-    var none=g.clients.filter(function(c){return !c.inv;}).length;
-    totalReady+=ready;totalIssues+=iss;totalSent+=sent;totalEmpty+=none;
-    if(ready>0)totalCaseworkersSendable++;
+  var out=groups.filter(function(g){return g.clients.some(function(c){return c.state==='ready';});});
+  var head=function(t,n,sub){return '<h3 class="send-h">'+esc(t)+' <span>'+n+'</span></h3>'+(sub?'<div class="bill-hint">'+esc(sub)+'</div>':'');};
+  var who=function(c){return _billClientCell(c.key);};
+  var html='<div class="send-sum"><div><b>'+_plural(out.length,'email')+' to send</b> · '+_plural(all.ready.length,'invoice')+' · '+_sum(all.ready)+
+      (all.blocked.length?' <span class="bill-warn">· '+all.blocked.length+' blocked</span>':'')+(all.sent.length?' · '+all.sent.length+' already sent':'')+
+      (!invoicedOnly&&all.missing.length?' · '+all.missing.length+' missing':'')+'</div>'+
+    (out.length>1?'<button class="btn btn-primary" id="sendAllCwBtn" onclick="sendAllCaseworkerEmails(\''+escJsAttr(period)+'\')">Review '+out.length+' emails</button>':'')+'</div>';
+  html+=head('Going out',all.ready.length,all.ready.length?'':'Nothing is ready to send for '+period+'.');
+  out.forEach(function(g){
+    var ready=g.clients.filter(function(c){return c.state==='ready';});
+    var pass=g.clients.filter(function(c){return !invoicedOnly||c.inv;}).map(function(c){return {key:c.key,name:c.name,medicaidId:c.medicaidId,invStatus:c.invStatus,hasIssues:c.hasIssues,issues:c.issues,dollars:c.dollars};});
+    html+='<div class="cw-email-card"><div class="cw-email-hdr"><div style="flex:1;min-width:160px;"><div class="cw-email-name">'+esc(g.cwName)+'</div><div class="bill-hint">'+esc(g.email)+'</div></div>'+
+      '<button class="btn btn-secondary btn-sm" onclick=\'sendMonthlyEmail('+esc(JSON.stringify(g.email))+','+esc(JSON.stringify(g.cwName))+','+esc(JSON.stringify(pass))+','+esc(JSON.stringify(period))+')\'>Review email ('+_plural(ready.length,'invoice')+')</button></div>'+
+      ready.map(function(c){
+        return '<div class="send-row"><div class="send-who">'+who(c)+'</div><div class="send-amt">'+_billHM(_billHours(c.inv))+' hours</div><div class="send-amt"><b>'+_billAmount(c.inv)+'</b></div>'+
+          '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(c.key)+'\',\''+escJsAttr(period)+'\')">Preview</button></div>';
+      }).join('')+'</div>';
   });
-  // Count eligible auto-gen clients (active, missing invoice for period, have prior invoice)
-  var eligibleAutoGen=findClientsEligibleForAutoGen(period).length;
-  var html='<div style="font-size:12px;color:#5B5B5B;margin-bottom:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">'+
-    '<span><b>'+groupKeys.length+'</b> caseworker group'+(groupKeys.length!==1?'s':'')+' for billing period <b>'+esc(period)+'</b></span>'+
-    '<span style="color:#166534;">✓ '+totalReady+' ready</span>'+
-    (totalIssues?'<span style="color:#92400E;">⚠ '+totalIssues+' issues</span>':'')+
-    (totalSent?'<span style="color:#55232C;">✓ '+totalSent+' already sent</span>':'')+
-    (totalEmpty?'<span style="color:#888;">— '+totalEmpty+' missing</span>':'')+
-    '<div style="margin-left:auto;display:flex;gap:8px;">'+
-      (eligibleAutoGen>0?'<button class="btn btn-secondary btn-sm" onclick="autoGenerateMonthlyInvoices(\''+escJsAttr(period)+'\')" style="white-space:nowrap;" title="Copy each missing client\'s last invoice into '+esc(period)+' with day-shifted patterns">🔄 Auto-Generate '+eligibleAutoGen+'</button>':'')+
-      (totalCaseworkersSendable>1?'<button class="btn btn-primary btn-sm" id="sendAllCwBtn" onclick="sendAllCaseworkerEmails(\''+escJsAttr(period)+'\')" style="white-space:nowrap;">Send All ('+totalCaseworkersSendable+' caseworkers)</button>':'')+
-    '</div>'+
-  '</div>';
-  groupKeys.forEach(function(gk){
-    var g=groups[gk];
-    var wname=g.cwName||gk;
-    var email=g.email||'';
-    var hasInv=g.clients.filter(function(c){return c.inv;}).length;
-    var missingInv=g.clients.length-hasInv;
-    html+='<div class="cw-email-card">';
-    html+='<div class="cw-email-hdr">';
-    html+='<div style="width:34px;height:34px;border-radius:50%;background:#FDFDEF;color:#55232C;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">'+
-      esc((wname.split(' ').map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase()||'?'))+
-    '</div>';
-    html+='<div><div class="cw-email-name">'+esc(wname)+'</div>';
-    if(email)html+='<div style="font-size:11px;color:#5B5B5B;">'+esc(email)+'</div>';
-    html+='</div>';
-    html+='<div style="flex:1;"></div>';
-    if(missingInv>0)html+='<span style="font-size:11px;color:#92400E;font-weight:600;margin-right:8px;">'+missingInv+' missing invoice'+(missingInv>1?'s':'')+'</span>';
-    if(email){
-      var clientsJson=JSON.stringify(g.clients.map(function(c){return {key:c.key,name:c.name,medicaidId:c.prof.medicaidId||'',invStatus:c.inv?(c.inv.status||'draft'):'none',hasIssues:(c.issues||[]).length>0,issues:c.issues||[]};}));
-      html+='<button class="btn btn-primary btn-sm" style="white-space:nowrap;" onclick=\'sendMonthlyEmail('+esc(JSON.stringify(email))+','+esc(JSON.stringify(wname))+','+esc(clientsJson)+','+esc(JSON.stringify(period))+')\'>Send Email</button>';
-    } else {
-      html+='<span style="font-size:11px;color:#B91C1C;font-style:italic;margin-right:8px;">No email on file</span>';
-      html+='<button class="btn btn-secondary btn-sm" onclick="closeMonthlyInvModal();navCaseworkers()">Add Email</button>';
-    }
-    html+='</div>';
-    html+='<div class="cw-client-list">';
-    g.clients.forEach(function(c){
-      var st=c.inv?(c.inv.status||'draft'):'none';
-      var stColor=st==='paid'?'#166534':st==='submitted'?'#55232C':st==='none'?'#B91C1C':'#888';
-      var stLabel=st==='none'?'No invoice':st.charAt(0).toUpperCase()+st.slice(1);
-      var hasIssues=c.issues&&c.issues.length>0;
-      var issueTitle=hasIssues?c.issues.join('\n• '):'';
-      html+='<div class="cw-client-row" style="display:flex;align-items:center;gap:6px;">';
-      // Warning indicator if validation issues
-      if(hasIssues){
-        html+='<span title="• '+esc(issueTitle)+'" style="color:#92400E;font-size:14px;cursor:help;flex-shrink:0;" aria-label="Has issues">⚠</span>';
-      } else if(c.inv){
-        html+='<span title="Looks complete" style="color:#166534;font-size:13px;flex-shrink:0;">✓</span>';
-      } else {
-        html+='<span style="display:inline-block;width:14px;flex-shrink:0;"></span>';
-      }
-      html+='<span style="flex:1;font-weight:500;color:#222222;">'+esc(c.name)+'</span>'+
-        (c.prof.medicaidId?'<span style="color:#5B5B5B;font-size:11px;margin-right:6px;">ID: '+esc(c.prof.medicaidId)+'</span>':'');
-      // Preview button (only if invoice exists)
-      if(c.inv){
-        html+='<button class="btn btn-secondary btn-sm" style="font-size:10px;padding:2px 8px;margin-right:6px;" onclick=\'previewClientInvoice('+esc(JSON.stringify(c.key))+','+esc(JSON.stringify(period))+')\'>Preview</button>';
-      }
-      html+='<span style="font-size:11px;font-weight:600;color:'+stColor+';min-width:80px;text-align:right;">'+esc(stLabel)+'</span>';
-      html+='</div>';
-      // Issues detail line below row when present
-      if(hasIssues){
-        html+='<div style="font-size:10px;color:#92400E;padding:2px 22px 4px;line-height:1.4;">'+
-          c.issues.map(function(s){return '• '+esc(s);}).join('<br>')+'</div>';
-      }
-    });
-    html+='</div>';
-    html+='</div>';
-  });
+  if(all.blocked.length)html+=head('Blocked',all.blocked.length,'These stay behind until the problem is fixed.')+_billTable(['Client','Caseworker','What is wrong',''],all.blocked.map(function(c){
+    return '<tr><td>'+who(c)+'</td><td>'+esc(c.g.cwRec.name||'—')+'</td><td class="bill-why">'+_leadIssues(c.issues).map(function(t){return '<div class="bill-issue">'+esc(t)+'</div>';}).join('')+'</td><td class="bill-actions">'+_billFixBtn(c.key,period,c.issues,c.g.cwRec)+'</td></tr>';
+  }),'');
+  if(all.sent.length)html+=head('Already sent',all.sent.length,'Not included. These are not sent again from here.')+_billTable(['Client','Caseworker','Amount','Status',''],all.sent.map(function(c){
+    return '<tr><td>'+who(c)+'</td><td>'+esc(c.g.cwName)+'</td><td>'+_billAmount(c.inv)+'</td><td>'+_billBadge(c.invStatus)+'</td><td class="bill-actions">'+
+      '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(c.key)+'\',\''+escJsAttr(period)+'\',true)">View</button></td></tr>';
+  }),'');
+  if(!invoicedOnly&&all.missing.length)html+=head('No invoice yet',all.missing.length)+_billTable(['Client','Caseworker'],all.missing.map(function(c){return '<tr><td>'+who(c)+'</td><td>'+esc(c.g.cwName)+'</td></tr>';}),'');
   target.innerHTML=html;
 }
 // ── MDHHS Billing page (owner only) ── Generate → Review → Send → Payments, on the same functions as
@@ -14211,10 +14162,29 @@ function _billedMins(d){
   return grand!=null?grand:(svc==null&&cplx==null?null:(svc||0)+(cplx||0));
 }
 function _billHours(inv){ inv=_billedInv(inv); var m=_billedMins(inv&&inv.data); return m==null?null:m/60; }
-function _billAmount(inv){
-  inv=_billedInv(inv); var h=_billHours(inv); if(h==null)return '—';
+function _money(n){ return '$'+n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,','); }
+function _billDollars(inv){
+  inv=_billedInv(inv); var h=_billHours(inv); if(h==null)return null;
   var d=(inv&&inv.data)||{}, r=parseFloat(String(d.hourlyRate!=null&&String(d.hourlyRate).trim()!==''?d.hourlyRate:stateRate()).replace(/[^0-9.]/g,''));
-  return isNaN(r)?'—':'$'+(h*r).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',');
+  return isNaN(r)?null:+(h*r).toFixed(2);
+}
+function _billAmount(inv){ var n=_billDollars(inv); return n==null?'—':_money(n); }
+function _monthShort(period){
+  var p=_periodNorm(period); return p?['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+p.slice(0,2)-1]+' '+p.slice(3):String(period||'');
+}
+// What to show for an invoice that can't go out: the cause first, without the messages that only follow from it.
+function _leadIssues(issues){
+  var noCw=issues.filter(function(t){return /^No caseworker assigned|no longer exists/.test(t);});
+  return noCw.length?noCw.concat(issues.filter(function(t){return noCw.indexOf(t)<0&&!/^Caseworker has no /.test(t);})):issues;
+}
+// The button that opens the place where the first problem is fixed.
+function _billFixBtn(key,period,issues,cw){
+  var t=_leadIssues(issues)[0]||'', k=escJsAttr(key), b=function(label,js){return '<button class="btn btn-secondary btn-sm" onclick="'+js+'">'+label+'</button>';};
+  if(/^No caseworker assigned|no longer exists/.test(t))return b('Assign caseworker',"navDetail('"+k+"','info')");
+  if(/^Caseworker /.test(t)&&cw&&cw.id)return b('Open caseworker',"openCwDetail('"+escJsAttr(String(cw.id))+"')");
+  if(/Authorization tab|^No DHS-1210|^No approval on file|^Billed time/.test(t))return b('Open authorization',"navDetail('"+k+"','auth')");
+  if(/^Missing Medicaid ID/.test(t))return b('Open profile',"navDetail('"+k+"','info')");
+  return /last send was not confirmed/.test(t)?'':b('Open invoice',"billingOpenInvoice('"+k+"','"+escJsAttr(period)+"')");
 }
 function _billHM(h){if(h==null)return '—';var t=Math.round(h*60);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');}
 function _billBadge(st){st=st||'draft';return '<span class="inv-badge st-'+esc(st)+'">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+'</span>';}
@@ -14304,6 +14274,7 @@ function renderBillingPage(fresh){
   var period=_billPeriod||defaultGenInvPeriod(), rows=_billingRows(period);
   var missing=rows.filter(function(r){return !r.inv;}), drafts=rows.filter(function(r){return r.inv&&(r.inv.status||'draft')==='draft';});
   var sent=rows.filter(function(r){return r.inv&&(r.inv.status==='submitted'||r.inv.status==='paid');});
+  var _ready=missing.filter(function(r){return r.canGen;}).length, _needs=missing.length-_ready;
   function card(tab,n,label,sub,tone){
     return '<button type="button" class="dash-big'+(n>0&&tone?' dash-'+tone:'')+'" onclick="setBillingTab(\''+tab+'\')">'+
       '<span class="dash-l">'+esc(label)+'</span><span class="dash-n">'+n+'</span><span class="dash-s">'+esc(sub)+'</span></button>';
@@ -14314,7 +14285,7 @@ function renderBillingPage(fresh){
       'oninput="onMonthlyPeriodInput(this)" onchange="setBillingPeriod(this)" onkeydown="if(event.key===\'Enter\')this.blur()"></label></div>'+
     '<div class="dash-cards">'+
       card('generate',rows.length,'Clients to bill','Active MDHHS in '+period)+
-      card('generate',missing.length,'Missing invoices','Not generated yet','warn')+
+      card('generate',missing.length,'Missing invoices',!missing.length?'All made':!_needs?_ready+' ready to generate':!_ready?_needs+(_needs===1?' needs you first':' need you first'):_ready+' ready to generate, '+_needs+(_needs===1?' needs you':' need you'),'warn')+
       card('review',drafts.length,'Drafts to review','Check, then send')+
       card('payments',sent.length,'Sent','Submitted or paid')+
     '</div>'+_billSendChecksHtml()+
@@ -14328,29 +14299,29 @@ function renderBillingPage(fresh){
     var nGen=rows.filter(function(r){return r.canGen;}).length;
     tb.innerHTML='<div class="bill-bar"><span class="bill-hint">Drafts are built from each client’s authorization. Clients with no authorized hours can’t be generated; fix them on their Authorization tab.</span>'+
         (nGen?'<button class="btn btn-primary btn-sm" onclick="autoGenerateMonthlyInvoices(\''+escJsAttr(period)+'\')">Generate '+nGen+' draft'+(nGen>1?'s':'')+'</button>':'')+'</div>'+
-      _billTable(['Client','Authorized / month','Caseworker','Prerequisites','Invoice'],rows.map(function(r){
+      _billTable(['Client','Authorized / month','Caseworker','Status','Invoice'],rows.map(function(r){
         var a=authForPeriod(r.prof,period)||{}, auth=(a.hours||a.minutes)?(a.hours||0)+':'+String(a.minutes||0).padStart(2,'0'):'—';
         var act=r.inv?'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Open</button> '+_billBadge(r.inv.status)
           :r.canGen?'<button class="btn btn-primary btn-sm" onclick="billingGenerateOne(\''+escJsAttr(r.key)+'\')">Generate</button>'
           :r.firstMonth?'<button class="btn btn-primary btn-sm" onclick="billingReviewFirstMonth(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')" title="Choose full month or prorated">Review first month</button>'
-          :'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Create manually</button>';
+          :(/hours|^Approval/.test(r.blocker)?'<button class="btn btn-primary btn-sm" onclick="navDetail(\''+escJsAttr(r.key)+'\',\'auth\')">Open authorization</button> ':'')+'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Create manually</button>';
         return '<tr><td>'+_billClientLink(r.key)+'</td><td>'+esc(auth)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+
-          (r.blocker?_billNote(r.blocker,'warn'):_billNote('Ready','ok'))+'</td><td>'+act+'</td></tr>';
+          (r.inv&&r.inv.status&&r.inv.status!=='draft'?_billNote('Sent'):r.blocker?_billNote(r.blocker,'warn'):r.inv?_billNote('Draft made','ok'):_billNote('Ready to generate','ok'))+'</td><td class="bill-actions bill-left">'+act+'</td></tr>';
       }),'No active MDHHS clients were in service during '+period+'.');
   } else if(_billTab==='review'){
     var odd={}; drafts.forEach(function(r){var v=(r.inv.data||{}).hourlyRate; if(/^The invoice bills/.test(_rateIssue(v,period))){var k=parseFloat(String(v).replace(/[$,\s]/g,'')).toFixed(2);odd[k]=(odd[k]||0)+1;}});
     tb.innerHTML=Object.keys(odd).map(function(k){
       return '<div class="bill-bar"><span class="bill-hint">⚠ '+odd[k]+' draft'+(odd[k]>1?'s bill':' bills')+' $'+k+'/hr; Settings says $'+esc(stateRate())+'.</span>'+
         '<button class="btn btn-secondary btn-sm" onclick="billingAcceptRate(\''+escJsAttr(period)+'\',\''+k+'\')">$'+k+' is right for '+esc(period)+'</button></div>';
-    }).join('')+_billTable(['Client','Caseworker','Hours','Amount','Problems',''],drafts.map(function(r){
+    }).join('')+_billTable(['Client','Caseworker','Hours','Amount','Send status',''],drafts.map(function(r){
       var iss=validateInvoiceForSend(r.name,r.prof,r.inv,r.cw||{});
       return '<tr><td>'+_billClientLink(r.key)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+_billHM(_billHours(r.inv))+'</td><td>'+_billAmount(r.inv)+'</td><td>'+
-        (iss.length?iss.map(function(s){return '<div class="bill-issue">'+esc(s)+'</div>';}).join(''):_billNote('Ready to send','ok'))+'</td><td class="bill-actions">'+
+        (iss.length?_leadIssues(iss).map(function(s){return '<div class="bill-issue">'+esc(s)+'</div>';}).join(''):_billNote('Ready to send','ok'))+'</td><td class="bill-actions">'+(iss.length?_billFixBtn(r.key,period,iss,r.cw).replace(/^.*>Open invoice<.*$/,''):'')+
         '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Preview</button>'+
         '<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Edit</button></td></tr>';
     }),'No drafts for '+period+'. Generate them on the Generate tab.');
   } else if(_billTab==='send'){
-    tb.innerHTML='<div class="bill-bar"><span class="bill-hint">One email per caseworker with all their clients’ invoices attached. Right before sending, each client is checked again against the latest data.</span></div><div id="billSendGroups"></div>';
+    tb.innerHTML='<div class="bill-bar"><span class="bill-hint">One email per caseworker with all their clients’ invoices attached. You see every address and amount before anything goes out, and each client is checked again right before sending.</span></div><div id="billSendGroups"></div>';
     _previewMonthlyInvoicesRender(period,document.getElementById('billSendGroups'),true);
   } else {
     var all=[];
@@ -14361,13 +14332,16 @@ function renderBillingPage(fresh){
         if(i&&(i.status==='submitted'||(i.status==='paid'&&_samePeriod(i.billingPeriod,period))))all.push({key:n,name:clientNameOf(n),inv:i});
       });
     });
-    all.sort(function(a,b){return (a.inv.status===b.inv.status?0:a.inv.status==='submitted'?-1:1)||String(b.inv.billingPeriod).localeCompare(String(a.inv.billingPeriod))||a.name.localeCompare(b.name);});
-    tb.innerHTML='<div class="bill-bar"><span class="bill-hint">Every invoice still waiting for payment (any month), plus those paid for '+esc(period)+'.</span></div>'+
-      _billTable(['Client','Period','Amount','Status',''],all.map(function(x){
-        return '<tr><td>'+_billClientCell(x.key)+'</td><td>'+esc(x.inv.billingPeriod)+'</td><td>'+_billAmount(x.inv)+'</td><td>'+_billBadge(x.inv.status)+(_pendingSent(x.inv)?'<div class="bill-issue">'+esc(_sentNote(x.inv))+'</div>':'')+'</td><td class="bill-actions">'+
+    // Oldest unpaid month first.
+    all.sort(function(a,b){return (_periodNum(a.inv.billingPeriod)||0)-(_periodNum(b.inv.billingPeriod)||0)||a.name.localeCompare(b.name);});
+    var due=all.filter(function(x){return x.inv.status==='submitted';}), paid=all.filter(function(x){return x.inv.status==='paid';});
+    var _payRow=function(x){
+      return '<tr><td>'+_billClientCell(x.key)+'</td><td><b>'+esc(_monthShort(x.inv.billingPeriod))+'</b></td><td>'+_billAmount(x.inv)+'</td><td>'+_billBadge(x.inv.status)+(_pendingSent(x.inv)?'<div class="bill-issue">'+esc(_sentNote(x.inv))+'</div>':'')+'</td><td class="bill-actions">'+
           '<button class="btn btn-secondary btn-sm" onclick="previewClientInvoice(\''+escJsAttr(x.key)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\',true)">View</button>'+
-          (x.inv.status==='submitted'?'<button class="btn btn-primary btn-sm" onclick="billingMarkPaid(\''+escJsAttr(x.key)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\')">Mark paid</button>':'')+'</td></tr>';
-      }),'Nothing is waiting for payment.');
+          (x.inv.status==='submitted'?'<button class="btn btn-primary btn-sm" onclick="billingMarkPaid(\''+escJsAttr(x.key)+'\',\''+escJsAttr(x.inv.billingPeriod)+'\')">Mark '+esc(_monthShort(x.inv.billingPeriod))+' paid</button>':'')+'</td></tr>';
+    }, _payHead=['Client','Period','Amount','Status',''];
+    tb.innerHTML='<h3 class="send-h">Waiting for payment, all months <span>'+due.length+'</span></h3>'+_billTable(_payHead,due.map(_payRow),'Nothing is waiting for payment.')+
+      (paid.length?'<h3 class="send-h">Paid for '+esc(_monthShort(period))+' <span>'+paid.length+'</span></h3>'+_billTable(_payHead,paid.map(_payRow),''):'');
   }
 }
 // Monthly Emails period input: accepts shorthand (0526, 052026, 5/26, etc.)
@@ -14877,12 +14851,12 @@ function createFirstInvoiceFromAuth(forPeriod){
       activeProfileName+'’s first month, '+period+', is partial: '+
         (_startsInsidePeriod(prof,period)&&_ymd(prof.startDate).d===_pro.day?'service starts':'the approval starts')+' on day '+_pro.day+'.\n\n'+
       'How should it be billed?\n\n'+
-      '• Full month — the whole authorized '+_full+' (correct when MDHHS pays the monthly amount regardless of start day)\n'+
-      '• Prorate — '+_part+', for the '+_pro.daysServed+' of '+_pro.daysInMonth+' days actually served\n\n'+
-      'Either way the invoice is created as a Draft you can edit before sending.',
+      '• Prorated: '+_part+', for '+_pro.daysServed+' of '+_pro.daysInMonth+' calendar days (day '+_pro.day+' to the end of the month)\n'+
+      '• Full month: '+_full+', the whole monthly authorization (right when MDHHS pays the monthly amount whatever the start day)\n\n'+
+      'Either way it is a Draft you can edit. No email is sent.',
       function(){ _createFirstInvoice(p,prof,a,period,null,ref); },
-      { title:'Partial first month', okText:'Bill full month', danger:false,
-        extraText:'Prorate to '+_part, onExtra:function(){ _createFirstInvoice(p,prof,a,period,_pro,ref); } }
+      { title:'Partial first month', okText:'Full month, '+_full, equal:true,
+        extraText:'Prorated, '+_part, onExtra:function(){ _createFirstInvoice(p,prof,a,period,_pro,ref); } }
     );
     return;
   }
@@ -15072,42 +15046,17 @@ async function sendAllCaseworkerEmails(period){
     showConfirm('You need to sign in with your Microsoft account to send emails. Click Sign In to be redirected.',function(){signIn();},{title:'Sign In Required',okText:'Sign In',danger:false});
     return;
   }
-  // Build the same groups previewMonthlyInvoices uses
-  var profiles=getClients();var cws=getCaseworkers();   // by key
-  var groups={};
-  Object.keys(profiles).sort(_byClientName).forEach(function(key){
-    var prof=profiles[key], name=clientNameOf(key);
-    if(!isInvoiceableStatus(prof))return;   // In Progress / Lost / Terminated are never invoiced
-    if(isCarrierClient(prof))return;   // managed-care clients are billed by the carrier — never invoiced here
-    if(!clientWasActiveInPeriod(prof,period))return;
-    var rawWorker=(prof.worker||'').trim();
-    var cwRec=cws.find(function(c){return c.id&&prof.caseworkerId&&String(c.id)===String(prof.caseworkerId);})||
-              cws.find(function(c){return (c.name||'').trim().toLowerCase()===rawWorker.toLowerCase()&&rawWorker;})||
-              {};
-    if(!cwRec.email)return; // skip groups with no email
-    var groupKey=cwRec.id?'cw:'+cwRec.id:(rawWorker?'nm:'+rawWorker.toLowerCase():'(No Worker Assigned)');
-    var displayName=(cwRec.name||rawWorker||'(No Worker Assigned)').trim();
-    if(!groups[groupKey])groups[groupKey]={email:cwRec.email,cwName:displayName,clients:[]};
-    var inv=_findInv(prof.invoices,period);
-    var issues=validateInvoiceForSend(name,prof,inv,cwRec);
-    groups[groupKey].clients.push({key:key,name:name,medicaidId:prof.medicaidId||'',invStatus:inv?(inv.status||'draft'):'none',hasIssues:issues.length>0,issues:issues});
-  });
-  // Determine which groups have anything sendable
-  var sendable=[];
-  Object.keys(groups).forEach(function(gk){
-    var g=groups[gk];
-    var ready=g.clients.filter(function(c){return c.invStatus==='draft' && !c.hasIssues;});
-    if(ready.length)sendable.push({wname:g.cwName,group:g,readyCount:ready.length});
-  });
+  // The groups the Send tab shows, less those with nothing ready.
+  var sendable=_sendGroups(period).map(function(g){return {wname:g.cwName,group:g,ready:g.clients.filter(function(c){return c.state==='ready';})};}).filter(function(x){return x.group.email&&x.ready.length;});
   if(!sendable.length){
-    showConfirm('No caseworkers have invoices ready to send for '+period+'. Use the per-caseworker Send Email button to see what\'s missing.',function(){},{title:'Nothing to Send',okText:'OK',danger:false});
+    showConfirm('No caseworkers have invoices ready to send for '+period+'. The Send tab lists what is blocked and why.',function(){},{title:'Nothing to Send',okText:'OK',danger:false});
     return;
   }
-  var totalInvoices=sendable.reduce(function(s,x){return s+x.readyCount;},0);
+  var totalInvoices=sendable.reduce(function(s,x){return s+x.ready.length;},0);
   showConfirm(
-    'Ready to send '+totalInvoices+' invoice'+(totalInvoices>1?'s':'')+' to '+sendable.length+' caseworker'+(sendable.length>1?'s':'')+' for billing period '+period+'.\n\n'+
-    sendable.map(function(x){return '• '+x.wname+' — '+x.readyCount+' invoice'+(x.readyCount>1?'s':'');}).join('\n')+
-    '\n\nThis will send the emails one after another. Continue?',
+    _plural(sendable.length,'email')+' for '+period+', '+_plural(totalInvoices,'invoice')+', '+_sum([].concat.apply([],sendable.map(function(x){return x.ready;})))+' in all:\n\n'+
+    sendable.map(function(x){return _sendLines(x.group.email,x.wname,x.ready);}).join('\n\n')+
+    '\n\nThey go out one after another. An email can’t be taken back.',
     async function(){
       var sentCount=0, failedWorkers=[], unsureWorkers=[], unrecorded=[], stopped=[];
       var BULK_THROTTLE_MS=3000; // 3-sec delay between caseworker sends — avoids burst-send pattern that trips spam filters
@@ -15139,14 +15088,14 @@ async function sendAllCaseworkerEmails(period){
       showToast('✓ Sent batches to '+sentCount+' caseworker'+(sentCount===1?'':'s')+'.',5000);
       var _sum=[];
       if(stopped.length)_sum.push('Stopped because no signature was chosen. Nothing was sent to:\n• '+stopped.join('\n• '));
-      if(failedWorkers.length)_sum.push('NOT sent. Their clients are still Draft; run Send All again, or send them one at a time:\n• '+failedWorkers.join('\n• '));
+      if(failedWorkers.length)_sum.push('NOT sent. Their clients are still Draft; review the emails and send again, or send them one at a time:\n• '+failedWorkers.join('\n• '));
       if(unsureWorkers.length)_sum.push('NOT CONFIRMED. These emails may have gone out, so do not send them again yet. Check Outlook’s Sent Items, then settle each one on the Billing page:\n• '+unsureWorkers.join('\n• '));
       if(unrecorded.length)_sum.push('Emailed, but not recorded as Submitted. Do not send again; use Retry on the red notice:\n• '+unrecorded.join('\n• '));
       if(_sum.length)showAlert(_sum.join('\n\n'),{title:'Some batches need attention',danger:true});
       // Refresh preview
       previewMonthlyInvoices();
     },
-    {title:'Send All Caseworker Emails',okText:'Send All',danger:false}
+    {title:'Send these emails?',okText:'Send '+_plural(sendable.length,'email'),danger:false}
   );
 }
 
@@ -15199,12 +15148,12 @@ async function sendMonthlyEmail(email,workerName,clients,period){
   // Case 3: SOME ready + SOME with issues — push through the ready ones; the others stay queued for follow-up
   if(hasIssues.length>0){
     var problemNames=hasIssues.map(function(c){return c.name+(c.issues&&c.issues.length?' ('+c.issues[0]+')':'');}).join('\n• ');
-    var readyNames=readyToSend.map(function(c){return c.name;}).join('\n• ');
+    var readyNames=readyToSend.map(function(c){return c.name+(c.dollars!=null?': '+_money(c.dollars):'');}).join('\n• ');
     var extraInfo='';
     if(alreadySent.length)extraInfo+='\n\nAlready submitted ('+alreadySent.length+' — will not re-send):\n• '+alreadySent.map(function(c){return c.name;}).join('\n• ');
     if(missingInvoice.length)extraInfo+='\n\nNo invoice yet ('+missingInvoice.length+'):\n• '+missingInvoice.map(function(c){return c.name;}).join('\n• ');
     showConfirm(
-      readyToSend.length+' of '+allWithInvoice.length+' invoices are ready to send to '+workerName+'.\n\n'+
+      readyToSend.length+' of '+allWithInvoice.length+' invoices are ready to send to '+workerName+' ('+email+').\n\n'+
       'Will send ('+readyToSend.length+'):\n• '+readyNames+'\n\n'+
       'Skipping for issues ('+hasIssues.length+'):\n• '+problemNames+
       extraInfo+
@@ -15215,8 +15164,10 @@ async function sendMonthlyEmail(email,workerName,clients,period){
     return;
   }
 
-  // Case 4: all ready, no issues — send straight through
-  sendReadyOnly();
+  // Case 4: all ready
+  showConfirm(_plural(readyToSend.length,'invoice')+' for '+period+', '+_sum(readyToSend)+', in one email to:\n\n'+_sendLines(email,workerName,readyToSend)+
+    (alreadySent.length?'\n\nAlready sent, not included: '+alreadySent.map(function(c){return c.name;}).join(', ')+'.':'')+'\n\nAn email can’t be taken back.',
+    sendReadyOnly,{title:'Send this email?',okText:'Send email',danger:false});
 }
 
 var _monthlyEmailSendInProgress=false;
@@ -15392,7 +15343,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
     if(_pdfFailed.length)return {ok:false,err:'no_pdfs'};
     showAlert(_skippedNoInvoice.length
       ? ('No invoice exists for '+period+' for:\n\n• '+_skippedNoInvoice.join('\n• ')+
-         '\n\nNothing was sent to '+workerName+'. Create the invoices, then run Send All again.')
+         '\n\nNothing was sent to '+workerName+'. Create the invoices, then send again.')
       : 'No PDFs could be generated. Please check the console for errors.');
     return {ok:false,err:_skippedNoInvoice.length?'no_invoice':'no_pdfs'};
   }

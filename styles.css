@@ -1226,6 +1226,28 @@ h2,h3,.section-title{color:var(--text);}
 .bill-ok{color:#166534;}
 .bill-warn{color:#92400E;}
 .bill-issue{font-size:11.5px;color:#92400E;line-height:1.4;}
+#confirmMessage{max-height:60vh;overflow-y:auto;}
+#billTabBody{padding-bottom:84px;}   /* clear of the round assistant button */
+.act-apart{margin-left:auto;}
+.act-gap{margin-left:18px;}
+.send-sum{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:4px 0 14px;padding:12px 16px;background:#fff;border:1px solid var(--card-border,#DDD);border-radius:9px;font-size:14px;}
+.send-h{font-size:15px;font-weight:700;margin:18px 0 6px;color:var(--text);}
+.send-h span{font-weight:600;color:var(--text-muted);margin-left:4px;}
+.send-h + .bill-hint{margin-bottom:8px;}
+.cw-email-card{background:#fff;}
+.send-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px 0;border-top:1px solid #F0F0F0;font-size:13px;}
+.send-who{flex:1;min-width:150px;}
+.send-amt{min-width:84px;text-align:right;font-variant-numeric:tabular-nums;}
+.bill-left{text-align:left;}
+.bill-table .bill-why{white-space:normal;}
+@media(max-width:600px){   /* a row's buttons go on their own line, not off the edge */
+  .bill-table:has(.bill-actions) thead{display:none;}
+  .bill-table:has(.bill-actions) table,.bill-table:has(.bill-actions) tbody{display:block;min-width:0;width:100%;}
+  .bill-table tr:has(.bill-actions){display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:10px 12px;border-bottom:1px solid #F0F0F0;}
+  .bill-table tr:has(.bill-actions) td{padding:0;border:0;}
+  .bill-table tr .bill-actions{flex:1 0 100%;white-space:normal;text-align:left;}
+  .bill-table tr .bill-actions .btn{margin:6px 6px 0 0;}
+}
 .bill-empty{padding:24px;text-align:center;color:var(--text-muted);font-size:13px;background:#fff;border:1px solid var(--card-border,#DDD);border-radius:9px;}
 .bill-checks{margin:0 0 16px;padding:14px 16px;background:#FFF7ED;border:1px solid #F5C99B;border-left:4px solid #C2410C;border-radius:9px;}
 .bill-checks-title{font-weight:700;color:#9A3412;margin-bottom:4px;}

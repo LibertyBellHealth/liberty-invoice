@@ -138,7 +138,7 @@ test('Review first month opens the month Billing is on, not the renewal\'s', asy
   const { w, s } = app(client(auth(40, '01/01/2027', { prior: [DEC16()] }), { invoices: [jan] }));
   stub(w, 'navDetail', (k) => w._setActiveClient(k));
   w.billingReviewFirstMonth(w._clientRef('Ann'), '12/2026');
-  assert.match(s.confirms[0], /12\/2026.*31:00.*16:00/s);
+  assert.match(s.confirms[0], /12\/2026.*Prorated: 16:00.*Full month: 31:00/s);
   s.opt.onExtra(); await tick();
   assert.deepStrictEqual(plain(s.ann().invoices.map((i) => i.billingPeriod)).sort(), ['01/2027', '12/2026']); assert.strictEqual(made(s).svcHH, '16');
 });
