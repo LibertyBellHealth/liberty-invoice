@@ -334,6 +334,11 @@ test('an invoice with no signature on record is left unsigned when there is more
   w.saveSigsLS([{ id: 's1', label: 'T', data: 'data:,1' }, { id: 's2', label: 'P', data: 'data:,2' }]);
   await w.loadInvoiceForCapture('c7', inv, '08/2026'); assert.deepStrictEqual(put, []);
   inv.data.sigId = 's2'; await w.loadInvoiceForCapture('c7', inv, '08/2026'); assert.deepStrictEqual(put, ['s2']);
+  // Signed with the owner's: a staff member's copy says so and prints without it, never with their own.
+  inv.data.sigId = 'owner'; put.length = 0; const said = []; stub(w, 'showToast', (m) => said.push(m)); stub(w, 'isInvoiceAdmin', () => false);
+  await w.loadInvoiceForCapture('c7', inv, '08/2026');
+  assert.deepStrictEqual(put, []); assert.match(said.join(), /no signature on it/); assert.strictEqual(inv.data.sigId, 'owner');
+  w.isInvoiceAdmin = () => true; await assert.rejects(w.loadInvoiceForCapture('c7', inv, '08/2026'), /since been deleted/);
 });
 
 // ── who may sign in (72) ────────────────────────────────────────

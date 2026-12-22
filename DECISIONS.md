@@ -510,3 +510,5 @@ MSA-4676 subjects itself, and the composer refuses one that names somebody. The 
 Release 9.7, 2026-12. An invoice records which signature certified it before its PDF is made, so a reprint shows
 the same one. With one signature on file it is used; with more, the owner is asked once per visit. A missing
 choice is never filled in with the first signature on the list.
+Signatures are private to the account that made them: a staff member's copy of an invoice the owner signed
+prints without the signature and says so.

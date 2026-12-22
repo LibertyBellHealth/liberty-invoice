@@ -9227,6 +9227,12 @@ async function loadInvoiceForCapture(clientName,inv,period){
   var sigs=getSigs();
   // No signature on record and more than one to pick from: left unsigned, never guessed. Sending asks first.
   if(!_d.sigId&&sigs.length>1)sigs=[];
+  // Signatures are private to the account that made them, so staff can't load the owner's. Their copy prints
+  // without it; the owner's never does (and only the owner sends).
+  if(_d.sigId&&!isInvoiceAdmin()&&!sigs.some(function(x){return x&&String(x.id)===String(_d.sigId);})){
+    showToast('This copy has no signature on it: the invoice was signed by the account owner. Ask them for a signed copy.',8000);
+    sigs=[]; _d=Object.assign({},_d,{sigId:''});
+  }
   if(!sigs.length&&_d.sigId)throw new Error('the '+period+' invoice for '+clientName+' was signed with a signature that has since been deleted. Re-sign it on the invoice before sending or downloading it.');
   if(sigs.length){
     // Replay the signature this invoice was certified with.
