@@ -2057,8 +2057,10 @@ function _renewKeys(kind,clientRef){
 }
 function _findRenewalTask(todos,kind,clientRef,open){
   var k=_renewKeys(kind,clientRef), rx=_RENEW_TEXT[kind], clientName=_nameOfRef(clientRef);
-  var t=todos.find(function(x){return x&&(!open||!x.done)&&(x.sourceKey===k.key||x.sourceKey===k.alt);})
-    ||todos.find(function(x){return x&&(!open||!x.done)&&!x.sourceKey&&x.client===clientName&&rx.test(x.text||'');});
+  // Name-keyed and unkeyed (older) tasks only while one client has the name.
+  var uniq=_nameIsUnique(clientRef);
+  var t=todos.find(function(x){return x&&(!open||!x.done)&&(x.sourceKey===k.key||(uniq&&x.sourceKey===k.alt));})
+    ||todos.find(function(x){return x&&(!open||!x.done)&&!x.sourceKey&&uniq&&x.client===clientName&&rx.test(x.text||'');});
   if(t&&t.sourceKey!==k.key&&!t.done){t.sourceKey=k.key;t.recordType='client';t.recordId=k.cid;t._keyed=true;}
   return t||null;
 }
@@ -2076,7 +2078,7 @@ function _syncReassessTask(clientRef, reassessMdy){
     if(typeof saveTaskAPI==='function')saveTaskAPI(existing);
   } else {
     // Already completed for this date: leave it. A new date gets a new task.
-    if(todos.some(function(x){return x&&x.done&&x.text===text&&(x.client===clientName||x.sourceKey===_renewKeys('dhs',clientRef).key);}))return;
+    if(todos.some(function(x){return x&&x.done&&x.text===text&&((x.client===clientName&&_nameIsUnique(clientRef))||x.sourceKey===_renewKeys('dhs',clientRef).key);}))return;
     var k=_renewKeys('dhs',clientRef);
     var nt={id:todoId(),text:text,client:clientName,due:dueYmd,note:'Auto-added from the DHS-1210 authorization. Review services with the client + provider.',done:false,kind:'dhs-reassess',
       category:'authorization',recordType:'client',recordId:k.cid,sourceKey:k.key,created:new Date().toLocaleString()};
@@ -3819,9 +3821,11 @@ function emailDocToCaseworker(index){
 // names the client to log the send under; the Assistant may email for a client that isn't open.
 function _openDocEmailModal(d, to, subject, body, opts){
   opts=opts||{};
-  var _auditClient=opts.auditClient||activeProfileName;
-  // The open client's id, taken now: the send is logged against this person even if renamed meanwhile.
-  var _auditCid=opts.auditClient?null:_clientIdFor(_curRef());
+  // The client's key (the open one unless given), taken now: the send is logged against this person,
+  // by id, even if renamed meanwhile.
+  var _auditRef=opts.auditClient||_curRef();
+  var _auditClient=_nameOfRef(_auditRef)||opts.auditClient||activeProfileName;
+  var _auditCid=_clientIdFor(_auditRef);
   var _lbl=d?(d.displayName||d.name||'document'):'email';
   var ov=document.createElement('div');ov.className='modal-overlay open';
   ov.innerHTML='<div class="modal-box" style="max-width:520px;">'+
@@ -5563,17 +5567,18 @@ function _revealClientSsnField(inp,name){
 }
 // Every client's full SSN, for a FULL backup or export only. An SSN edited this session wins.
 async function _fetchClientSsnsForBackup(){
-  var out={}, failed=[], p=getProfiles(), m=getIdMap();
-  var names=Object.keys(p);
-  for(var i=0;i<names.length;i++){
-    var nm=names[i], c=p[nm]; if(!c)continue;
-    if(c.ssn){ out[nm]=c.ssn; continue; }
+  // By store key, like the backup's clients; failures are listed by name.
+  var out={}, failed=[], p=getClients();
+  var keys=Object.keys(p);
+  for(var i=0;i<keys.length;i++){
+    var k=keys[i], c=p[k], nm=clientNameOf(k)||k; if(!c)continue;
+    if(c.ssn){ out[k]=c.ssn; continue; }
     if(!c.ssnLast4)continue;                       // none stored
-    var id=c._dbId||m[nm]; if(!id){ failed.push(nm); continue; }
+    var id=c._dbId||_clientIdFor(k); if(!id){ failed.push(nm); continue; }
     try{
       var r=await fetch(API_BASE+'/homecare-clients/'+encodeURIComponent(id)+'/ssn',{headers:apiHeaders()});
       var d=r.ok?await r.json():null;
-      if(d&&typeof d.ssn==='string'&&d.ssn) out[nm]=d.ssn; else failed.push(nm);
+      if(d&&typeof d.ssn==='string'&&d.ssn) out[k]=d.ssn; else failed.push(nm);
     }catch(e){ failed.push(nm); }
   }
   return { ssns:out, failed:failed };
@@ -6038,7 +6043,8 @@ function renderAuditPane(){
   if(!activeProfileName)return;
   var ref=_curRef();
   var pane=document.getElementById('dpane-audit');pane.innerHTML='';
-  if(spToken){
+  // With no id yet, the server can only search by name; not for a name another client also has.
+  if(spToken&&(_clientIdFor(ref)||_nameIsUnique(ref))){
     pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading audit history…</div>';
     fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:activeProfileName,client_id:_clientIdFor(_curRef())||undefined,limit:100})})
       .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
@@ -6066,8 +6072,8 @@ function renderAuditPane(){
 }
 function _renderAuditPaneLocal(pane){
   // By id where the entry has one; older entries only by name.
-  var cid=_clientIdFor(_curRef());
-  var log=getAuditLog().filter(function(e){return e.cid!=null&&cid?e.cid===cid:e.client===activeProfileName;});
+  var cid=_clientIdFor(_curRef()), uniq=_nameIsUnique(_curRef());
+  var log=getAuditLog().filter(function(e){ if(e.cid!=null)return cid!=null&&String(e.cid)===String(cid); return uniq&&e.client===activeProfileName; });
   if(!log.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries for this client yet.</div>';return;}
   var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
   log.forEach(function(e){
@@ -6123,13 +6129,14 @@ function showTaskEditModal(opts){
   if(waitInp)waitInp.value=opts.waitingOn||'';
   _taskEditWaitToggle();
   if(clientSel){
-    var profs=getProfiles();
-    // Any status — tasks get attached to In Progress / onboarding clients too, not just active
-    var names=Object.keys(profs).sort(function(a,b){return a.localeCompare(b);});
-    // Keep the task's own client in the list even if it's no longer a profile name, or saving another field
-    // would silently unlink the task.
-    if(opts.client&&names.indexOf(opts.client)<0)names.push(opts.client);
-    clientSel.innerHTML='<option value="">— No client —</option>'+names.map(function(n){return '<option value="'+esc(_clientRef(n))+'"'+(n===(opts.client||'')?' selected':'')+'>'+esc(n)+'</option>';}).join('');
+    // Every client by key, any status (tasks go to In Progress / onboarding clients too). Namesakes show
+    // their Medicaid ID.
+    var keys=Object.keys(getClients()).sort(_byClientName);
+    var selKey=opts.clientKey||((opts.client&&_nameIsUnique(opts.client))?_clientKeyFor(opts.client):null)||'';
+    var optsHtml=keys.map(function(k){return '<option value="'+esc(k)+'"'+(k===selKey?' selected':'')+'>'+esc(_formClientLabel(k))+'</option>';});
+    // Keep the task's own label when it matches no one client, or saving another field would unlink it.
+    if(opts.client&&!selKey)optsHtml.push('<option value="'+esc(opts.client)+'" selected>'+esc(opts.client)+'</option>');
+    clientSel.innerHTML='<option value="">— No client —</option>'+optsHtml.join('');
   }
   var saveBtn=document.getElementById('taskEditSaveBtn');
   var cancelBtn=document.getElementById('taskEditCancelBtn');
@@ -6166,7 +6173,7 @@ function editTodoTask(id){
     name:t.text||'',
     due:t.due||'',
     note:t.note||'',
-    client:t.client||'',
+    client:t.client||'', clientKey:_taskKey(t),
     category:t.category||'',assignee:t.assignee||'',priority:t.priority||'normal',status:t.status||'open',waitingOn:t.waitingOn||'',
     okText:'Save Changes',
     onSave:function(vals){
@@ -6185,7 +6192,7 @@ function addFollowUpTask(parentId){
     name:'',
     due:'',
     note:'',
-    client:parent.client||'',category:parent.category||'',assignee:parent.assignee||'',
+    client:parent.client||'',clientKey:_taskKey(parent),category:parent.category||'',assignee:parent.assignee||'',
     okText:'Add Follow-up',
     onSave:function(vals){
       var todos2=getTodos();
@@ -6245,8 +6252,8 @@ function clearDoneTasks(){
 function populateTodoClientSelect(){
   var sel=document.getElementById('todoClient');if(!sel)return;
   var cur=sel.value;sel.innerHTML='<option value="">— Link to client —</option>';
-  Object.keys(getProfiles()).forEach(function(name){
-    var o=document.createElement('option');o.value=_clientRef(name);o.textContent=name;if(o.value===cur)o.selected=true;sel.appendChild(o);
+  Object.keys(getClients()).sort(_byClientName).forEach(function(k){
+    var o=document.createElement('option');o.value=k;o.textContent=_formClientLabel(k);if(o.value===cur)o.selected=true;sel.appendChild(o);
   });
 }
 function addTaskForClient(clientName){
@@ -6395,15 +6402,18 @@ function newTaskModal(){
 function _taskClientFields(ref){
   if(!ref)return {client:'',recordType:'',recordId:''};
   var n=_nameNow(ref); if(!n)return {client:String(ref)};   // a name no longer in the list: keep the label and link
-  var r=getProfiles()[n];
+  // A name two clients share says nothing about which one: keep it as a label, linked to neither.
+  if(!Object.prototype.hasOwnProperty.call(getClients(),ref)&&!_nameIsUnique(ref))return {client:n,recordType:'',recordId:''};
+  var r=_recOf(ref);
   return (r&&r._dbId)?{client:n,recordType:'client',recordId:String(r._dbId)}:{client:n,recordType:'',recordId:''};
 }
-// Does task t belong to this client? By id when both have one, else by name.
+// Does task t belong to this client? By id when the task has one, else by a name only one client has.
 function _taskIsFor(t,name){
   if(!t)return false;
   var r=_recOf(name);
-  if(t.recordType==='client'&&t.recordId&&r&&r._dbId)return String(t.recordId)===String(r._dbId);
-  return t.client===_nameOfRef(name);
+  if(t.recordType==='client'&&/^\d+$/.test(String(t.recordId||'')))return !!(r&&r._dbId!=null)&&String(t.recordId)===String(r._dbId);
+  // An older task with only a name: this client's only while no other client has that name.
+  return t.client===_nameOfRef(name)&&_nameIsUnique(name);
 }
 function _taskFieldsFrom(vals){
   return Object.assign({due:vals.due||'',note:vals.note||'',category:vals.category||'',
@@ -6423,8 +6433,12 @@ function autoTaskPlan(profiles,cgs,cws,todos,today){
   (cws||[]).forEach(function(c){cwIds[c.id]=1;});
   var byKey={}; (todos||[]).forEach(function(t){if(t.sourceKey)(byKey[t.sourceKey]=byKey[t.sourceKey]||[]).push(t);});
   var haveCg=Object.keys(cgs||{}).length>0, haveCw=(cws||[]).length>0;
-  Object.keys(profiles||{}).forEach(function(name){
-    var c=profiles[name], active=(c.clientStatus||'active')==='active', carrier=isCarrierClient(c), cid=_autoClientKey(name,c);
+  // profiles: by store key (or by name from older callers). A name held by two clients matches no
+  // name-only task.
+  var nameOfK=function(k){ return (typeof clientNameOf==='function'&&clientNameOf(k))||k; }, cnt={};
+  Object.keys(profiles||{}).forEach(function(k){ var n=nameOfK(k); cnt[n]=(cnt[n]||0)+1; });
+  Object.keys(profiles||{}).forEach(function(pk){
+    var c=profiles[pk], name=nameOfK(pk), active=(c.clientStatus||'active')==='active', carrier=isCarrierClient(c), cid=_autoClientKey(name,c);
     var rules=[
       {key:'nocg:'+cid,need:active&&haveCg&&!(c.caregiverId&&cgs[c.caregiverId]),known:haveCg,cat:'care-team',
         text:'Assign a caregiver',reason:'Active client with no caregiver assigned',fixed:'caregiver assigned or client no longer active'},
@@ -6446,8 +6460,8 @@ function autoTaskPlan(profiles,cgs,cws,todos,today){
     if(!active)return;
     // Renewal escalation: reuse the renewal task the DHS-1210 import or carrier schedule already made.
     var rk='renew-'+(carrier?'carrier':'dhs')+':', rx=_RENEW_TEXT[carrier?'carrier':'dhs'];
-    var openRenewal=(todos||[]).find(function(t){return t&&!t.done&&(t.sourceKey===rk+cid||t.sourceKey===rk+name);})
-      ||(todos||[]).find(function(t){return t&&!t.done&&!t.sourceKey&&t.client===name&&rx.test(t.text||'');});
+    var openRenewal=(todos||[]).find(function(t){return t&&!t.done&&(t.sourceKey===rk+cid||(cnt[name]===1&&t.sourceKey===rk+name));})
+      ||(todos||[]).find(function(t){return t&&!t.done&&!t.sourceKey&&cnt[name]===1&&t.client===name&&rx.test(t.text||'');});
     var date=carrier?String((c.carrierAuth||{}).endDate||''):_mdyToYmd((c.authorization||{}).reassessDate||'');
     if(!date||!openRenewal)return;
     if(date<today&&openRenewal.priority!=='high')plan.escalate.push({task:openRenewal,why:carrier?'Carrier authorization has expired':'MDHHS reassessment date has passed'});
@@ -6463,7 +6477,7 @@ function runAutoTasks(force){
   if(!_tasksLoadedOnce||!window._initialLoadDone||window._dbSyncPending>0)return null;
   if(typeof _savesInFlight!=='undefined'&&_savesInFlight>0)return null;
   var err=document.getElementById('dbErrorBanner'); if(err&&err.style.display!=='none')return null;
-  var profiles=getProfiles(); if(!Object.keys(profiles).length)return null;
+  var profiles=getClients(); if(!Object.keys(profiles).length)return null;   // by key: namesakes too
   _autoTasksLast=Date.now();
   var today=_todayYmd(), todos=getTodos();
   var plan=autoTaskPlan(profiles,getCaregivers(),getCaseworkers(),todos,today), changed=[];
@@ -6504,8 +6518,8 @@ function openWorkflowModal(){
   document.getElementById('wfTemplate').value='';
   var sel=document.getElementById('wfClientSelect');
   sel.innerHTML='<option value="">— Link workflow to client (optional) —</option>';
-  Object.keys(getProfiles()).forEach(function(n){var o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);});
-  if(activeProfileName){sel.value=activeProfileName;}
+  Object.keys(getClients()).sort(_byClientName).forEach(function(k){var o=document.createElement('option');o.value=k;o.textContent=_formClientLabel(k);sel.appendChild(o);});
+  if(_curRef()){sel.value=_curRef();}
   document.getElementById('workflowModal').classList.add('open');
 }
 function loadWfTemplate(){
@@ -6555,7 +6569,8 @@ function addWfStep(){
   renderWfSteps();
 }
 function saveWorkflow(){
-  var client=document.getElementById('wfClientSelect').value;
+  // The client's key; its tasks carry its id, so they follow a rename.
+  var cf=_taskClientFields(document.getElementById('wfClientSelect').value), client=cf.client||'';
   // Filter out empty step rows
   var validSteps=wfSteps.filter(function(s){return s.text&&s.text.trim();});
   if(!validSteps.length){
@@ -6571,7 +6586,7 @@ function saveWorkflow(){
     var newTask={
       id:tId,
       text:s.text.trim(),
-      client:client,
+      client:client, recordType:cf.recordType||'', recordId:cf.recordId||'',
       due:s.due,
       note:'',
       done:false,
@@ -6901,6 +6916,15 @@ function _saveClientRef(ref,quiet){
   return saveProfileSP(name,rec,quiet);
 }
 // An audit entry for a client, carrying its id so it is found by id, not by the name.
+// True when no other client has this client's (or this) name. Records that carry only a name (older
+// tasks, history entries) are given to a client only while this holds.
+function _nameIsUnique(ref){ var n=_nameOfRef(ref), c=getClients(), seen=0; for(var k in c){ if(clientNameOf(k)===n&&++seen>1)return false; } return true; }
+// The client a task belongs to, as a store key: by id, else by a name only one client has.
+function _taskKey(t){
+  if(!t)return null;
+  if(t.recordType==='client'&&/^\d+$/.test(String(t.recordId||'')))return _clientKeyById(t.recordId);
+  return (t.client&&_nameIsUnique(t.client))?_clientKeyFor(t.client):null;
+}
 function _auditClientRef(ref,action){ var id=_clientIdFor(ref); addAuditEntry(_nameOfRef(ref),action,id||undefined); }
 // A client reference that survives a rename: the store key (a name only for a client not stored yet).
 function _clientRef(name){ if(name!=null&&Object.prototype.hasOwnProperty.call(getClients(),name))return name; return (name!=null&&_clientKeyFor(name))||name; }
@@ -7002,7 +7026,7 @@ function _askBackupPassword(opts,cb){
 var _BACKUP_PW_MSG='This backup includes full SSNs and MI Login passwords, so it will be locked with a password. '+
   'You will need this password to restore it. It is not saved anywhere \u2014 if you lose it, this file cannot be restored.';
 function exportProfiles(){
-  var p=getProfiles();if(!Object.keys(p).length){showConfirm('No clients yet.',function(){},{title:'Nothing to Export',okText:'OK',danger:false});return;}
+  var p=getClients();if(!Object.keys(p).length){showConfirm('No clients yet.',function(){},{title:'Nothing to Export',okText:'OK',danger:false});return;}
   // Ask whether to include plaintext SSN (default: masked)
   showConfirm(
     'Export client data as JSON for backup or transfer between devices.\n\n'+
@@ -7033,12 +7057,12 @@ async function maybeAutoBackupOneDrive(){
   // Wait for DB sync to finish — empty localStorage right after sign-in is normal
   // until loadProfilesAPI completes. Poll up to 60 seconds.
   var waitedMs=0;
-  while((window._dbSyncPending>0||!Object.keys(getProfiles()).length)&&waitedMs<60000){
+  while((window._dbSyncPending>0||!Object.keys(getClients()).length)&&waitedMs<60000){
     await new Promise(function(r){setTimeout(r,1000);});
     waitedMs+=1000;
   }
   // If still no clients after 60s, there genuinely is nothing to back up — skip silently
-  if(!Object.keys(getProfiles()).length){
+  if(!Object.keys(getClients()).length){
     console.log('[OneDrive backup] Skipped — no clients to back up.');
     return;
   }
@@ -7228,7 +7252,7 @@ async function doBackupToOneDrive(includeFullSSN,silent,password){
     }
     if(btn&&!silent){btn.textContent='Uploading…';}
     // Build the backup payload (same logic as JSON export)
-    var p=getProfiles();
+    var p=getClients();
     if(!Object.keys(p).length){throw new Error('No clients yet.');}
     var _mi={creds:{},failed:[]}, _ss={ssns:{},failed:[]}, _cs={ssns:{},failed:[]};
     if(includeFullSSN){
@@ -7340,6 +7364,13 @@ function _stripInternalPHI(copy){
   Object.keys(copy).forEach(function(name){ if(copy[name]){ delete copy[name]._clientSynced; delete copy[name]._base; delete copy[name]._key; } });
   return copy;
 }
+// Every client by store key, each carrying its name, so a same-name pair stays two clients in the file.
+// A restore tells this from an older name-keyed file by _clientsKeyedBy. see DECISIONS.md#backup-by-key
+function _backupClients(){
+  var c=getClients(), out={};
+  Object.keys(c).forEach(function(k){ var r=JSON.parse(JSON.stringify(c[k])); r._name=clientNameOf(k); out[k]=r; });
+  return _stripInternalPHI(out);
+}
 function _maskSsnValue(v){
   var digits=String(v||'').replace(/\D/g,'');
   return digits.length>=4?'***-**-'+digits.slice(-4):'***-**-****';
@@ -7347,11 +7378,11 @@ function _maskSsnValue(v){
 // The whole backup payload, built in one testable place. Everything that leaves this device for
 // OneDrive goes through here, so the SSN rules are enforced once and can be pinned by a test.
 function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId,ssnByClient){
-  var copy=_stripInternalPHI(JSON.parse(JSON.stringify(getProfiles())));
-  Object.keys(copy).forEach(function(name){
-    var prof=copy[name]; if(!prof)return;
+  var copy=_backupClients();
+  Object.keys(copy).forEach(function(k){
+    var prof=copy[k]; if(!prof)return;
     // FULL backup only: the SSN fetched for it, since client lists carry only the last 4.
-    if(includeFullSSN && ssnByClient && ssnByClient[name]) prof.ssn=ssnByClient[name];
+    if(includeFullSSN && ssnByClient && ssnByClient[k]) prof.ssn=ssnByClient[k];
     if(!includeFullSSN) _maskClientSsn(prof);
   });
   // Mask caregivers too: getCaregivers() re-attaches SSNs from memory. Never ship the MI Login password.
@@ -7373,6 +7404,7 @@ function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId,ssnByClient)
     _appVersion:'liberty-homecare-v13',
     // The database these client ids belong to. A restore uses them only against the same one.
     _apiBase:API_BASE,
+    _clientsKeyedBy:'store',
     caregivers:cgCopy,
     caseworkers:getCaseworkers(),
     // Supervisors were in NO backup and no restore branch — a wiped device lost every supervisor
@@ -7402,14 +7434,13 @@ function _logRosterExport(includeFullSSN){
   }catch(e){ console.error('export audit failed',e); }
 }
 function _doExportProfiles(includeFullSSN,_cs,_logged,password){
-  var p=getProfiles();
-  // Deep clone so we don't mutate live data
-  var copy=_stripInternalPHI(JSON.parse(JSON.stringify(p)));
-  Object.keys(copy).forEach(function(name){
-    var prof=copy[name]; if(!prof)return;
-    if(includeFullSSN){ if(_cs.ssns[name]) prof.ssn=_cs.ssns[name]; }
+  // A copy, by store key: live data is not touched.
+  var copy=_backupClients();
+  Object.keys(copy).forEach(function(k){
+    var prof=copy[k]; if(!prof)return;
+    if(includeFullSSN){ if(_cs.ssns[k]) prof.ssn=_cs.ssns[k]; }
     else _maskClientSsn(prof);
-    var _nl=_notesFor(name);
+    var _nl=_notesFor(k);
     if(_nl.length) prof.notesLog=_nl.map(function(n){ return {body:n.body,author:n.author,created_at:n.created_at,source:n.source||null}; });
   });
   if(includeFullSSN&&_cs.failed.length)
@@ -7420,6 +7451,7 @@ function _doExportProfiles(includeFullSSN,_cs,_logged,password){
     var b=new Blob([text],{type:'application/json'}),u=URL.createObjectURL(b);
     var a=document.createElement('a');a.href=u;a.download=fname;a.click();URL.revokeObjectURL(u);
   }
+  copy=Object.assign({_clientsKeyedBy:'store'},copy);
   if(!includeFullSSN){ save(JSON.stringify(copy,null,2)); return Promise.resolve(); }
   if(!password){ showAlert('A full backup must be locked with a password.'); return Promise.resolve(); }
   return _encryptBackup(JSON.stringify(copy),password).then(function(text){
@@ -7586,8 +7618,11 @@ function _parseBackupFile(raw){
   var imp=JSON.parse(raw);
   if(!imp||typeof imp!=='object')throw new Error('not an object');
   var wrapped=(imp.clients&&typeof imp.clients==='object'&&!Array.isArray(imp.clients));
+  // Newer files key clients by store key with the name inside; older ones key them by name.
+  var byStore=imp._clientsKeyedBy==='store';
+  var nameOf=function(clients){ return function(k){ var r=clients[k]; return byStore?String((r&&(r._name||r.clientName))||k):k; }; };
   if(wrapped){
-    return { clients:imp.clients, caregivers:imp.caregivers||null, caseworkers:imp.caseworkers||null,
+    return { clients:imp.clients, keyedBy:byStore?'store':'name', nameOf:nameOf(imp.clients), caregivers:imp.caregivers||null, caseworkers:imp.caseworkers||null,
              supervisors:imp.supervisors||null,
              signatures:imp.signatures||null,
              meta:{ exportedAt:imp._exportedAt||'', exportedBy:imp._exportedBy||'', includesFullSSN:!!imp._includesFullSSN,
@@ -7595,7 +7630,7 @@ function _parseBackupFile(raw){
   }
   // Flat export. Drop any underscore-prefixed metadata defensively so it can never become a client.
   var clients={}; Object.keys(imp).forEach(function(k){ if(k.charAt(0)!=='_')clients[k]=imp[k]; });
-  return { clients:clients, caregivers:null, caseworkers:null, supervisors:null, signatures:null, meta:{} };
+  return { clients:clients, keyedBy:byStore?'store':'name', nameOf:nameOf(clients), caregivers:null, caseworkers:null, supervisors:null, signatures:null, meta:{} };
 }
 function importProfiles(ev){
   var file=ev.target.files[0];if(!file)return;
@@ -7619,7 +7654,10 @@ function _importProfilesRaw(raw,ev){
   (function(){
     try{
       var parsed=_parseBackupFile(raw);
-      var imp=parsed.clients,ex=getProfiles(),keys=Object.keys(imp);
+      var imp=parsed.clients,keys=Object.keys(imp);
+      // A file key is only an index into this file; the client's name comes from nameOf.
+      var nameOf=parsed.nameOf||function(k){return k;};
+      var here={}; Object.keys(getClients()).forEach(function(k){ here[clientNameOf(k)]=1; });
       // A backup's client ids are used only if it was taken from this database. An older backup has no
       // marker: its clients are matched by name never, and a same-name client is put to the owner.
       // see DECISIONS.md#restore-by-id
@@ -7640,7 +7678,7 @@ function _importProfilesRaw(raw,ev){
           }
         }
       });
-      var conf=keys.filter(function(k){return ex[k];});
+      var conf=keys.filter(function(k){return here[nameOf(k)];}).map(nameOf);
       function doImport(){
         // Restore rosters MISSING locally (a wiped device has none) and push them to the server; existing records
         // are left alone so a restore never overwrites newer work.
@@ -7704,14 +7742,14 @@ function _importProfilesRaw(raw,ev){
         // Each client goes to the server, which compares it with the real record: missing clients are created,
         // existing ones only get empty fields and missing months. One at a time, in file order.
         var invSkipped=[], sameName=[], chain=Promise.resolve();
-        var _afterRestore=function(name,r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(name+' '+x.period); });
-          return _restoreClientNotes(r&&r.id, imp[name]); };
-        keys.forEach(function(name){
-          var p=chain.then(function(){ return restoreClientOnServer(name, imp[name], {id:backupId(name)}); })
-            .then(function(r){ if(r&&r.sameName){ sameName.push({name:name,cands:r.sameName}); return; }
-              return _afterRestore(name,r); });
+        var _afterRestore=function(k,r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(nameOf(k)+' '+x.period); });
+          return _restoreClientNotes(r&&r.id, imp[k]); };
+        keys.forEach(function(k){
+          var p=chain.then(function(){ return restoreClientOnServer(nameOf(k), imp[k], {id:backupId(k)}); })
+            .then(function(r){ if(r&&r.sameName){ sameName.push({key:k,name:nameOf(k),cands:r.sameName}); return; }
+              return _afterRestore(k,r); });
           chain=p.catch(function(){});
-          _track('client '+name, p);
+          _track('client '+nameOf(k), p);
         });
         renderSidebarClients();renderClientGrid();updateStats();
         var _extra=[];
@@ -7723,7 +7761,8 @@ function _importProfilesRaw(raw,ev){
           (parsed.meta.exportedBy?(' by '+parsed.meta.exportedBy):'')+
           (parsed.meta.includesFullSSN?'':'\n\nNote: this backup was MASKED, so SSNs were not restored — they remain as stored on the server.')):'';
         var _summary='Imported '+keys.length+' client'+(keys.length>1?'s':'')+
-          (_extra.length?(', plus '+_extra.join(', ')):'')+'.'+_meta;
+          (_extra.length?(', plus '+_extra.join(', ')):'')+'.'+_meta+
+          (parsed.keyedBy==='store'?'':'\n\nThis backup is from before clients with the same name were kept apart: if two clients shared a name then, only one of them is in this file.');
         if(!writes.length){
           showConfirm(_summary,function(){},{title:'Import Complete',okText:'OK',danger:false});
           return;
@@ -9931,7 +9970,8 @@ function _reloadWhenSaved(){
 function _followRenames(renames){
   if(!Object.keys(renames||{}).length) return;
   var td=getTodos(), moved=false;
-  td.forEach(function(t){ if(t && renames[t.client]){ t.client=renames[t.client]; moved=true; } });
+  // Tasks with an id are relabelled by id. A name-only task moves only if no client still has the old name.
+  td.forEach(function(t){ if(t && renames[t.client] && !(t.recordType==='client'&&/^\d+$/.test(String(t.recordId||''))) && !_clientKeyFor(t.client)){ t.client=renames[t.client]; moved=true; } });
   if(moved) saveTodos(td);
   // The save already moved the page by key; without a key yet, move it here.
   var was=null;
@@ -10590,7 +10630,7 @@ function syncNewInvoices(name, data) {
 // the client the owner chose. A same-name client the server can't match by id comes back as
 // {sameName:[candidates]}, with nothing written.
 function restoreClientOnServer(name, rec, opts){
-  rec=rec||{}; opts=opts||{};
+  rec=rec||{}; opts=opts||{};   // name: the client's name, never a file or store key
   var client=_clientBody(name, rec, opts.id||undefined);
   if(!/^\d{3}-?\d{2}-?\d{4}$/.test(String(rec.ssn||'').trim())) delete client.ssn;
   var invoices=(Array.isArray(rec.invoices)?rec.invoices:[]).map(function(iv){
@@ -10611,14 +10651,15 @@ function _resolveSameNameRestores(list, imp, after){
   var out={restored:[],skipped:[],failed:[]}, chain=Promise.resolve();
   (list||[]).forEach(function(item){
     chain=chain.then(function(){
-      var rec=imp[item.name]||{}, cands=item.cands||[], i=0;
+      var k=item.key!=null?item.key:item.name;   // the file key (older callers: the name)
+      var rec=imp[k]||{}, cands=item.cands||[], i=0;
       var next=function(){
         if(i>=cands.length){ out.skipped.push(item.name); return; }
         var c=cands[i++];
         return _askSameRestore(item.name, rec, c).then(function(same){
           if(!same) return next();
           return restoreClientOnServer(item.name, rec, {targetId:c.id})
-            .then(function(r){ out.restored.push(item.name); return after(item.name, r||{}); })
+            .then(function(r){ out.restored.push(item.name); return after(k, r||{}); })
             .catch(function(e){ console.error('restore failed ['+item.name+']:', e); out.failed.push('client '+item.name); });
         });
       };
@@ -11459,7 +11500,7 @@ function backToSupList(){
 function _detachDeletedRoster(kind, id, name){
   try{
     if(kind==='caregiver'||kind==='caseworker'){
-      var p=getProfiles(), touched=[];
+      var p=getClients(), touched=[];   // by key: a hidden namesake is detached too
       Object.keys(p).forEach(function(n){
         var pr=p[n]; if(!pr)return; var hit=false;
         if(kind==='caregiver' && String(pr.caregiverId||'')===String(id)){ pr.caregiverId=''; hit=true; }
@@ -11472,8 +11513,8 @@ function _detachDeletedRoster(kind, id, name){
         if(hit) touched.push(n);
       });
       if(touched.length){
-        saveProfilesLS(p);
-        touched.forEach(function(n){ try{ if(typeof saveProfileSP==='function')saveProfileSP(n,p[n],true); }catch(e){} });
+        saveClients(p);
+        touched.forEach(function(k){ try{ if(typeof saveProfileSP==='function')saveProfileSP(clientNameOf(k),p[k],true); }catch(e){} });
       }
     } else if(kind==='supervisor'){
       var arr=getCaseworkers(), any=false;
@@ -14727,14 +14768,45 @@ function _asstMonthNum(s){
   var names=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
   var i=names.indexOf(s.slice(0,3)); return i>=0?i+1:0;
 }
+// The assistant names clients by text. Two clients with one name are told apart by Medicaid ID, written
+// "Jane Doe (Medicaid ID 1234)"; every client list the assistant gets uses that label for them.
+function _asstLabel(k){ var n=clientNameOf(k)||''; if(!_namesakes(k))return n; return n+' (Medicaid ID '+((getClients()[k]||{}).medicaidId||'none')+')'; }
+// Text → one client: {key,name,rec}, or {error} naming the candidates when it could be more than one.
+// exact: whole name only (case ignored); otherwise every word must appear, and the first such name is
+// taken, as before.
+function _asstResolveClient(text,opts){
+  opts=opts||{};
+  var q=String(text||'').trim(), mid=null;
+  var c=getClients(), keys=Object.keys(c).sort(_byClientName);
+  var exactOf=function(t){ var l=t.toLowerCase(); return keys.filter(function(k){ return String(clientNameOf(k)||'').toLowerCase()===l; }); };
+  var hits=exactOf(q);
+  if(!hits.length){
+    // "Name (Medicaid ID 1234)" or "Name (1234)": the label namesakes are given.
+    var m=q.match(/^(.*?)\s*\((?:medicaid(?:\s*id)?[:\s#]*([A-Za-z0-9-]+)|(\d[\d-]*))\)\s*$/i);
+    if(m){ q=m[1].trim(); mid=m[2]||m[3]; hits=exactOf(q); }
+  }
+  if(!hits.length&&!opts.exact){
+    var toks=q.toLowerCase().split(/\s+/).filter(Boolean);
+    var first=keys.find(function(k){ var h=String(clientNameOf(k)||'').toLowerCase(); return toks.length&&toks.every(function(t){return h.indexOf(t)>=0;}); });
+    if(first) hits=keys.filter(function(k){ return clientNameOf(k)===clientNameOf(first); });
+  }
+  if(!hits.length) return {error:'No client named "'+q+'" was found.'};
+  if(mid){
+    hits=hits.filter(function(k){ return String((c[k]||{}).medicaidId||'').toLowerCase()===mid.toLowerCase(); });
+    if(!hits.length) return {error:'No client "'+q+'" has Medicaid ID '+mid+'.'};
+  }
+  if(hits.length>1) return {error:'More than one client is named "'+clientNameOf(hits[0])+'": '+hits.map(_asstLabel).join('; ')+
+    '. Ask the user which one, then use that label exactly as the client name.'};
+  return {key:hits[0], name:clientNameOf(hits[0]), rec:c[hits[0]]};
+}
 // ── Tool: find_client ── resolve a client by (partial) name → full record + caregiver + caseworker.
 function _asstFindClient(args){
   var q=((args&&args.name)||'').trim().toLowerCase();
   var toks=q.split(/\s+/).filter(Boolean);
-  var profs=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers();
+  var profs=getClients(), cgs=getCaregivers(), cws=getCaseworkers();   // by key: namesakes too
   var out=[];
-  Object.keys(profs).forEach(function(key){
-    var p=profs[key]; var hay=key.toLowerCase();
+  Object.keys(profs).sort(_byClientName).forEach(function(key){
+    var p=profs[key]; var hay=String(clientNameOf(key)||'').toLowerCase();
     if(toks.length && !toks.every(function(t){return hay.indexOf(t)>=0;})) return;
     var cg=(p.caregiverId&&cgs[p.caregiverId])?cgs[p.caregiverId]:null;
     var cw=null;
@@ -14742,7 +14814,7 @@ function _asstFindClient(args){
     if(!cw&&p.worker)cw=cws.find(function(c){return (c.name||'').toLowerCase()===(p.worker||'').toLowerCase();});
     // clientStatusLabel, not the raw value: 'inactive' is DISPLAYED as "In Progress", so the raw
     // string told the owner five mid-onboarding clients had been dropped.
-    out.push({ client_name:key, status:clientStatusLabel(p.clientStatus||'active'),
+    out.push({ client_name:_asstLabel(key), status:clientStatusLabel(p.clientStatus||'active'),
       county:p.county||'', address:p.street||p.address||'', city:p.city||'', state:p.state||'', zip:p.zip||'',
       phone:p.phone||'', email:p.clientEmail||p.cemail||'', dob:p.dob||'', medicaid_id:p.medicaidId||'',
       caregiver: cg?{name:cg.name||'',email:cg.email||'',phone:cg.phone||''}:null,
@@ -14814,11 +14886,11 @@ function _asstQueryRoster(args){
   var action=String(args.action||'list').toLowerCase();
   var filters=Array.isArray(args.filters)?args.filters:[];
   var groupBy=args.group_by||'';
-  var profs=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers();
+  var profs=getClients(), cgs=getCaregivers(), cws=getCaseworkers();   // by key: namesakes too
   var matched=[];
-  Object.keys(profs).forEach(function(key){
+  Object.keys(profs).sort(_byClientName).forEach(function(key){
     var f=_asstClientFields(profs[key],cgs,cws);
-    if(filters.every(function(flt){return _asstMatchFilter(f,flt);})) matched.push({name:key,f:f});
+    if(filters.every(function(flt){return _asstMatchFilter(f,flt);})) matched.push({name:_asstLabel(key),f:f});
   });
   if(action==='count'){
     return { action:'count', count:matched.length, matched_names:matched.slice(0,150).map(function(m){return m.name;}),
@@ -14841,13 +14913,8 @@ function _asstQueryRoster(args){
 function _asstOnboardingStatus(args){
   args=args||{};
   var cname=(args.client_name||'').trim();
-  var profs=getProfiles(); var key=cname;
-  if(!profs[key]){
-    var toks=cname.toLowerCase().split(/\s+/).filter(Boolean);
-    key=Object.keys(profs).find(function(k){var h=k.toLowerCase();return toks.length&&toks.every(function(t){return h.indexOf(t)>=0;});})||cname;
-  }
-  var p=profs[key];
-  if(!p)return {error:'No client named "'+cname+'" was found.'};
+  var _r=_asstResolveClient(cname); if(_r.error)return {error:_r.error};
+  var key=_r.name, ref=_r.key, p=_r.rec, cid=_clientIdFor(ref), uniq=_nameIsUnique(ref);
   var cgs=getCaregivers(), cws=getCaseworkers();
   var cg=(p.caregiverId&&cgs[p.caregiverId])?cgs[p.caregiverId]:null;
   var cwRec=p.caseworkerId?cws.find(function(c){return c.id===p.caseworkerId;}):null;
@@ -14878,10 +14945,10 @@ function _asstOnboardingStatus(args){
   // "4676 sent?" (CHAMPS only) — best-effort: scan the activity log for a 4676 email for this client.
   var sent4676=false;
   if(!carrier){ try{ var log=(typeof getAuditLog==='function')?getAuditLog():[];
-    sent4676=log.some(function(e){return e && e.client===key && /4676/i.test(e.action||'');}); }catch(e){} }
+    sent4676=log.some(function(e){return e && (e.cid!=null?(cid!=null&&String(e.cid)===String(cid)):(uniq&&e.client===key)) && /4676/i.test(e.action||'');}); }catch(e){} }
   var missing=checks.filter(function(c){return !c.ok;}).map(function(c){return c.item;});
   var present=checks.filter(function(c){return c.ok;}).map(function(c){return c.item;});
-  return { client:key, program:(carrier?'carrier (managed care)':'champs'), carrier:(p.carrier||''),
+  return { client:_asstLabel(ref), program:(carrier?'carrier (managed care)':'champs'), carrier:(p.carrier||''),
     missing_fields:missing, present_fields:present,
     msa_4676_sent:(carrier?'N/A — managed care':sent4676),
     all_fields_complete: missing.length===0 };
@@ -14890,10 +14957,8 @@ function _asstOnboardingStatus(args){
 function _asstOpenEmail(args){
   args=args||{};
   var cname=(args.client_name||'').trim();
-  var profs=getProfiles(); var key=cname;
-  if(!profs[key]){ var f=Object.keys(profs).find(function(k){return k.toLowerCase()===cname.toLowerCase();}); if(f)key=f; }
-  var p=profs[key];
-  if(!p)return Promise.resolve({error:'No client named "'+cname+'" was found.'});
+  var _r=_asstResolveClient(cname,{exact:true}); if(_r.error)return Promise.resolve({error:_r.error});
+  var key=_r.name, ref=_r.key, p=_r.rec;   // the email and its audit entry go by ref
   // The MSA-4676 doesn't apply to managed-care (carrier) clients — their authorizations go via the carrier.
   if(p.program==='carrier' && /4676/i.test(args.attach_form||''))
     return Promise.resolve({error:key+' is a managed-care (carrier) client — the MSA-4676 doesn’t apply to them.'});
@@ -14931,7 +14996,7 @@ function _asstOpenEmail(args){
   var attach=(args.attach_form||'none');
   var _recipWarn=/^\u26a0/.test(recipLabel)
     ? (recipLabel+'. Check this address before sending — it is not on this client\u2019s record.') : '';
-  var openIt=function(d){ _openDocEmailModal(d,toEmail,subject,body,{auditClient:key,warn:_recipWarn});
+  var openIt=function(d){ _openDocEmailModal(d,toEmail,subject,body,{auditClient:ref,warn:_recipWarn});
     var out={opened:true, to:toEmail, recipient:recipLabel, attached:(d?(d.displayName||d.name):'nothing')};
     // Tell the model what happens next so it can say it, rather than inventing a next step.
     if(_is4676&&/^caregiver/.test(recipLabel))
@@ -14940,7 +15005,7 @@ function _asstOpenEmail(args){
   if(attach&&attach!=='none'){
     var ft=/4676/.test(attach)?'msa4676':null;
     if(!ft)return Promise.resolve({error:'I can only attach the MSA-4676 right now.'});
-    return buildStateFormBytes(ft,key).then(function(bytes){
+    return buildStateFormBytes(ft,ref).then(function(bytes){
       var url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
       var fname='MSA-4676_'+key.replace(/[^a-z0-9]/gi,'_')+'.pdf';
       return openIt({displayName:fname,name:fname,url:url});
@@ -14954,14 +15019,14 @@ function _asstOpenEmail(args){
 function _asstFindCaregiver(args){
   var q=((args&&args.name)||'').trim().toLowerCase();
   var toks=q.split(/\s+/).filter(Boolean);
-  var cgs=getCaregivers(), profs=getProfiles();
+  var cgs=getCaregivers(), profs=getClients();   // by key
   var out=[];
   Object.keys(cgs).forEach(function(id){
     var cg=cgs[id]; var nm=(cg.name||((cg.firstName||'')+' '+(cg.lastName||''))).trim();
     if(toks.length && !toks.every(function(t){return nm.toLowerCase().indexOf(t)>=0;})) return;
-    var clients=Object.keys(profs).filter(function(k){return profs[k].caregiverId===id;}).map(function(k){
+    var clients=Object.keys(profs).sort(_byClientName).filter(function(k){return profs[k].caregiverId===id;}).map(function(k){
       var p=profs[k];
-      return { name:k, live_in:(p.liveIn?'yes':'no'), status:clientStatusLabel(p.clientStatus||'active'),
+      return { name:_asstLabel(k), live_in:(p.liveIn?'yes':'no'), status:clientStatusLabel(p.clientStatus||'active'),
         program:(p.program==='carrier'?'carrier':'champs') };
     });
     out.push({ caregiver_name:nm, email:cg.email||'', phone:cg.phone||'', champs_id:cg.champsId||cg.champs_id||'',
@@ -14994,11 +15059,11 @@ function _asstQueryBilling(args){
   var what=String(args.what||'invoices').toLowerCase();
   var status=String(args.status||'').toLowerCase();
   var period=args.period?_asstBillingPeriodNorm(args.period):'';
-  var profs=getProfiles();
+  var profs=getClients();   // by key: namesakes are billed apart
   if(what==='client'){
-    var cname=(args.client_name||'').trim(); var key=cname;
-    if(!profs[key]){ var f=Object.keys(profs).find(function(k){return k.toLowerCase()===cname.toLowerCase();}); if(f)key=f; }
-    var p=profs[key]; if(!p)return {error:'No client named "'+cname+'" found.'};
+    var cname=(args.client_name||'').trim();
+    var _r=_asstResolveClient(cname,{exact:true}); if(_r.error)return {error:_r.error};
+    var key=_asstLabel(_r.key), p=_r.rec;
     if(isCarrierClient(p))return {client:key, note:'Managed-care (carrier) client — billed through the carrier; no CRM invoices.', invoices:[]};
     var invs=(p.invoices||[]).map(function(i){return {period:i.billingPeriod||'', status:(i.status||'draft')};});
     return {client:key, count:invs.length, invoices:invs};
@@ -15009,7 +15074,7 @@ function _asstQueryBilling(args){
     var per=period||_asstPrevPeriod(); var missing=[];
     Object.keys(profs).forEach(function(k){ var p=profs[k];
       if(!clientDueForInvoice(p,per))return;   // excludes carriers, inactive, and pre-start-date
-      if(!((p.invoices||[]).some(function(i){return i.billingPeriod===per;}))) missing.push(k);
+      if(!((p.invoices||[]).some(function(i){return i.billingPeriod===per;}))) missing.push(_asstLabel(k));
     });
     var mrows=(args.no_cap===true)?missing:missing.slice(0,80);
     return {what:'unbilled', period:per, count:missing.length, clients:mrows, truncated:missing.length>mrows.length};
@@ -15021,7 +15086,7 @@ function _asstQueryBilling(args){
       if(period && i.billingPeriod!==period)return;
       if(status && st!==status)return;
       byStatus[st]=(byStatus[st]||0)+1;
-      rows.push({client:k, period:i.billingPeriod||'', status:st});
+      rows.push({client:_asstLabel(k), period:i.billingPeriod||'', status:st});
     });
   });
   var irows=(args.no_cap===true)?rows:rows.slice(0,80);
@@ -15032,13 +15097,13 @@ function _asstQueryBilling(args){
 function _asstFindCaseworker(args){
   var q=((args&&args.name)||'').trim().toLowerCase();
   var toks=q.split(/\s+/).filter(Boolean);
-  var cws=getCaseworkers(), profs=getProfiles();
+  var cws=getCaseworkers(), profs=getClients();   // by key
   var out=[];
   cws.forEach(function(cw){
     var nm=(cw.name||'').trim();
     if(toks.length && !toks.every(function(t){return nm.toLowerCase().indexOf(t)>=0;})) return;
     var clients=Object.keys(profs).filter(function(k){return profs[k].caseworkerId===cw.id||(cw.name&&profs[k].worker===cw.name);})
-      .map(function(k){return {name:k, status:(profs[k].clientStatus||'active'), program:(profs[k].program==='carrier'?'carrier':'champs')};});
+      .map(function(k){return {name:_asstLabel(k), status:(profs[k].clientStatus||'active'), program:(profs[k].program==='carrier'?'carrier':'champs')};});
     out.push({ caseworker_name:nm, org:cw.org||'', agency:cw.agency||'', email:cw.email||'', phone:cw.phone||'',
       client_count:clients.length, clients:clients });
   });
@@ -15049,9 +15114,8 @@ function _asstFindCaseworker(args){
 function _asstCreateTask(args){
   args=args||{};
   var text=(args.task||args.text||'').trim(); if(!text)return {error:'What should the task say?'};
-  var clientName=(args.client_name||'').trim();
-  if(clientName){ var profs=getProfiles(); if(!profs[clientName]){ var f=Object.keys(profs).find(function(k){return k.toLowerCase()===clientName.toLowerCase();}); if(f)clientName=f; } }
-  var _cref=clientName?_clientRef(clientName):'';
+  var clientName=(args.client_name||'').trim(), _cref='';
+  if(clientName){ var _r=_asstResolveClient(clientName,{exact:true}); if(_r.error)return {error:_r.error}; _cref=_r.key; clientName=_r.name; }
   if(typeof showTaskEditModal!=='function')return {error:'Task UI is unavailable.'};
   showTaskEditModal({
     title:'Add Task', subtitle:(clientName?('For client: '+clientName):'General task'),
@@ -15074,9 +15138,10 @@ var _ASST_UPDATABLE={ phone:'phone', home_phone:'homePhone', email:'clientEmail'
   status:'clientStatus', client_status:'clientStatus', carrier:'carrier', member_id:'memberId', program:'program' };
 function _asstUpdateClient(args){
   args=args||{};
-  var cname=(args.client_name||'').trim(); var profs=getProfiles(); var key=cname;
-  if(!profs[key]){ var f=Object.keys(profs).find(function(k){return k.toLowerCase()===cname.toLowerCase();}); if(f)key=f; }
-  var p=profs[key]; if(!p)return {error:'No client named "'+cname+'" found.'};
+  var cname=(args.client_name||'').trim();
+  var _r=_asstResolveClient(cname,{exact:true}); if(_r.error)return {error:_r.error};
+  // ref: the client's store key, held across the dialog. key is only the name shown.
+  var ref=_r.key, key=_asstLabel(ref), p=_r.rec;
   var fieldRaw=String(args.field||'').toLowerCase().replace(/\s+/g,'_');
   // hasOwnProperty: a plain-object lookup lets INHERITED keys through, so field:'constructor' or
   // '__proto__' passed the whitelist and wrote a stringified junk key onto the client record.
@@ -15118,13 +15183,12 @@ function _asstUpdateClient(args){
     _asstConfirmPending=false;
     // Re-read: `profs` was captured before this dialog, and writing it back reverted anything
     // changed while it sat open — another tab, or a background load.
-    var profsNow=(typeof getProfiles==='function')?getProfiles():profs;
-    var pNow=profsNow[key];
+    var pNow=_recOf(ref);
     if(!pNow){ if(typeof showAlert==='function')showAlert('“'+key+'” is no longer available, so the change was NOT applied.'); return; }
-    pNow[prop]=value; saveProfilesLS(profsNow); if(typeof saveProfileSP==='function')saveProfileSP(key,pNow);
-    if(typeof addAuditEntry==='function')addAuditEntry(key,'Updated '+label+' via Assistant');
-    if(typeof showToast==='function')showToast('✓ Updated '+key+'’s '+label,3000);
-    if(activeProfileName===key && typeof renderInfoPane==='function'){try{renderInfoPane();}catch(e){}}
+    pNow[prop]=value; saveClients(getClients()); if(typeof saveProfileSP==='function')saveProfileSP(_nameNow(ref),pNow);
+    if(typeof addAuditEntry==='function')_auditClientRef(ref,'Updated '+label+' via Assistant');
+    if(typeof showToast==='function')showToast('✓ Updated '+_nameNow(ref)+'’s '+label,3000);
+    if(_isCurClient(ref) && typeof renderInfoPane==='function'){try{renderInfoPane();}catch(e){}}
   },{title:'Update Client',okText:'Update',onCancel:function(){_asstConfirmPending=false;}});
   return { opened:true, note:'Asked the user to confirm the change (not applied until they click Update).' };
 }
@@ -15225,11 +15289,11 @@ function _asstDoExport(cols,rows,title,source,format){
 }
 // ── Tool: roster_digest ── a "what needs my attention" scan: deterministic data-gap + billing checks.
 function _asstRosterDigest(){
-  var profs=getProfiles(), cgs=getCaregivers(), cws=getCaseworkers();
+  var profs=getClients(), cgs=getCaregivers(), cws=getCaseworkers();   // by key
   var period=_asstPrevPeriod();   // the month that can actually be overdue (see _asstPrevPeriod)
   var active=0, champs=0, carrier=0;
   var missingMedicaid=[], noCaregiver=[], noCaseworker=[], noCwEmail=[], unbilled=[], carrierGaps=[], missingDob=[];
-  Object.keys(profs).forEach(function(k){ var p=profs[k];
+  Object.keys(profs).sort(_byClientName).forEach(function(sk){ var p=profs[sk], k=_asstLabel(sk);
     var st=(p.clientStatus||'active'); var isActive=(st==='active'); if(isActive)active++;
     var isCarrier=(p.program==='carrier'); if(isCarrier)carrier++; else champs++;
     var cg=(p.caregiverId&&cgs[p.caregiverId])?cgs[p.caregiverId]:null;

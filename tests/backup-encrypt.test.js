@@ -59,10 +59,10 @@ test('a full OneDrive backup uploads ciphertext, never the plain SSN', async () 
   const w = app();
   w.eval('spToken = "tok";');
   w._refreshForBackup = async () => [];
-  w.getProfiles = () => ({ 'Pat Demo': { name: 'Pat Demo', invoices: [] } });
+  w._store.setItem('lhca_clients', JSON.stringify({ c1: { _name: 'Pat Demo', clientName: 'Pat Demo', invoices: [] } })); w._profilesCache = null;
   w._fetchMiloginForBackup = async () => ({ creds: { 7: { username: 'agency', password: 'S3cret!' } }, failed: [] });
   w._fetchSsnForBackup = async () => ({ ssns: { 7: '987-65-4321' }, failed: [] });
-  w._fetchClientSsnsForBackup = async () => ({ ssns: { 'Pat Demo': '123-45-6789' }, failed: [] });
+  w._fetchClientSsnsForBackup = async () => ({ ssns: { c1: '123-45-6789' }, failed: [] });
   let body = null, path = null;
   w._oneDrivePut = (p, content) => { path = p; body = content; return Promise.resolve({ ok: true, json: () => ({}) }); };
   await w.doBackupToOneDrive(true, true, 'correct horse battery');
@@ -90,12 +90,12 @@ test('restoring a locked file asks for the password, then imports the decrypted 
 
 test('a downloaded full export is the locked file, never plain JSON', async () => {
   const w = app();
-  w.getProfiles = () => ({ 'Pat Demo': { name: 'Pat Demo', invoices: [] } });
+  w._store.setItem('lhca_clients', JSON.stringify({ c1: { _name: 'Pat Demo', clientName: 'Pat Demo', invoices: [] } })); w._profilesCache = null;
   let written = null;
   w.Blob = function (parts) { written = parts.join(''); };
   w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {};
   const realConfirm = w.showConfirm; w.showConfirm = () => {};
-  await w._doExportProfiles(true, { ssns: { 'Pat Demo': '123-45-6789' }, failed: [] }, true, 'correct horse battery');
+  await w._doExportProfiles(true, { ssns: { c1: '123-45-6789' }, failed: [] }, true, 'correct horse battery');
   w.showConfirm = realConfirm;
   assert.ok(written, 'nothing downloaded');
   assert.ok(!written.includes('123-45-6789') && !written.includes('Pat Demo'), 'plain PHI in the downloaded file');

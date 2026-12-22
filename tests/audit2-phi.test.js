@@ -16,6 +16,8 @@ function seed(w) {
   w.saveCaregiversLS({ cg1: { name: 'Casey Giver', ssn: CG_SSN, miloginPassword: 'hunter2' } });
 }
 
+const byName = (c, n) => Object.values(c).find((r) => r && r._name === n);   // 7.13: backups are keyed by store key
+
 test('backup payload: masked mode contains NO full SSN — client or caregiver', () => {
   const w = loadApp(); seed(w);
   const json = JSON.stringify(w._buildBackupPayload(false));
@@ -29,7 +31,7 @@ test('backup payload: _clientSynced never leaves the device in EITHER mode', () 
   const w = loadApp(); seed(w);
   for (const full of [false, true]) {
     const p = w._buildBackupPayload(full);
-    assert.strictEqual(p.clients['Jane Doe']._clientSynced, undefined,
+    assert.strictEqual(byName(p.clients, 'Jane Doe')._clientSynced, undefined,
       'the dirty-tracking signature embeds the raw SSN — it must be stripped (full=' + full + ')');
   }
 });
@@ -37,7 +39,7 @@ test('backup payload: _clientSynced never leaves the device in EITHER mode', () 
 test('backup payload: the full-SSN mode is explicit, and records who exported it', () => {
   const w = loadApp(); seed(w);
   const p = w._buildBackupPayload(true);
-  assert.strictEqual(p.clients['Jane Doe'].ssn, SSN, 'an explicit full export still works');
+  assert.strictEqual(byName(p.clients, 'Jane Doe').ssn, SSN, 'an explicit full export still works');
   assert.strictEqual(p._includesFullSSN, true);
   assert.notStrictEqual(p._exportedBy, 'unknown',
     'window.signedInEmail was never assigned, so every backup was attributed to "unknown"');

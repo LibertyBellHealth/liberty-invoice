@@ -68,6 +68,10 @@ test('tasks and memory keyed by the old name follow the rename, without re-savin
   const w = loadApp(); seed(w);
   let saves = 0; w.saveTaskAPI = () => { saves++; };
   w.saveTodos([{ id: 't1', text: 'Call', client: 'Ann Lee', done: false }, { id: 't2', text: 'Other', client: 'Bo Ray', done: false }]);
+  // The store is renamed first, as the load does; a name-only task follows only once no one has the old name.
+  const st = JSON.parse(w._store.getItem('lhca_clients'));
+  for (const k in st) if (st[k]._name === 'Ann Lee') { st[k]._name = 'Ann Lee-Smith'; st[k].clientName = 'Ann Lee-Smith'; }
+  w._store.setItem('lhca_clients', JSON.stringify(st)); w._profilesCache = null;
   w._followRenames({ 'Ann Lee': 'Ann Lee-Smith' });
   assert.deepStrictEqual(Array.from(w.getTodos(), (t) => t.client), ['Ann Lee-Smith', 'Bo Ray']);
   assert.strictEqual(saves, 0);
