@@ -194,7 +194,10 @@ migration is verified; it is a temporary limit, not a business rule.
 - Single connection-pool promise: already done (db.js keeps one promise, cleared on failure).
 - 8.2 ✅ Save buttons say "Saving…" until the server confirms (client info, invoice, caregiver, caseworker,
   agency); a repeat data load joins the one in flight unless a save or sign-in happened since.
-- Still to do: measured performance work, comment trim.
+- 8.3 ✅ Measured with 100/300/400 made-up clients × 24 invoices: screens render in 1–16 ms; the cost was
+  saving. A client save blocked ~0.9 s at 400 clients (store re-read on every write; 3 write-backs per
+  save). Now ~0.5 s: saves reuse the stored names, and a confirmed save writes the store once.
+- Still to do: comment trim.
 
 ## Risks raised during the work
 

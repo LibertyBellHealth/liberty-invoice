@@ -6833,11 +6833,23 @@ function _foldLegacyIdMap(st){
   try{ _store.removeItem('lhca_id_map'); }catch(e){}
   return changed;
 }
+// The stored _name of each record, for the store text it was read from. saveClients needs only these, so
+// it skips re-reading the whole store (most of a save's cost with hundreds of clients).
+var _storedNames=null, _storedNamesRaw=null;
+function _storedNamesNow(){
+  var raw=_store.getItem('lhca_clients');
+  if(_storedNames&&raw===_storedNamesRaw)return _storedNames;
+  var st=_readClientStore(), n={};
+  for(var k in st){ if(st[k]&&typeof st[k]==='object')n[k]=st[k]._name; }
+  _storedNames=n; _storedNamesRaw=raw;
+  return n;
+}
 function _buildClientCaches(){
-  var st=_readClientStore(), c={}, nm={};
+  var st=_readClientStore(), c={}, nm={}, raw={};
   if(_foldLegacyIdMap(st)) _store.setItem('lhca_clients',JSON.stringify(st));
   for(var key in st){
     var prof=st[key]; if(!prof||typeof prof!=='object')continue;
+    raw[key]=prof._name;
     var name=prof._name||prof.clientName||key; delete prof._name;
     prof._key=key;
     if(_ssnMem[key]!==undefined) prof.ssn=_ssnMem[key];
@@ -6845,6 +6857,7 @@ function _buildClientCaches(){
     c[key]=prof; nm[key]=name;
   }
   _clientsCache=c; _clientNamesCache=nm; _clientCacheOk=true;
+  _storedNames=raw; _storedNamesRaw=_store.getItem('lhca_clients');
   Promise.resolve().then(function(){_clientCacheOk=null;});
 }
 // Clients by store key: every client, including any that share a name.
@@ -6875,15 +6888,18 @@ function _writeClients(out){
   // Memory overlays of clients no longer in the store go too.
   Object.keys(_ssnMem).forEach(function(k){ if(!out[k]) delete _ssnMem[k]; });
   Object.keys(_clientSyncedMem).forEach(function(k){ if(!out[k]) delete _clientSyncedMem[k]; });
-  _store.setItem('lhca_clients',JSON.stringify(out));
+  var txt=JSON.stringify(out);
+  _store.setItem('lhca_clients',txt);
+  var n={}; for(var k2 in out){ n[k2]=out[k2]._name; }
+  _storedNames=n; _storedNamesRaw=_store.getItem('lhca_clients');
   return true;
 }
 // Takes the key-keyed view back. A record's name is its _name if set, else the stored one.
 function saveClients(c){
-  var old=_readClientStore(), out={};
+  var old=_storedNamesNow(), out={};
   for(var key in c){
     var prof=c[key]; if(!prof||typeof prof!=='object')continue;
-    var name=prof._name||(old[key]&&old[key]._name)||prof.clientName||key;
+    var name=prof._name||old[key]||prof.clientName||key;
     out[key]=_clientForStore(key,prof,name);
   }
   return _writeClients(out);
@@ -10221,19 +10237,24 @@ function saveProfileSP(name, data, quiet) {
           // Re-read the record rather than writing back the call-time snapshot: a restore saves every client in
           // one pass, and each resolver would clobber its siblings' ids. The snapshot gets the id too, so the
           // invoice sync below posts to this row and not the deleted one.
-          var p = _recOf(_ref); if (p) { p._dbId = result.id; saveClients(getClients()); }
           data._dbId = result.id;
         }
         // Refresh the concurrency token so the NEXT save carries the current one (both in
         // memory and in the stored profile), otherwise the next edit would falsely 409.
         if (result.row_version) {
           data._rowVersion = result.row_version;
-          var pv = _recOf(_ref); if (pv) { pv._rowVersion = result.row_version; saveClients(getClients()); }
         }
         // Client write confirmed — advance the dirty-tracking baseline to the state we just
         // sent, so the NEXT save skips the client POST if nothing changes.
         data._clientSynced = _clientSigNow; data._base = _baseNow;
-        var pcs = _recOf(_ref); if (pcs) { pcs._clientSynced = _clientSigNow; pcs._base = _baseNow; saveClients(getClients()); }
+        // One store write for the id, version and baseline (it was three, each rewriting every client).
+        var pcs = _recOf(_ref);
+        if (pcs) {
+          if (!dbId && result.id) pcs._dbId = result.id;
+          if (result.row_version) pcs._rowVersion = result.row_version;
+          pcs._clientSynced = _clientSigNow; pcs._base = _baseNow;
+          saveClients(getClients());
+        }
         if (result._rebased) _reloadWhenSaved();   // pick up the other person's edit (a rename, say)
         // The server now holds this SSN: drop it from memory so later saves don't send it again.
         if (body.ssn) {
