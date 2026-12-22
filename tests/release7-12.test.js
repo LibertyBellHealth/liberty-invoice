@@ -185,7 +185,7 @@ test('deleting an invoice deletes the twin\'s, even if the other twin is opened 
   w.deleteInv(0);
   open(w, 'c7');
   s.ok(); await tick();
-  eq([s.dels.map((u) => u.split('/').pop()), per(w, 'c8').length, per(w, 'c7').length], [['80'], 0, 1]);
+  eq([s.dels.map((u) => u.split('/').pop()), per(w, 'c8').length, per(w, 'c7').length], [['80?expected_version=r80'], 0, 1]);
   eq(s.audits.map((a) => a.id), [8]);
 });
 
@@ -244,12 +244,12 @@ test('auto-generate makes one invoice per twin, and undo removes each from its o
   w._doAutoGenerateInvoices(w.findClientsEligibleForAutoGen(P), P);
   await tick();
   eq([per(w, 'c7').length, per(w, 'c8').length, s.saves.sort()], [1, 1, [7, 8]]);
-  const c = raw(w); c.c8.invoices[0].dbId = 801; c.c7.invoices[0].dbId = 701;
+  const c = raw(w); Object.assign(c.c8.invoices[0], { dbId: 801, rowVersion: 'r801' }); Object.assign(c.c7.invoices[0], { dbId: 701, rowVersion: 'r701' });
   w._store.setItem('lhca_clients', JSON.stringify(c)); w._profilesCache = null;
   const batch = w._getAutoGenUndoStack()[0];
   eq(batch.invoices.map((r) => r.clientId).sort(), [7, 8]);
   w.undoAutoGenBatch(batch.id); s.ok(); await tick();
-  eq([s.dels.map((u) => u.split('/').pop()).sort(), per(w, 'c7').length, per(w, 'c8').length], [['701', '801'], 0, 0]);
+  eq([s.dels.map((u) => u.split('/').pop()).sort(), per(w, 'c7').length, per(w, 'c8').length], [['701?expected_version=r701', '801?expected_version=r801'], 0, 0]);
 });
 
 test('an undo record from before 7.12 (name only) still finds its client', () => {
@@ -267,11 +267,12 @@ test('the monthly send attaches each twin\'s own invoice under a distinct file n
   const caps = [];
   stub(w, 'loadInvoiceForCapture', async (ref, i) => { caps.push(w._recOf(ref).medicaidId + ':' + i.dbId); });
   stub(w, 'captureInvoicePDF', async () => 'PDF');
-  stub(w, 'claimInvoiceSend', async (ids) => { s.claimed = ids; return { ok: true, attemptId: 'a1' }; });
+  stub(w, 'claimInvoiceSend', async (items) => { s.claimed = items.map((x) => x.id); s.pins = items; return { ok: true, attemptId: 'a1' }; });
   stub(w, 'recordInvoiceSend', async () => s.claimed.map((id) => ({ id, status: 'submitted', send_state: 'sent' })));
   stub(w, 'sendMailWithPDF', async (to, subj, body, atts) => { s.files = atts.map((a) => a.name); return { ok: true }; });
   await w._doMonthlyEmailSendInner('casey@example.com', 'Casey', P, [{ key: 'c7', name: 'Jane Doe' }, { key: 'c8', name: 'Jane Doe' }], 0, [], []);
   eq([caps, s.claimed], [['1111:70', '2222:80'], [70, 80]]);
+  eq(s.pins, [{ id: 70, version: 'r70', client_version: 'v7' }, { id: 80, version: 'r80', client_version: 'v8' }]);
   assert.strictEqual(new Set(s.files).size, 2, s.files.join());
   eq([per(w, 'c7')[0].status, per(w, 'c8')[0].status], ['submitted', 'submitted']);
 });

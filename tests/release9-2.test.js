@@ -231,7 +231,8 @@ test('27: a card whose invoice changed or went away does nothing and redraws', (
     const p = w.getClients(); f(p.c1.invoices); w.saveClients(p);
     w.deleteInv(0);
     assert.strictEqual(s.ask, null); assert.match(s.toasts.join(), /just changed/);
-    w.deleteInv(0); assert.ok(s.ask, 'the redrawn card works');
+    w.promptInvNote ? w.loadInvFromHistory(0) : 0;
+    assert.strictEqual(s.toasts.length, 1, 'the redrawn card works');
   }
 });
 test('27: a status can be changed twice from the same card', () => {

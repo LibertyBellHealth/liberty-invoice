@@ -199,13 +199,23 @@ function _newAttemptId(){
   try { crypto.getRandomValues(b); } catch (e) { for (var i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256); }
   return 'a' + Array.prototype.map.call(b, function(x){ return ('0' + x.toString(16)).slice(-2); }).join('');
 }
-async function claimInvoiceSend(dbIds, recipient, resend){
+// items: what each PDF was made from (_sendPin). The server refuses the claim if any of it changed since.
+function _sendPin(inv, prof){
+  return { id: inv && inv.dbId, version: (inv && inv.rowVersion) || '', client_version: (prof && prof._rowVersion) || '' };
+}
+async function claimInvoiceSend(items, recipient, resend){
   var attempt = _newAttemptId();
-  var body = { invoice_ids: dbIds, attempt_id: attempt, recipient: recipient || '', resend: !!resend };
+  var body = { invoices: items, invoice_ids: items.map(function(x){ return x.id; }), attempt_id: attempt, recipient: recipient || '', resend: !!resend };
   var r = await apiRequest('POST', '/invoices/send-claim', body);
   // Same attempt id, so asking again after a lost answer is safe: the server hands back its own claim.
   if (r.network && !r.stale) r = await apiRequest('POST', '/invoices/send-claim', body);
-  if (r.ok) return { ok: true, attemptId: attempt };
+  if (r.ok) {
+    var ids = {}; items.forEach(function(x){ ids[x.id] = 1; });
+    var all = getClients();   // so an unconfirmed send can say where it went
+    Object.keys(all).forEach(function(k){ ((all[k] && all[k].invoices) || []).forEach(function(iv){ if (iv && ids[iv.dbId]) iv.sendRecipient = recipient || ''; }); });
+    saveClients(all);
+    return { ok: true, attemptId: attempt };
+  }
   return { ok: false, status: r.status, conflict: !!r.conflict, network: !!r.network,
     rows: (r.data && r.data.invoices) || [], error: r.error, attemptId: attempt };
 }
@@ -255,7 +265,7 @@ function claimRefusalText(claim, nameById){
     if (r.send_state === 'uncertain' || (r.send_state === 'sending' && r.stale)) return who + ': the last send was never confirmed. Check Outlook’s Sent Items, then settle it on the Billing page.';
     if (r.send_state === 'sending') return who + ': being sent right now (another tab or device)';
     if (r.status === 'submitted' || r.send_state === 'sent') return who + ': already sent';
-    return '';
+    return who + ': the invoice, the client or the caseworker’s email changed after the PDF was made. Reload, check it, then send again.';
   }).filter(Boolean);
   return lines.length ? lines.join('\n') : 'These invoices changed on the server. Reload and try again.';
 }
@@ -481,7 +491,8 @@ function ffCheck(prefix,root){
   var els=(root||document).querySelectorAll('input[id^="'+prefix+'"]'), first=null;
   for(var i=0;i<els.length;i++){
     var el=els[i];
-    if(!_ffType(el)||!_ffEdited(el))continue;
+    // An SSN is checked however it got there (typed, or read from a card): a partial one replaces the full one.
+    if(!_ffType(el)||!(_ffEdited(el)||(_ffType(el)==='ssn'&&_typedSecret(el))))continue;
     if(!ffApply(el)&&!first)first=el;
   }
   if(first){try{first.focus();if(first.scrollIntoView)first.scrollIntoView({block:'center'});}catch(e){}return false;}
@@ -836,7 +847,7 @@ function navCaregivers(){
   if(typeof spToken!=='undefined'&&spToken&&Object.keys(getCaregivers()).length===0&&typeof loadCaregiversAPI==='function')loadCaregiversAPI();
   if(typeof revalidate==='function')revalidate();
 }
-function navSettings(){showPage('settings');bc([{l:'Settings'}]);document.getElementById('topbarActions').innerHTML='';renderSigSettings();updateSettingsAuth();renderEmailAuditTable();if(typeof loadSigningTemplates==='function')loadSigningTemplates();if(typeof revalidate==='function')revalidate();var sr=document.getElementById('stateRateInput');if(sr)sr.value=stateRate();var srs=document.getElementById('stateRateStatus');if(srs){if(stateRateIsDefault()){srs.style.color='#8a6d3b';srs.textContent='⚠ Not saved — invoices are using the built-in default $'+STATE_RATE_DEFAULT+'/hr. Press Save to confirm it.';}else{srs.style.color='#166534';srs.textContent='';}}if(typeof renderAgencySettings==='function')renderAgencySettings();}
+function navSettings(){showPage('settings');bc([{l:'Settings'}]);document.getElementById('topbarActions').innerHTML='';renderSigSettings();updateSettingsAuth();renderEmailAuditTable();if(typeof loadSigningTemplates==='function')loadSigningTemplates();if(typeof revalidate==='function')revalidate();var sr=document.getElementById('stateRateInput');if(sr){sr.value=stateRate();sr.disabled=!isInvoiceAdmin();sr.title=sr.disabled?'Only the account owner can change this':'';}var srs=document.getElementById('stateRateStatus');if(srs){if(stateRateIsDefault()){srs.style.color='#8a6d3b';srs.textContent='⚠ Not saved — invoices are using the built-in default $'+STATE_RATE_DEFAULT+'/hr. Press Save to confirm it.';}else{srs.style.color='#166534';srs.textContent='';}}if(typeof renderAgencySettings==='function')renderAgencySettings();}
 function navTasks(){showPage('tasks');bc([{l:'Tasks'}]);document.getElementById('topbarActions').innerHTML='';populateTodoClientSelect();renderTodos();if(typeof revalidate==='function')revalidate();}
 function navReports(){showPage('reports');bc([{l:'Reports'}]);document.getElementById('topbarActions').innerHTML='';renderReports();}
 
@@ -2009,7 +2020,12 @@ function _mdyToYmd(mdy){var p=String(mdy||'').split('/');if(p.length!==3)return 
 // 1st of the effective month as YYYY-MM-01 (the usual service start date on a DHS-1210).
 function _firstOfEffectiveMonth(effMdy){var p=String(effMdy||'').split('/');if(p.length!==3)return '';return p[2]+'-'+('0'+p[0]).slice(-2)+'-01';}
 // Approved time as HH:MM (e.g. 29:47), matching the DHS-1210. Empty when no hours set.
-function _authHM(a){ if(!a||a.hours==null)return ''; return a.hours+':'+('0'+(a.minutes||0)).slice(-2); }
+// Numbers only: this goes into the page as is.
+function _authHM(a){
+  if(!a||a.hours==null||a.hours==='')return '';
+  var h=Number(a.hours), m=Number(a.minutes||0);
+  return isFinite(h)&&isFinite(m)?h+':'+('0'+m).slice(-2):'';
+}
 // Parse "HH:MM" (or plain hours) back to {hours,minutes}.
 function _parseHM(v){ v=String(v||'').trim(); if(!v)return {hours:null,minutes:null}; var p=v.split(':'); var h=parseInt(p[0]); var m=p.length>1?parseInt(p[1]):0; return {hours:isNaN(h)?null:h, minutes:isNaN(m)?0:m}; }
 // ── Authorization tab — read-only display by default; Edit reveals the form ──
@@ -2529,8 +2545,9 @@ function saveClientInfo(opts){
   _savedWhenDone(document.getElementById('saveInfoBtn'),_infoSave,'Save Changes');
 }
 // Financial history is never deleted (ENGINEERING-RULES.md #9): a client with a sent or paid invoice is archived.
+// Submitted, paid, or in an email that went out or might have.
 function clientHasInvoiceHistory(prof){
-  return ((prof&&prof.invoices)||[]).some(function(i){return i&&(i.status==='submitted'||i.status==='paid');});
+  return ((prof&&prof.invoices)||[]).some(function(i){return i&&(i.status==='submitted'||i.status==='paid'||/^(sending|uncertain|sent)$/.test(i.sendState||''));});
 }
 function offerArchiveClient(ref){
   var name=_nameOfRef(ref);
@@ -2751,20 +2768,27 @@ function deleteInv(idx){
   if(!isInvoiceAdmin()){showAlert('Only the account owner can delete an invoice.');return;}
   var ref=_curRef(), inv=_histInv(idx);
   if(!inv)return;
-  // The dialog can stay open while the list re-sorts or another client opens: delete this invoice of this client.
-  showConfirm('Permanently delete the '+inv.billingPeriod+' invoice for '+activeProfileName+'? This cannot be undone.',function(){doDeleteInv(idx,ref,inv);},{title:'Delete Invoice',okText:'Delete'});
+  if((inv.status||'draft')!=='draft'){
+    showAlert('The '+inv.billingPeriod+' invoice is '+inv.status+', so it is part of your billing record and can’t be deleted.\n\nIf it was marked by mistake, change it back to Draft first, then delete it.',{title:'Not deleted'});
+    return;
+  }
+  // The dialog can stay open while the list re-sorts or another client opens: delete this invoice of this client,
+  // as it is now. The server refuses if it changes before the answer.
+  var seen=inv.rowVersion||'';
+  showConfirm('Permanently delete the '+inv.billingPeriod+' invoice for '+activeProfileName+'? This cannot be undone.',function(){doDeleteInv(idx,ref,inv,seen);},{title:'Delete Invoice',okText:'Delete'});
 }
-function doDeleteInv(idx,ref,inv){
+function doDeleteInv(idx,ref,inv,seen){
   if(!ref){ ref=_curRef(); var r0=curClient(); inv=r0&&r0.invoices&&r0.invoices[idx]; }
   var rec=_recOf(ref);
   if(!inv||!rec||!(rec.invoices||[]).some(function(x){return x===inv||(inv.dbId?x.dbId===inv.dbId:(!x.dbId&&(x.billingPeriod||'')===(inv.billingPeriod||'')&&x.savedAt===inv.savedAt));})){
     showAlert('That invoice is no longer in the list, so nothing was deleted.');return;
   }
   var clientName=_nameNow(ref);
-  _auditClientRef(ref,'Invoice DELETED for '+(inv.billingPeriod||'(no period)')+' by '+currentUserEmail());
   // Remove from LS by INVOICE IDENTITY (dbId, else period+savedAt) — the array index can
   // shift, and this runs later (after the server delete confirms).
-  var removeLocally=function(){
+  var removeLocally=function(audited){
+    // The server records its own deletes; older servers and never-saved drafts don't.
+    if(!audited)_auditClientRef(ref,'Invoice DELETED for '+(inv.billingPeriod||'(no period)')+' by '+currentUserEmail());
     var r2=_recOf(ref); if(!r2||!r2.invoices)return;
     var i = inv.dbId
       ? r2.invoices.findIndex(function(x){return x.dbId===inv.dbId;})
@@ -2774,7 +2798,7 @@ function doDeleteInv(idx,ref,inv){
   };
   // Delete server-side FIRST; remove locally ONLY on a confirmed delete. A no-dbId invoice
   // was never synced, so just remove it locally.
-  deleteInvoiceAPI(inv.dbId,clientName,inv.billingPeriod,removeLocally);
+  deleteInvoiceAPI(inv.dbId,clientName,inv.billingPeriod,removeLocally,seen!=null?seen:inv.rowVersion);
 }
 async function downloadInvoice(idx){
   var inv=_histInv(idx);if(!inv)return;
@@ -7922,8 +7946,9 @@ function _importProfilesRaw(raw,ev){
         }catch(e){ console.error('roster restore failed',e); }
         // Each client goes to the server, which compares it with the real record: missing clients are created,
         // existing ones only get empty fields and missing months. One at a time, in file order.
-        var invSkipped=[], sameName=[], chain=Promise.resolve();
-        var _afterRestore=function(k,r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(nameOf(k)+' '+x.period); });
+        var invSkipped=[], ssnSkipped=[], sameName=[], chain=Promise.resolve();
+        var _afterRestore=function(k,r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(nameOf(k)+' '+x.period+' ('+(x.reason==='owner only'?'only the owner can restore a sent or paid invoice':x.reason)+')'); });
+          if(r.ssnIncomplete) ssnSkipped.push(nameOf(k));
           return _restoreClientNotes(r&&r.id, imp[k]); };
         keys.forEach(function(k){
           var p=chain.then(function(){ return restoreClientOnServer(nameOf(k), imp[k], {id:backupId(k)}); })
@@ -7967,7 +7992,8 @@ function _importProfilesRaw(raw,ev){
           // Recorded on the server so the owner's dashboard shows an incomplete restore from any computer.
           _pushSettings({restore_last:{at:new Date().toISOString(),total:results.length,failed:failed.slice(0,50)}}).catch(function(){});
           if(typeof loadProfilesAPI==='function') loadProfilesAPI();   // show what the server now has
-          if(invSkipped.length) _summary+='\n\nOnly the owner can restore sent or paid invoices, so these were left out: '+invSkipped.join(', ')+'.';
+          if(invSkipped.length) _summary+='\n\nInvoices left out:\n• '+invSkipped.join('\n• ');
+          if(ssnSkipped.length) _summary+='\n\nThe backup has an incomplete Social Security number for these clients, so it was not restored: '+ssnSkipped.join(', ')+'.';
           if(sn.skipped.length){
             _summary=_summary.replace(/^Imported \d+ clients?/,'Imported '+(keys.length-sn.skipped.length)+' of '+keys.length+' client'+(keys.length>1?'s':''));
             _summary+='\n\nNot restored, because you said they are not the same person as the client here with that name: '+sn.skipped.join(', ')+'.';
@@ -9318,6 +9344,7 @@ async function sendEmail(){
   var btn=document.getElementById('sendEmailInvBtn');
   if(btn){btn.disabled=true;btn.textContent='Generating PDF…';}
   try{
+    var _pin=null;   // the saved version the PDF is made from
     // Persist the form before sending, so the saved record matches what the caseworker received.
     if(forClient&&bp){
       var rSE=_recOf(ref);
@@ -9340,6 +9367,7 @@ async function sendEmail(){
         if(!saveErr){
           var _sv=_findInv((_recOf(ref)||{}).invoices,bp);
           if(!_sv||!_sv.dbId||_sv._conflict)saveErr=new Error('the server did not confirm the invoice');
+          else _pin=_sendPin(_sv,_recOf(ref));
         }
         if(saveErr){
           if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
@@ -9385,7 +9413,7 @@ async function sendEmail(){
       return;
     }
     var _nm={}; _nm[_invNow.dbId]=recName;
-    var claim=await claimInvoiceSend([_invNow.dbId],ae,_invNow.status==='submitted');
+    var claim=await claimInvoiceSend([_pin||_sendPin(_invNow,_recOf(ref))],ae,_invNow.status==='submitted');
     if(!claim.ok){
       if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
       showAlert('Nothing was sent.\n\n'+claimRefusalText(claim,_nm),{title:'Invoice not sent',danger:true});
@@ -9445,17 +9473,17 @@ function saveStateRate(){
   var st=document.getElementById('stateRateStatus');
   if(!raw||isNaN(n)||n<=0){ if(st){st.style.color='#B91C1C';st.textContent='Enter a valid rate';} return; }
   var val=n.toFixed(2);
-  localStorage.setItem('lhca_state_rate',val); el.value=val;
+  if(!isInvoiceAdmin()){ el.value=stateRate(); if(st){st.style.color='#B91C1C';st.textContent='Only the account owner can change the billing rate.';} return; }
+  el.value=val;
   if(st){st.style.color='#5B5B5B';st.textContent='Saving…';}
-  // Report the real result. loadSettingsAPI makes the SERVER authoritative on the next load, so a
-  // silent failure here means the rate reverts and every invoice bills at the old rate.
+  // This computer uses the new rate only once the server has it, so two computers never bill different rates.
   _pushSettings({state_rate:val}).then(function(){
+    localStorage.setItem('lhca_state_rate',val);
     if(st){st.style.color='#166534';st.textContent='✓ Saved — $'+val+'/hr on all invoices';}
   },function(e){
     if(!st)return;
-    if(e&&e.notSignedIn){ st.style.color='#166534'; st.textContent='✓ Saved — $'+val+'/hr on all invoices (sign in to sync it to your other devices)'; return; }
     st.style.color='#B91C1C';
-    st.textContent='⚠ Saved on this device only — the server rejected it ('+((e&&e.message)||'error')+'). It will revert on reload.';
+    st.textContent='⚠ Not saved'+(e&&e.notSignedIn?': sign in first':' ('+((e&&e.message)||'error')+')')+'. Invoices still use $'+stateRate()+'/hr.';
   });
 }
 // ── App settings sync (state rate + agency) across the owner's devices ──
@@ -9470,7 +9498,11 @@ function _pushSettings(obj){
   // revert it (see the guard in loadSettingsAPI).
   return _trackRosterSave(
     fetch(API_BASE+'/settings',{method:'POST',headers:apiHeaders(),body:JSON.stringify(obj)})
-      .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r; }));
+      .then(async function(r){
+        if(r.ok) return r;
+        var j=null; try{ j=await r.json(); }catch(e){}
+        throw new Error((j&&j.error)||('HTTP '+r.status));
+      }));
 }
 function loadSettingsAPI(){
   var _t=_loadTicket();
@@ -10627,17 +10659,18 @@ function _parseAuth(v){
 }
 // Persist a client's invoices to SQL. New invoices INSERT; existing ones UPDATE with their
 // row_version so a concurrent edit 409s instead of silently overwriting.
-function _adoptInvoiceConflict(name, period, savedAt, inv, dbId, rowVersion, syncedSig, conflicted, serverVer) {
+function _adoptInvoiceConflict(name, period, savedAt, inv, dbId, rowVersion, syncedSig, conflicted, serverVer, why) {
   var apply = function (t) {
     if (!t) return;
     t.dbId = dbId;
     if (conflicted) {
       t._conflict = true;
+      if (why) t._refused = String(why); else delete t._refused;
       t._conflictVersion = serverVer || null;   // what an explicit "keep mine" would have to overwrite
       delete t.rowVersion;                      // never send a token this content did not come from
       delete t._synced;
     } else {
-      delete t._conflict; delete t._conflictVersion;
+      delete t._conflict; delete t._conflictVersion; delete t._refused;
       t.rowVersion = rowVersion || null;
       if (syncedSig) t._synced = syncedSig;     // identical to the server — a lost response, not a conflict
     }
@@ -10663,6 +10696,13 @@ function _offerInvoiceConflict(ref, periods, clientDbId) {
   var mine = (prof.invoices || []).filter(function (x) { return x && x._conflict && (x.billingPeriod || '') === period; })[0];
   if (!mine) return;
   var when = function (v) { var d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleString() : 'unknown time'; };
+  if (mine._refused) {
+    showConfirm(mine._refused + '\n\nYour changes to ' + name + '\u2019s ' + period + ' invoice were not saved. Discard them, or try again once that is settled.',
+      function () { resolveInvoiceConflict(ref, period, 'server'); if (typeof loadProfilesAPI === 'function') loadProfilesAPI(); },
+      { title: 'Invoice not saved', okText: 'Discard my changes', danger: true, cancelText: 'Decide later',
+        extraText: 'Try again', onExtra: function () { delete _invConflictAsked[ref + '|' + period]; resolveInvoiceConflict(ref, period, 'mine'); } });
+    return;
+  }
   var cap = function (st) { st = String(st || 'draft'); return st.charAt(0).toUpperCase() + st.slice(1); };
   fetch(API_BASE + '/invoices?clientId=' + encodeURIComponent(clientDbId), { headers: apiHeaders() })
     .then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; })
@@ -10698,7 +10738,7 @@ function resolveInvoiceConflict(clientName, billingPeriod, keep) {
   } else if (keep === 'mine') {
     var iv = prof.invoices[i];
     iv.rowVersion = iv._conflictVersion || null;
-    delete iv._conflict; delete iv._conflictVersion; delete iv._synced;
+    delete iv._conflict; delete iv._conflictVersion; delete iv._refused; delete iv._synced;
     logActivity('invoice', 'Invoice conflict ' + billingPeriod + ' for ' + clientName + ' resolved: OVERWROTE the server with the local copy');
   } else { return false; }
   saveClients(getClients());
@@ -10717,6 +10757,7 @@ function syncNewInvoices(name, data) {
   }
   var writeBacks = [];   // {isNew, dbId, period, savedAt, newId, newVersion, sig}
   var conflicts = [];    // billing periods the server rejected as stale (409)
+  var refused = [];      // the server's reason, when nobody else's edit was involved
   var hardError = null;  // first non-conflict failure (network / 5xx)
   return Promise.all(data.invoices.map(function (inv) {
     // Dirty-tracking: skip an existing invoice whose persisted fields are unchanged since its last confirmed
@@ -10751,6 +10792,14 @@ function syncNewInvoices(name, data) {
         // The server already has a row for this client+period: adopt its id and retry as an update instead of
         // duplicating. see DECISIONS.md#invoice-immutability
         return r.json().catch(function(){ return null; }).then(function (bodyJson) {
+          // Paid, or being sent: nobody else edited it, so say what the server said.
+          // Held like a conflict, so the edit can be tried again or discarded instead of failing every save.
+          if (bodyJson && (bodyJson.locked || bodyJson.sendUnresolved)) {
+            _adoptInvoiceConflict(ref, period, savedAt, inv, inv.dbId || bodyJson.id, null, null, true, inv.rowVersion, bodyJson.error);
+            refused.push('Invoice ' + (period || '(no period)') + ' was not saved. ' + bodyJson.error);
+            conflicts.push(period || '(no period)');
+            return null;
+          }
           if (!(bodyJson && bodyJson.id)) { conflicts.push(period || '(no period)'); return null; }
           var serverId = bodyJson.id, serverVer = bodyJson.row_version || null;
           return fetch(API_BASE + '/invoices?clientId=' + encodeURIComponent(clientDbId), { headers: apiHeaders() })
@@ -10819,7 +10868,7 @@ function syncNewInvoices(name, data) {
     if (conflicts.length) {
       // Another user changed these invoices since we loaded them. The stale write was rejected, so surface it
       // for a reload.
-      var ce = new Error('Invoice ' + conflicts.join(', ') + ' was changed by someone else. Your copy is kept ' +
+      var ce = new Error(refused.length === conflicts.length ? refused.join('\n') : 'Invoice ' + conflicts.join(', ') + ' was changed by someone else. Your copy is kept ' +
         'locally and is NOT being sent, so nothing was overwritten. Reload to see the server copy, then either ' +
         're-apply your edit or keep the server version.');
       ce.isConflict = true;
@@ -10837,17 +10886,20 @@ function syncNewInvoices(name, data) {
 function restoreClientOnServer(name, rec, opts){
   rec=rec||{}; opts=opts||{};   // name: the client's name, never a file or store key
   var client=_clientBody(name, rec, opts.id||undefined);
-  if(!/^\d{3}-?\d{2}-?\d{4}$/.test(String(rec.ssn||'').trim())) delete client.ssn;
+  var _ssn=String(rec.ssn||'').trim(), _ssnBad=_ssn&&!/^\d{3}-?\d{2}-?\d{4}$/.test(_ssn);
+  if(!_ssn||_ssnBad) delete client.ssn;
+  if(/[*•]/.test(_ssn)) _ssnBad=false;   // a masked backup: already explained
   var invoices=(Array.isArray(rec.invoices)?rec.invoices:[]).map(function(iv){
     return { billing_period: iv.billingPeriod||'', status: iv.status||'draft', invoice_note: iv.invoiceNote||'',
-      invoice_data: iv.data?JSON.stringify(iv.data):null };
+      invoice_data: iv.data?JSON.stringify(iv.data):null,
+      send_state: iv.sendState||'', send_recipient: iv.sendRecipient||'', send_claimed_at: iv.sendClaimedAt||'' };   // an unconfirmed send stays unconfirmed
   });
   var body={client:client,invoices:invoices};
   if(opts.targetId) body.target_id=opts.targetId;
   return apiRequest('POST','/homecare-clients/restore',body).then(function(r){
     if(r.status===409&&r.data&&r.data.code==='same_name') return {sameName:r.data.candidates||[]};
     if(!r.ok) throw new Error(r.error||('HTTP '+r.status));
-    return r.data||{};
+    return Object.assign({}, r.data||{}, _ssnBad?{ssnIncomplete:true}:{});
   });
 }
 // Asks, for each backup client that shares a name with a client here, whether they are the same person.
@@ -10910,17 +10962,26 @@ function deleteClientOnServer(ref) {
 // ── INVOICE status update via API ───────────────────────────
 // No separate status call: status persists through the invoice upsert (a PATCH double-wrote the row and
 // self-conflicted). The backend PATCH route still exists but is unused.
-function deleteInvoiceAPI(dbId, clientName, billingPeriod, onDeleted) {
+// version: the copy the owner was looking at. A changed, sent or unconfirmed invoice is refused; that is final,
+// so it is explained (onRefused, or a message) instead of offering Retry.
+function deleteInvoiceAPI(dbId, clientName, billingPeriod, onDeleted, version, onRefused) {
   if (!dbId) { if (onDeleted) onDeleted(); return; }
   aiTrack('InvoiceDeleted',{invoiceDbId:dbId,clientName:clientName||'',billingPeriod:billingPeriod||''});
   // D10: onDeleted runs only on a confirmed 2xx, so a failed delete never removes the row locally while it
   // lives on the server.
   var doDel=function(){return surfaceSaveFailure(
-    fetch(API_BASE + '/invoices/' + dbId, { method: 'DELETE', headers: apiHeaders() })
-      .then(function(r){
+    fetch(API_BASE + '/invoices/' + dbId + '?expected_version=' + encodeURIComponent(version || ''), { method: 'DELETE', headers: apiHeaders() })
+      .then(async function(r){
+        var j=null; try{ j=await r.json(); }catch(e){}
+        if(r.status===409||r.status===428||r.status===403){
+          var why=(j&&j.error)||'The invoice changed after this page loaded.';
+          if(onRefused) onRefused(why); else showAlert('The '+(billingPeriod||'')+' invoice for '+(clientName||'this client')+' was not deleted. '+why,{title:'Not deleted',danger:true});
+          if(typeof loadProfilesAPI==='function') loadProfilesAPI();
+          return r;
+        }
         // 404 means already gone (another device, or a double click), which is the goal: treat it as done.
-        if(!r.ok && r.status!==404)throw new Error('HTTP '+r.status);
-        if(onDeleted) onDeleted();
+        if(!r.ok && r.status!==404)throw new Error((j&&j.error)||('HTTP '+r.status));
+        if(onDeleted) onDeleted(!!(j&&j.audited));
         return r;
       }),
     'Delete invoice',doDel);};
@@ -13584,7 +13645,8 @@ function validateInvoiceForSend(name,prof,inv,cwRec){
   // Submitted/paid invoices are already done — no point flagging issues on them
   if(inv.status==='submitted'||inv.status==='paid')return [];
   var d=inv.data||{};
-  if(inv._conflict)issues.push('Someone else changed this invoice. Open the client and choose which version to keep first.');
+  if(inv._refused)issues.push('This invoice has changes the server refused. Open the client and save it to settle them first.');
+  else if(inv._conflict)issues.push('Someone else changed this invoice. Open the client and choose which version to keep first.');
   if(!prof.medicaidId)issues.push('Missing Medicaid ID');
   // The PDF prints the ID saved on the invoice, so it has to be this client's.
   else if(_idKey(d.medicaidId)&&_idKey(d.medicaidId)!==_idKey(prof.medicaidId))
@@ -13880,11 +13942,13 @@ function billingResolveSend(n,period,resolution){
   var msg=resolution==='sent'
     ? 'Mark the '+period+' invoice for '+n+' as sent?'+who+'\n\nOnly do this if you found the email in Outlook’s Sent Items. It will be set to Submitted.'
     : 'Mark the '+period+' invoice for '+n+' as NOT sent?'+who+'\n\nOnly do this if the email is not in Outlook’s Sent Items. It stays Draft and can be sent again.';
+  var seen=inv.rowVersion||'';   // the attempt this question is about; a later one is refused
   showConfirm(msg,async function(){
-    var r=await apiRequest('POST','/invoices/'+encodeURIComponent(inv.dbId)+'/send-resolve',{resolution:resolution});
+    var r=await apiRequest('POST','/invoices/'+encodeURIComponent(inv.dbId)+'/send-resolve',{resolution:resolution,expected_version:seen});
     if(r.stale)return;
     if(!r.ok){
-      showAlert('Nothing changed: '+(r.conflict?'this send was already settled, or is still in progress. Reload the Billing page.':(r.error||'the server did not answer'))+'.',{title:'Not saved',danger:true});
+      showAlert('Nothing changed: '+(r.conflict?'this send was already settled, or the invoice was sent again since. The latest is being loaded; check it before you answer again':(r.error||'the server did not answer'))+'.',{title:'Not saved',danger:true});
+      if(r.conflict||r.status===428)_refreshBillingData().then(function(){if(_billingPageOpen())renderBillingPage();}).catch(function(){});
       return;
     }
     applyInvoiceSendRows([r.data]);
@@ -14128,7 +14192,7 @@ function _autoGenBatchStatus(batch){
     if(!inv){missing++;return;}
     if(inv.status&&inv.status!=='draft'){sent++;return;}
     // Compare data hash with snapshot — if user edited the invoice, refuse undo
-    if(rec.dataHash&&rec.dataHash!==_quickInvoiceHash(inv.data)){edited++;return;}
+    if((rec.dataHash&&rec.dataHash!==_quickInvoiceHash(inv.data))||(inv.invoiceNote||'')){edited++;return;}
     ok++;
   });
   return {ok:ok,sent:sent,edited:edited,missing:missing};
@@ -14173,20 +14237,21 @@ function undoAutoGenBatch(batchId){
         var inv=prof.invoices.find(function(iv){return (batch.period&&iv.billingPeriod===batch.period)||iv.id===rec.invoiceId;});
         if(!inv)return;
         if(inv.status&&inv.status!=='draft')return;
-        if(rec.dataHash&&rec.dataHash!==_quickInvoiceHash(inv.data))return;
-        targets.push({clientName:rec.clientName,clientKey:prof._key,dbId:inv.dbId,billingPeriod:inv.billingPeriod,invoiceId:inv.id});
+        if((rec.dataHash&&rec.dataHash!==_quickInvoiceHash(inv.data))||(inv.invoiceNote||''))return;   // a note is someone's work too
+        targets.push({clientName:rec.clientName,clientKey:prof._key,dbId:inv.dbId,version:inv.rowVersion,billingPeriod:inv.billingPeriod,invoiceId:inv.id});
       });
       if(!targets.length){renderUndoBanner();return;}
       // Delete server-side via deleteInvoiceAPI (syncNewInvoices never deletes, so a local splice resurrects
       // on reload). finalize() runs once every delete confirms; a failed one keeps its row, a Retry toast,
       // and the batch on the stack.
-      var removed=0,settled=0;
+      var removed=0,settled=0,refused=[];
       var finalize=function(){
         if(settled<targets.length)return;
         var arr2=_getAutoGenUndoStack().filter(function(b){return b.id!==batchId;});
         _setAutoGenUndoStack(arr2);
         logActivity('invoice','Undid auto-generation: removed '+removed+' invoice'+(removed!==1?'s':'')+' for '+batch.period);
-        showAlert('✓ Removed '+removed+' auto-generated invoice'+(removed!==1?'s':'')+' for '+batch.period+'.',{title:'Undo Complete'});
+        showAlert((removed?'✓ ':'')+'Removed '+removed+' auto-generated invoice'+(removed!==1?'s':'')+' for '+batch.period+'.'+
+          (refused.length?'\n\nKept, because they changed after this page loaded:\n• '+refused.join('\n• '):''),{title:refused.length?'Some invoices were kept':'Undo Complete'});
         if(typeof previewMonthlyInvoices==='function')previewMonthlyInvoices();
         updateStats();renderUndoBanner();
       };
@@ -14200,7 +14265,7 @@ function undoAutoGenBatch(batchId){
             if(j>=0){prof.invoices.splice(j,1);saveClients(getClients());}
           }
           removed++;settled++;renderUndoBanner();finalize();
-        });
+        },t.version,function(){ refused.push(t.clientName); settled++; finalize(); });
       });
     },
     {title:'Undo Auto-Generation',okText:'Remove '+status.ok,danger:true}
@@ -14674,7 +14739,7 @@ async function sendAllCaseworkerEmails(period){
     sendable.map(function(x){return '• '+x.wname+' — '+x.readyCount+' invoice'+(x.readyCount>1?'s':'');}).join('\n')+
     '\n\nThis will send the emails one after another. Continue?',
     async function(){
-      var sentCount=0, failedWorkers=[];
+      var sentCount=0, failedWorkers=[], unsureWorkers=[], unrecorded=[];
       var BULK_THROTTLE_MS=3000; // 3-sec delay between caseworker sends — avoids burst-send pattern that trips spam filters
       for(var i=0;i<sendable.length;i++){
         var item=sendable[i];
@@ -14690,18 +14755,22 @@ async function sendAllCaseworkerEmails(period){
           // (Earlier bug: sendMonthlyEmail did fire-and-forget, causing parallel page-invoice usage and PDFs going to wrong worker.)
           var _res=await _doMonthlyEmailSend(item.group.email,item.wname,period,readyToSend,alreadySent.length,hasIssues,missingInvoice);
           // Count a caseworker as SENT only when the send reported success, or the closing toast counts failures.
-          if(_res&&_res.ok)sentCount++; else failedWorkers.push(item.wname);
+          // Unconfirmed is neither: that email may have gone out, so it must not be run again.
+          if(_res&&_res.ok){ sentCount++; if(_res.recorded===false)unrecorded.push(item.wname); }
+          else if(_res&&_res.uncertain)unsureWorkers.push(item.wname);
+          else failedWorkers.push(item.wname);
           // Throttle between sends (skip after the last one)
           if(i<sendable.length-1){
             await new Promise(function(r){setTimeout(r,BULK_THROTTLE_MS);});
           }
-        }catch(e){console.error('Send to '+item.wname+' failed:',e); failedWorkers.push(item.wname);}
+        }catch(e){console.error('Send to '+item.wname+' failed:',e); unsureWorkers.push(item.wname);}   // may have failed after Outlook took it
       }
       showToast('✓ Sent batches to '+sentCount+' caseworker'+(sentCount===1?'':'s')+'.',5000);
-      if(failedWorkers.length){
-        showAlert('These caseworkers were NOT sent — their clients are still Draft and will reappear next run:\n\n• '+
-          failedWorkers.join('\n• ')+'\n\nRe-run Send All, or send them individually.',{title:'Some batches failed',danger:true});
-      }
+      var _sum=[];
+      if(failedWorkers.length)_sum.push('NOT sent. Their clients are still Draft; run Send All again, or send them one at a time:\n• '+failedWorkers.join('\n• '));
+      if(unsureWorkers.length)_sum.push('NOT CONFIRMED. These emails may have gone out, so do not send them again yet. Check Outlook’s Sent Items, then settle each one on the Billing page:\n• '+unsureWorkers.join('\n• '));
+      if(unrecorded.length)_sum.push('Emailed, but not recorded as Submitted. Do not send again; use Retry on the red notice:\n• '+unrecorded.join('\n• '));
+      if(_sum.length)showAlert(_sum.join('\n\n'),{title:'Some batches need attention',danger:true});
       // Refresh preview
       previewMonthlyInvoices();
     },
@@ -14880,9 +14949,10 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
       continue;
     }
     try{
+      var _pin=_sendPin(inv,prof);   // before the PDF, so a change made while it renders refuses the claim
       var base64=await _captureInvoiceFor(_pk(c),inv,period);
       var fname=c.name.replace(/[^a-z0-9]/gi,'_')+(_namesakes(_pk(c))?'_'+String(prof.medicaidId||_pk(c)).replace(/[^a-z0-9]/gi,''):'')+'_'+period.replace('/','_')+'.pdf';
-      attachments.push({name:fname,base64:base64,clientName:c.name,clientKey:_pk(c)});
+      attachments.push({name:fname,base64:base64,clientName:c.name,clientKey:_pk(c),pin:_pin});
     }catch(e){console.error('PDF capture failed',e);_pdfFailed.push(c.name+' ('+(e&&e.message||'PDF failed')+')');}
   }
 
@@ -14969,9 +15039,8 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
   // Reserve these invoices on the server before Outlook is asked to send. A second tab, a double click or
   // a crash can then never email them twice.
   var _nameById={}, _ids=attachments.map(function(a){
-    var iv=_findInv((profiles[a.clientKey]||{}).invoices,period);
-    if(iv&&iv.dbId)_nameById[iv.dbId]=a.clientName;
-    return iv&&iv.dbId;
+    if(a.pin.id)_nameById[a.pin.id]=a.clientName;
+    return a.pin.id;
   });
   if(_ids.some(function(x){return !x;})){
     if(po)po.classList.remove('open');
@@ -14979,7 +15048,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
       '.\n\nOpen each invoice, save it, then send again.',{title:'Nothing sent',danger:true});
     return {ok:false,err:'unsaved'};
   }
-  var claim=await claimInvoiceSend(_ids,email,false);
+  var claim=await claimInvoiceSend(attachments.map(function(a){return a.pin;}),email,false);
   if(!claim.ok){
     if(po)po.classList.remove('open');
     showAlert('Nothing was sent to '+workerName+'.\n\n'+claimRefusalText(claim,_nameById),{title:'Nothing sent',danger:true});
@@ -15018,13 +15087,13 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
     if(_rows===null)_alertEmailedNotRecorded(_names,period,email);
     closeMonthlyInvModal();
     updateStats();
-    var toastMsg='✓ '+attachments.length+(isFollowUp?' additional':'')+' invoice'+(attachments.length>1?'s':'')+' emailed to '+workerDisplay+' — status set to Submitted';
+    var toastMsg='✓ '+attachments.length+(isFollowUp?' additional':'')+' invoice'+(attachments.length>1?'s':'')+' emailed to '+workerDisplay+(_rows===null?' — NOT recorded yet, see the red notice':' — status set to Submitted');
     if(hasIssues&&hasIssues.length){
       toastMsg+=' ('+hasIssues.length+' still need'+(hasIssues.length>1?'':'s')+' fixing)';
     }
     showToast(toastMsg,6000);
     // The batch caller reads this to decide sent-vs-failed, so both branches must return a result.
-    return {ok:true,sent:attachments.length};
+    return {ok:true,sent:attachments.length,recorded:_rows!==null};
   }else{
     var msg2='Email failed to send.';
     if(result.status===401)msg2='Authentication error (401) — please sign out and sign back in.';

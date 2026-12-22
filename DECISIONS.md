@@ -438,3 +438,9 @@ only for an older client with no working link, and only when exactly one casewor
 caseworkers may share a name. The old `id===X || name===Y` search could return an earlier caseworker
 whose name matched over the linked one. `migrate-link-caseworkers.sql` (backend) links name-only clients
 whose name matches one caseworker and lists the rest for a person to pick.
+
+## invoice-delete-drafts-only
+
+Release 9.3, 2026-12. Nobody, the owner included, can delete a Submitted or Paid invoice: it is the billing
+record. One marked by mistake goes back to Draft first, which leaves both steps in the history. The server
+checks the version, refuses while a send is open, and writes the history line itself.

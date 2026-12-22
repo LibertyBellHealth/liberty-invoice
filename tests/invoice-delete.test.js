@@ -33,12 +33,12 @@ test('a local-only invoice (no database id) is removed without calling the serve
 test('the local row is removed only after the server confirms', async () => {
   const w = app({ ok: true, status: 200 });
   let removed = false;
-  w.deleteInvoiceAPI(90, 'Jane Doe', '08/2026', () => { removed = true; });
+  w.deleteInvoiceAPI(90, 'Jane Doe', '08/2026', () => { removed = true; }, '00AA');
   assert.strictEqual(removed, false, 'must not remove locally before the server answers');
   await settle();
   assert.strictEqual(removed, true);
   assert.strictEqual(w.requests[0].method, 'DELETE');
-  assert.match(w.requests[0].url, /\/invoices\/90$/);
+  assert.match(w.requests[0].url, /\/invoices\/90\?expected_version=00AA$/);
 });
 
 test('a server error leaves the invoice in place and surfaces the failure', async () => {

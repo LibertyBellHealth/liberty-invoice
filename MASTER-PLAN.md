@@ -207,10 +207,12 @@ migration is verified; it is a temporary limit, not a business rule.
   someone else; Email Worker always uses the client's own caseworker and shows the recipient first; a
   refused or unconfirmed form email is never reported as sent; changing a field back after a save is
   saved; an SSN needs all nine digits; a shared office phone never overrides the caseworker's name.
-- 9.2 🔨 Billing: a draft is held on a wrong Medicaid ID, month, rate or unsaved copy; each month bills the
+- 9.2 ✅ Billing: a draft is held on a wrong Medicaid ID, month, rate or unsaved copy; each month bills the
   approval in force then; "5/2026" and "05/2026" are one month; Create manually keeps the chosen month;
   history cards act on the invoice they show; Paid questions name the client by ID, month and amount.
-- 9.3 Server guards: signing templates and files, invoice deletes and versions, send records, SSN length.
+- 9.3 🔨 Server guards: every invoice change, delete and send names the version it is about; a send also pins
+  the client and the caseworker's email; only drafts can be deleted; signing templates come only from the
+  template storage; SSNs are whole or refused; only the owner sets the rate. Website first, then the server.
 - 9.4 Saves: overwritten, lost or duplicated changes.
 - 9.5 Backup and restore, starting with the missing dated notes.
 - 9.6 Screen lock and signing.

@@ -133,7 +133,7 @@
     <div class="card">
       <div class="alert ok">
         <b>✓ Signed successfully.</b>
-        A copy has been emailed to <span id="successEmail"></span>.
+        <span id="successMail"></span>
       </div>
       <div style="margin-top:14px;text-align:center">
         <a id="dlLink" class="btn btn-primary" href="#" target="_blank" rel="noopener">Download Your Copy</a>
@@ -415,7 +415,9 @@ async function submitSignature(){
       return;
     }
     hide('signCard');
-    $('successEmail').textContent = data.recipientEmail || '';
+    // Signed either way; only promise an email that went out. Older servers don't say.
+    $('successMail').textContent = data.emailed === 'sent' ? 'A copy has been emailed to ' + (data.recipientEmail || 'you') + '.'
+      : 'We could not confirm that a copy was emailed to you. Please download your copy now, before you close this page.';
     $('dlLink').href = data.signedUrl;
     show('successCard');
     window.scrollTo({top:0,behavior:'smooth'});
