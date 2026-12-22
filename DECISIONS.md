@@ -498,6 +498,8 @@ Release 9.7, 2026-12. A history line used to be written when Save was pressed, s
 still read as done. It now waits with the record and travels inside the save; the server writes it after the
 change is stored and answers `audited`. A server without that field leaves it to the page. A failed save keeps
 its line for the retry; a conflict or a save that changed nothing drops it.
+Adding a client, staff member or invoice records a line the same way. The server does not write lines for a new
+client or for supervisors, so the page does.
 
 ## email-subjects
 
