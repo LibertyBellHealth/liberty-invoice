@@ -43,6 +43,9 @@ carrying only an effective date (a partial OCR read) generated a blank-total inv
 invoice then satisfied the "already has an invoice for this period" check — so the client silently
 stopped showing as missing one.
 
+Release 10.1: sending needs approved hours above zero too. A failed read of the form used to pass, so an
+invoice could go out that nothing had been compared with. The owner types the hours in once.
+
 ## current-record-across-async
 
 **The most important entry here.** The app names the record being worked on in a global —
@@ -134,6 +137,24 @@ Drafts are also held when the Medicaid ID they print is not the client's, and wh
 one in Settings, unless the owner accepts that rate for that month. Only drafts are checked; a Submitted
 or Paid invoice still prints exactly what was sent.
 
+Release 10.1: importing an older form files it for its own months and leaves the newer approval current
+(it used to replace it, so re-importing December erased January).
+
+## partial-first-month
+
+Release 10.1. The import suggests the 1st as the service start even when the approval starts mid-month, and
+bulk generation looked only at the start date, so a client approved on the 16th was billed the whole month.
+`_partialFirstDay` is now the one rule: in the client's first month, the later of the service start and the
+approval's date. The owner picks full or prorated; the app never does. A mid-month approval for someone
+already in service (an earlier start date, approval or invoice) is a renewal and is billed as a whole month
+on the new approval.
+
+## billed-time
+
+Release 10.1. An invoice's time is what the printed form certifies (`_billedMins`): page 1, or the
+billing-period total when page 2 is included. That total stays filled in while page 2 is hidden, so
+Billing, the export and the approval check used to read a number the form did not print.
+
 ## authorization-totals-disagree
 
 A DHS-1210-A packet can state the approved monthly total twice and the figures can differ. One real
@@ -222,6 +243,10 @@ invoices are **claimed** before Outlook is asked to send, then the outcome is re
 Billing page lists it, the owner checks Outlook's Sent Items, and marks it "It was sent" or "It
 wasn't sent". A claim that never reports back counts as uncertain after 15 minutes. Re-sending an
 invoice that is already Submitted stays possible from the invoice screen, as a deliberate choice.
+
+One invoice is held to the same checks as the monthly run (Release 10.1). The owner may confirm past a
+missing agency, signature or a different rate; never a wrong recipient, ID, total or approval. A Submitted
+invoice re-sent for the same time skips the approval check, since its approval may have been replaced.
 
 Staff may create and edit Draft invoices only. Submitting, marking Paid, unlocking and deleting are
 the owner's, and a Paid invoice's content cannot change, even by the owner, until it is unlocked

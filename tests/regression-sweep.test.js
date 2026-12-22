@@ -24,15 +24,15 @@ test('an over-bill typed into the VISIBLE Total Time is caught', () => {
 test('a complex-care total that exceeds the authorization is still caught', () => {
   const w = loadApp(); resetStorage(w); w.saveSigsLS([{ id: 1, data: 'x' }]);
   const issues = w.validateInvoiceForSend('Jane', prof({ hours: '20', minutes: '0' }),
-    inv({ svcHH: '15', svcMM: '00', cplxHH: '10', cplxMM: '00', grandHH: '25', grandMM: '00' }), CW);
+    inv({ svcHH: '15', svcMM: '00', hasComplex: true, cplxHH: '10', cplxMM: '00', grandHH: '25', grandMM: '00' }), CW);
   assert.ok(issues.some((i) => /exceeds the authorized/.test(i)), 'the complex-care case must not regress');
 });
 
 test('complex care with a blank billing-period total is flagged', () => {
   const w = loadApp(); resetStorage(w); w.saveSigsLS([{ id: 1, data: 'x' }]);
   const issues = w.validateInvoiceForSend('Jane', prof({ hours: '40', minutes: '0' }),
-    inv({ svcHH: '15', svcMM: '00', cplxHH: '10', cplxMM: '00', grandHH: '', grandMM: '' }), CW);
-  assert.ok(issues.some((i) => /Total Time for Billing Period" is blank/.test(i)),
+    inv({ svcHH: '15', svcMM: '00', hasComplex: true, cplxHH: '10', cplxMM: '00', grandHH: '', grandMM: '' }), CW);
+  assert.ok(issues.some((i) => /Total Time for Billing Period” is blank/.test(i)),
     'the form certifies svc + cplx across two pages while grand is blank');
 });
 

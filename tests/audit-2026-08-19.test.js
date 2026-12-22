@@ -116,7 +116,7 @@ test('hasBillableAuthorization: an effective date alone is not billable', () => 
   const w = loadApp();
   assert.strictEqual(w.hasAuthorization({ authorization: { effectiveDate: '07/01/2026' } }), true);
   assert.strictEqual(w.hasBillableAuthorization({ authorization: { effectiveDate: '07/01/2026' } }), false);
-  assert.strictEqual(w.hasBillableAuthorization({ authorization: { hours: 0, minutes: 0 } }), true);
+  assert.strictEqual(w.hasBillableAuthorization({ authorization: { hours: 0, minutes: 0 } }), false);
   assert.strictEqual(w.hasBillableAuthorization({ authorization: { hours: '', tasks: [{ task: 'x' }] } }), false);
   assert.strictEqual(w.hasBillableAuthorization({ authorization: { hours: 29, minutes: 47 } }), true);
 });

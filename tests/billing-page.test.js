@@ -15,7 +15,7 @@ function billingApp() {
   }
   w.document.getElementById('page-billing').classList.add('active');
   const auth = { hours: 20, minutes: 0, tasks: [] };
-  const inv = (st) => [{ billingPeriod: '11/2026', status: st, data: { grandHH: '20', grandMM: '00' } }];
+  const inv = (st) => [{ billingPeriod: '11/2026', status: st, data: { svcHH: '20', svcMM: '00', grandHH: '20', grandMM: '00' } }];
   w.saveProfilesLS({
     Ann: { clientName: 'Ann', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', authorization: auth, invoices: inv('draft') },
     Ben: { clientName: 'Ben', clientStatus: 'active', startDate: '2026-01-01', caseworkerId: 'cw1', authorization: auth, invoices: [] },
