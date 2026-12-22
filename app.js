@@ -956,7 +956,6 @@ function updateStats(){
   var d=new Date();var sm=document.getElementById('statMonth');if(sm)sm.textContent=String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();
   var sel=document.getElementById('filterCaregiver');
   if(sel){var cur=sel.value;sel.innerHTML='<option value="">All Caregivers</option>';var cgs=getCaregivers();Object.keys(cgs).forEach(function(id){var o=document.createElement('option');o.value=id;o.textContent=cgs[id].name;if(id===cur)o.selected=true;sel.appendChild(o);});}
-  renderAttentionPanel();
   if(typeof renderUndoBanner==='function')renderUndoBanner();
 }
 // Returns true if the given billing period (MM/YYYY) is on or after the client's startDate
@@ -1042,32 +1041,6 @@ function hasAuthorization(prof){
 function hasBillableAuthorization(prof,period){
   return _authHasHours(period?authForPeriod(prof,period):(prof&&prof.authorization));
 }
-function renderAttentionPanel(){
-  var panel=document.getElementById('attentionPanel');if(!panel)return;
-  var p=getClients(),items=[];
-  var d=new Date();
-  // Flag PREVIOUS month — current month is generated on the 1st of next month, so it's not "missing" yet
-  var prev=new Date(d.getFullYear(),d.getMonth()-1,1);
-  var prevPeriod=String(prev.getMonth()+1).padStart(2,'0')+'/'+prev.getFullYear();
-  var active=Object.keys(p).filter(function(k){return !p[k].clientStatus||p[k].clientStatus==='active';});
-  var missingPrev=active.filter(function(k){return clientDueForInvoice(p[k],prevPeriod) && !((p[k].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,prevPeriod);});});
-  if(missingPrev.length){
-    items.push({cls:'attn-warn',count:missingPrev.length,label:missingPrev.length+' active client'+(missingPrev.length>1?'s':'')+' missing invoice for '+prevPeriod,fn:'showMissingInvoicesModal(\''+prevPeriod+'\')'});
-  }
-  var stale=[];Object.keys(p).forEach(function(k){(p[k].invoices||[]).forEach(function(inv){if(inv.status==='submitted'){var age=(new Date()-new Date(inv.savedAt))/(1000*60*60*24);if(age>30)stale.push(1);}});});
-  if(stale.length)items.push({cls:'attn-danger',count:stale.length,label:stale.length+' submitted invoice'+(stale.length>1?'s':'')+' pending 30+ days — follow up on payment',fn:'openAllInvoicesModal(\'outstanding\')'});
-  var overdueTasks=shownTodos().filter(function(t){return !t.done&&t.due&&_isOverdueYmd(t.due);});
-  if(overdueTasks.length)items.push({cls:'attn-warn',count:overdueTasks.length,label:overdueTasks.length+' overdue task'+(overdueTasks.length>1?'s':''),fn:'navTasks()'});
-  if(!items.length)items.push({cls:'attn-ok',count:'',label:'No items require attention today',fn:null});
-  panel.innerHTML=items.map(function(it){
-    // The handler sits in a double-quoted attribute, so escape double quotes or the attribute ends early
-    // and the click silently does nothing.
-    return '<div class="attn-item '+it.cls+'"'+(it.fn?' onclick="'+String(it.fn).replace(/"/g,'&quot;')+'"':'')+'>'+
-      (it.count?'<span class="attn-count">'+it.count+'</span>':'')+
-      '<span class="attn-label">'+it.label+'</span>'+(it.fn?'<span class="attn-arrow">→</span>':'')+
-    '</div>';
-  }).join('');
-}
 // ── Home dashboard ───────────────────────────────────────────
 // Read-only: counts come from the roster and tasks already in memory, and every count opens the
 // list behind it. MDHHS reassessments and carrier authorization end dates are kept apart.
@@ -1126,8 +1099,21 @@ var _DASH_LISTS={
   noCaregiver:'Active, no caregiver assigned', noCaseworker:'Active, no caseworker or coordinator',
   renewSoon:REASSESS_ON?'Renewal due in 30 days (MDHHS reassessment or carrier authorization)':'Carrier authorization ending in 30 days'
 };
+// Owner only, like Billing: last month's missing invoices (the count Billing shows) and invoices unpaid 30+ days.
+function _dashBilling(){
+  var period=defaultGenInvPeriod(), p=getClients(), old=0;
+  Object.keys(p).forEach(function(k){
+    if(isCarrierClient(p[k]))return;
+    (p[k].invoices||[]).forEach(function(i){if(i&&i.status==='submitted'&&(Date.now()-new Date(i.savedAt))/864e5>30)old++;});
+  });
+  return {period:period,missing:_billingRows(period).filter(function(r){return !r.inv;}).length,unpaid:old};
+}
 var _dashLast=null;
 function dashOpen(key){
+  if(key==='billMissing'||key==='billUnpaid'){
+    if(key==='billMissing')_billPeriod=defaultGenInvPeriod();
+    _billTab=key==='billMissing'?'generate':'payments'; navBilling(); return;
+  }
   if(key==='tasks'){_taskView.tab='today';navTasks();return;}
   var d=_dashLast||dashboardData();
   navClientsPreset(_DASH_LISTS[key]||key, d[key]||[]);
@@ -1155,28 +1141,6 @@ function _dashRecent(){
   return out.slice(0,6);
 }
 function _dashMdy(ymd){var p=String(ymd||'').slice(0,10).split('-');return p.length===3?p[1]+'/'+p[2]+'/'+p[0]:'';}
-// Birthdays in the next `days` days, matching the backend email job: active people, YYYY-MM-DD dob,
-// Feb 29 greeted on Feb 28 in non-leap years. `note` says why no email would go out.
-function upcomingBirthdays(today,days){
-  today=today||_dashYmd(0); days=days==null?14:days;
-  var ty=+today.slice(0,4), leap=function(y){return (y%4===0&&y%100!==0)||y%400===0;}, out=[];
-  var okEmail=function(e){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e||'').trim());};
-  function add(kind,id,name,dob,email,optOut){
-    var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dob||'').trim()); if(!m)return;
-    var by=+m[1],bm=+m[2],bd=+m[3]; if(by<1900||by>ty||bm<1||bm>12||bd<1||bd>31)return;
-    for(var y=ty;y<=ty+1;y++){
-      var d=(bm===2&&bd===29&&!leap(y))?28:bd;
-      var ymd=y+'-'+('0'+bm).slice(-2)+'-'+('0'+d).slice(-2), n=_daysUntil(ymd,today);
-      if(n>=0){ if(n<=days)out.push({kind:kind,id:id,name:name,date:ymd,days:n,age:y-by,
-        note:optOut?'Opted out':(okEmail(email)?'':'No email on file')}); return; }
-    }
-  }
-  var p=getClients(); Object.keys(p).forEach(function(k){var c=p[k];
-    if((c.clientStatus||'active')==='active')add('Client',k,clientNameOf(k),c.dob,c.clientEmail,c.noBirthdayEmail);});
-  var cgs=getCaregivers(); Object.keys(cgs).forEach(function(id){var g=cgs[id];
-    if((g.status||'active')==='active')add('Caregiver',id,g.name||'Caregiver',g.dob,g.email,g.noBirthdayEmail);});
-  return out.sort(function(a,b){return a.days-b.days||String(a.name).localeCompare(String(b.name));});
-}
 function dashOpenCaregiver(id){navCaregivers();setTimeout(function(){openCgDetail(id);},50);}
 function dashCompleteTask(id){toggleTodo(id);renderDashboard();}
 function _initials(s){return String(s||'').split(/\s+/).map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();}
@@ -1203,6 +1167,10 @@ function renderDashboard(){
     ['authMissing','Authorization missing','Active clients','danger'],['noCaregiver','No caregiver','Active clients','warn'],
     ['noCaseworker','No caseworker','Active clients','warn'],['reassessSoon','Reassessment due soon','MDHHS · next 30 days','warn'],
     ['authSoon','Authorization ending soon','Managed care · next 30 days','warn']].filter(function(x){return REASSESS_ON||!/^reassess/.test(x[0]);});
+  if(isInvoiceAdmin()){
+    var bl=_dashBilling(); d.billMissing={length:bl.missing}; d.billUnpaid={length:bl.unpaid};
+    att.unshift(['billMissing','Missing invoices',_monthShort(bl.period),'danger'],['billUnpaid','Unpaid 30+ days','Submitted invoices','danger']);
+  }
   var attHtml=att.map(function(x){
     var n=d[x[0]].length;
     return '<button type="button" class="dash-att'+(n?'':' dash-zero')+'"'+(n?' onclick="dashOpen(\''+x[0]+'\')"':' disabled')+'>'+
@@ -1226,13 +1194,6 @@ function renderDashboard(){
       '<span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span><span class="dash-row-sub">'+esc(r.kind==='Reassessment'?'MDHHS · Reassessment':'Managed care · Authorization ends')+'</span></span>'+
       '<span class="dash-due"><b>'+_dashMdy(r.date)+'</b>'+(n<0?'<span class="late">'+(-n)+' days ago</span>':n+' day'+(n===1?'':'s'))+'</span></a>';
   }).join(''):'<div class="dash-empty">'+(REASSESS_ON?'No upcoming reassessments or authorization end dates.':'No managed care authorizations have an end date coming up.')+'</div>';
-  var bd=upcomingBirthdays(today,14);
-  var bdHtml=bd.length?bd.slice(0,8).map(function(b){
-    var open=b.kind==='Client'?' href="'+esc(buildClientUrl(b.id))+'"':' href="#" onclick="dashOpenCaregiver(\''+escJsAttr(b.id)+'\');return false;"';
-    return '<a class="dash-row dash-link"'+open+'><span class="dash-av">'+esc(_initials(b.name))+'</span>'+
-      '<span class="dash-row-main"><span class="dash-row-t">'+esc(b.name)+'</span><span class="dash-row-sub">'+esc(b.kind+' · turns '+b.age+(b.note?' · '+b.note:''))+'</span></span>'+
-      '<span class="dash-due"><b class="'+(b.days===0?'today':'')+'">'+(b.days===0?'Today':_dashMdy(b.date))+'</b>'+(b.days===0?'':b.days+' day'+(b.days===1?'':'s'))+'</span></a>';
-  }).join('')+(bd.length>8?'<div class="dash-empty">+'+(bd.length-8)+' more</div>':''):'<div class="dash-empty">No birthdays in the next 2 weeks.</div>';
   el.innerHTML=
     '<div class="dash-cards">'+cards+'</div>'+
     '<div class="dash-panels">'+
@@ -1240,7 +1201,6 @@ function renderDashboard(){
       '<section class="dash-panel"><h2>Upcoming renewals</h2>'+renHtml+'</section>'+
       '<section class="dash-panel dash-panel-wide"><h2>Needs attention</h2><div class="dash-att-grid">'+attHtml+'</div>'+
         '<div id="dashOwnerAtt" class="dash-owner-att"></div></section>'+
-      '<section class="dash-panel" id="dashBirthdays"><h2>Upcoming birthdays</h2>'+bdHtml+'</section>'+
     '</div>';
   // The dashboard repaints often; the owner rows come from memory and are re-fetched at most once a minute.
   renderOwnerAttention();
@@ -14389,42 +14349,6 @@ function defaultGenInvPeriod(){
   var d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);
   return String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();
 }
-// Lists the active clients missing an invoice for a period, with a jump to each client or straight to
-// its new invoice.
-function showMissingInvoicesModal(period){
-  var existing=document.getElementById('missingInvModal');if(existing)existing.remove();
-  var profiles=getClients();   // by key
-  var missing=Object.keys(profiles).filter(function(name){
-    var st=profiles[name].clientStatus||'active';
-    if(st!=='active')return false;
-    if(!clientDueForInvoice(profiles[name],period))return false; // #10: respect the service start date
-    return !((profiles[name].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);});
-  }).sort(_byClientName);
-  var ov=document.createElement('div');
-  ov.id='missingInvModal';ov.className='modal-overlay open';
-  var rows=missing.map(function(key){
-    var prof=profiles[key], name=clientNameOf(key)||'';
-    return '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);">'+
-      '<a href="'+buildClientUrl(key)+'" class="link-plain" style="font-size:13px;font-weight:600;" onclick="closeMissingInvModal()">'+esc(name)+(prof.medicaidId?' <span style="font-weight:400;color:var(--text-muted);font-size:11px;">'+esc(prof.medicaidId)+'</span>':'')+'</a>'+
-      '<button class="btn btn-primary btn-sm" style="font-size:11px;padding:4px 10px;white-space:nowrap;" onclick="_setActiveClient(_recOf(\''+escJsAttr(key)+'\')?\''+escJsAttr(key)+'\':null);closeMissingInvModal();navInvoice(null,\''+escJsAttr(period)+'\')">+ Invoice</button>'+
-    '</div>';
-  }).join('');
-  ov.innerHTML='<div class="modal-box" style="max-width:520px;">'+
-    '<h3>Missing invoices for '+esc(period)+'</h3>'+
-    (missing.length?
-      '<div style="font-size:11px;color:var(--text-muted);margin:4px 0 12px;">'+missing.length+' active client'+(missing.length>1?'s':'')+'</div>'+
-      '<div style="max-height:340px;overflow-y:auto;">'+rows+'</div>':
-      '<div style="font-size:13px;color:var(--text-muted);padding:16px 0;">✓ All active clients have an invoice for this period.</div>'
-    )+
-    '<div class="modal-row" style="display:flex;gap:8px;justify-content:space-between;margin-top:16px;">'+
-      (missing.length?'<button class="btn btn-secondary" onclick="closeMissingInvModal();openGenerateInvoicesModal();">Generate for all →</button>':'<span></span>')+
-      '<button class="btn btn-secondary" onclick="closeMissingInvModal()">Close</button>'+
-    '</div>'+
-  '</div>';
-  document.body.appendChild(ov);
-}
-function closeMissingInvModal(){var m=document.getElementById('missingInvModal');if(m)m.remove();}
-
 function openGenerateInvoicesModal(){
   if(!isInvoiceAdmin()){showAlert('Only the account owner can generate invoices.');return;}
   var existing=document.getElementById('genInvModal');if(existing)existing.remove();

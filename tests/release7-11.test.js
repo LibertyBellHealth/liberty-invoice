@@ -125,10 +125,8 @@ test('global search lists both twins, each opening its own', () => {
   eq(w.gsResults('2222').filter((x) => x.kind === 'Clients').map((x) => x.meta), ['2222']);
 });
 
-test('birthdays and recently viewed list a twin hidden from the name view', () => {
+test('recently viewed lists a twin hidden from the name view', () => {
   const { w } = app(); seedTwins(w);
-  const bd = w.upcomingBirthdays('2026-12-16', 14).filter((b) => b.kind === 'Client');
-  eq(bd.map((b) => b.id + ':' + b.name), ['c7:Jane Doe', 'c8:Jane Doe']);
   w._dashRemember('client', 'c8');
   eq(w._dashRecent().filter((r) => r.kind === 'Client').map((r) => r.href), ['#/client/8']);
 });
