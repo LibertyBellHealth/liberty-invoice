@@ -137,7 +137,6 @@ test('a restore pushes supervisors and signatures to the server, not just localS
     signatures: [{ id: 'sig_1', label: 'Owner', data: 'data:image/png;base64,AAA' }],
   });
   await new Promise((r) => setTimeout(r, 30));
-  assert.ok(w.getSupervisors().sup1, 'the supervisor must be restored locally');
   assert.ok(posted.some((p) => /supervisor/i.test(p.url)),
     'the supervisor never reached the DB: ' + posted.map((p) => p.url).join(' | '));
   assert.ok(posted.some((p) => /\/signatures/.test(p.url)),

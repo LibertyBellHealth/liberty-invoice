@@ -188,7 +188,7 @@ test('the backup carries tasks and says when a dataset could not be refreshed', 
   w.eval('spToken = "tok";');
   w.fetch = (url) => (/\/tasks/.test(String(url)) ? fail(500) : ok([]));
   const realErr = w.showDbError; w.showDbError = () => {};
-  const stale = await w._refreshForBackup();
+  const stale = await w._realRefreshForBackup();
   w.showDbError = realErr;
   assert.ok(stale.includes('tasks'), 'a failed task load went unnoticed: ' + JSON.stringify(stale));
   assert.ok(!stale.includes('caregivers'));

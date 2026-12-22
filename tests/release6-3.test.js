@@ -85,5 +85,5 @@ test('a restore records its result on the server, naming what failed', async () 
   for (let i = 0; i < 80 && !pushed.length; i++) await wait(5);
   assert.strictEqual(pushed.length, 1, shown.join(' | '));
   assert.strictEqual(pushed[0].restore_last.total, 2);
-  assert.deepStrictEqual(pushed[0].restore_last.failed, ['client Bad One']);
+  assert.deepStrictEqual(pushed[0].restore_last.failed, ['client Bad One (refused)']);
 });

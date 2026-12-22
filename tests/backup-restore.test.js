@@ -23,8 +23,8 @@ function quiet(w) {
   w.sent = {};
   w.restoreClientOnServer = (name, rec) => { w.sent[name] = rec; return Promise.resolve({}); };
   w.loadProfilesAPI = () => {};
-  w.saveCaregiverAPI = () => Promise.resolve();
-  w.saveCaseworkerAPI = () => Promise.resolve();
+  w.posted = [];
+  w.apiRequest = async (m, path, body) => { w.posted.push(path + ' ' + body.id); return { ok: true, status: 200, data: {} }; };
 }
 function restore(w, json) {
   w.importProfiles({ target: { files: [new w.File([json], 'backup.json', { type: 'application/json' })], value: '' } });
@@ -45,8 +45,7 @@ test('a OneDrive backup restores onto a wiped device', async () => {
   assert.strictEqual(p['Jane Doe'].medicaidId, '1234567890', 'client fields survive');
   assert.strictEqual(p['Jane Doe'].invoices.length, 1, 'invoices survive');
   assert.strictEqual(p['Jane Doe'].invoices[0].billingPeriod, '07/2026');
-  assert.strictEqual(Object.keys(w.getCaregivers()).length, 1, 'caregivers are restored');
-  assert.strictEqual(w.getCaseworkers().length, 1, 'caseworkers are restored');
+  assert.deepStrictEqual(Array.from(w.posted), ['/caregivers cg1', '/caseworkers cw1'], 'caregivers, then caseworkers, on the server');
 });
 
 test('the flat JSON export still restores, and metadata keys never become clients', async () => {

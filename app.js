@@ -29,7 +29,8 @@ var _docUploadedOnce = Object.create(null);   // document uploads that went thro
 function _loadTicket(){ return { a: _authGen, s: _saveGen }; }
 function _loadStale(t){ return !t || t.a !== _authGen || t.s !== _saveGen || _savesInFlight > 0; }
 // Successful loads per dataset, so a caller can tell a fresh load from a failed or dropped one.
-var _loadOk = { caregivers: 0, supervisors: 0, tasks: 0, signatures: 0 };
+var _loadOk = { caregivers: 0, supervisors: 0, tasks: 0, signatures: 0, notes: 0 };
+var _databaseId = '';   // the database's own name (from /settings); '' on a server older than Release 9.5
 var _apiTokenTimer = null; // handle for the self-rescheduling refresh; cleared on sign-out/idle
 
 // Microsoft identity — kept for Sign In and Outlook email
@@ -2914,7 +2915,7 @@ function loadClientNotesAPI(){
       Object.keys(old).forEach(function(k){ (old[k]||[]).forEach(function(n){
         if(n&&n._local&&!(m[k]||[]).some(function(x){return x.id===n.id;})) (m[k]=m[k]||[]).unshift(n);
       }); });
-      saveClientNotesMap(m);
+      saveClientNotesMap(m); _loadOk.notes++;
       if(activeProfileName)renderNotesList();
     })
     .catch(function(e){ console.error('Client notes load failed:',e); });
@@ -2943,10 +2944,14 @@ function _notesExportText(name,p){
 // client already has is skipped, and the key keeps a repeated restore from adding them twice. A backup
 // from before dated notes has the old notes box instead.
 function _hash36(str){ var h=2166136261; for(var i=0;i<str.length;i++){ h^=str.charCodeAt(i); h=Math.imul(h,16777619)>>>0; } return h.toString(36); }
+// Newest first. A file from before dated notes has one text.
+function _backupNotes(rec){
+  return Array.isArray(rec.notesLog)?rec.notesLog.filter(function(n){return n&&typeof n==='object';})
+    :(String(rec.clientNotes||'').trim()?[{body:rec.clientNotes,source:'legacy'}]:[]);
+}
 function _restoreClientNotes(cid, rec){
   if(!cid||!rec)return Promise.resolve();
-  var src=Array.isArray(rec.notesLog)?rec.notesLog.slice().reverse()
-    :(String(rec.clientNotes||'').trim()?[{body:rec.clientNotes,source:'legacy'}]:[]);
+  var src=_backupNotes(rec).slice().reverse();
   var have=(getClientNotesMap()[String(cid)]||[]).map(function(n){return String(n.body||'').trim();});
   var chain=Promise.resolve();
   src.forEach(function(n){
@@ -5844,14 +5849,31 @@ function _revealClientSsnField(inp,name){
     .then(function(){ inp.dataset.fetching=''; });
 }
 // Every client's full SSN, for a FULL backup or export only. An SSN edited this session wins.
+// Everything secret a full backup holds, and a line for each kind that could not all be read.
+async function _backupSecrets(){
+  var mi=await _fetchMiloginForBackup(), ss=await _fetchSsnForBackup(), cs=await _fetchClientSsnsForBackup(), missing=[];
+  var note=function(x,what){ if(x.failed.length)missing.push(x.failed.length+' '+what+(x.failed.length===1?'':'s')); };
+  note(mi,'MI Login password'); note(ss,'caregiver SSN'); note(cs,'client SSN');
+  var n=function(x,m){ return {expected:x.expected||0,included:Object.keys(m).length}; };
+  return {creds:mi.creds,ssns:ss.ssns,clientSsns:cs.ssns,missing:missing,
+    manifest:{miloginPasswords:n(mi,mi.creds),caregiverSsns:n(ss,ss.ssns),clientSsns:n(cs,cs.ssns)}};
+}
+function _askStaleBackup(stale){
+  return new Promise(function(res){
+    showConfirm('Couldn\u2019t load the latest '+stale.join(', ')+' from the database.\n\n'+
+      'You can still back up the copy on this computer, but it may be out of date. The file will be marked as possibly out of date.',
+      function(){res(true);},{title:'Backup may be out of date',okText:'Back up anyway',onCancel:function(){res(false);}});
+  });
+}
 async function _fetchClientSsnsForBackup(){
   // By store key, like the backup's clients; failures are listed by name.
-  var out={}, failed=[], p=getClients();
+  var out={}, failed=[], expected=0, p=getClients();
   var keys=Object.keys(p);
   for(var i=0;i<keys.length;i++){
     var k=keys[i], c=p[k], nm=clientNameOf(k)||k; if(!c)continue;
-    if(c.ssn){ out[k]=c.ssn; continue; }
-    if(!c.ssnLast4)continue;                       // none stored
+    if(c.ssn){ expected++; out[k]=c.ssn; continue; }
+    if(!c.ssnLast4&&!c.ssnOnFile)continue;         // none stored
+    expected++;
     var id=c._dbId||_clientIdFor(k); if(!id){ failed.push(nm); continue; }
     try{
       var r=await fetch(API_BASE+'/homecare-clients/'+encodeURIComponent(id)+'/ssn',{headers:apiHeaders()});
@@ -5859,7 +5881,7 @@ async function _fetchClientSsnsForBackup(){
       if(d&&typeof d.ssn==='string'&&d.ssn) out[k]=d.ssn; else failed.push(nm);
     }catch(e){ failed.push(nm); }
   }
-  return { ssns:out, failed:failed };
+  return { ssns:out, failed:failed, expected:expected };
 }
 function _maskClientSsn(prof){
   if(!prof)return;
@@ -7349,6 +7371,7 @@ function _msSinceLastBackup(){
 }
 async function maybeAutoBackupOneDrive(){
   if(!spToken)return; // not signed in yet
+  if(!isInvoiceAdmin())return;   // the owner's backup, in the owner's OneDrive; no copies in staff drives
   if(window._onedriveAutoRunning)return;
   // Wait for DB sync to finish — empty localStorage right after sign-in is normal
   // until loadProfilesAPI completes. Poll up to 60 seconds.
@@ -7481,7 +7504,7 @@ async function backupToOneDrive(){
 async function _fetchMiloginForBackup(){
   var out={}, cgs=getCaregivers();
   var ids=Object.keys(cgs).filter(function(id){
-    var c=cgs[id]; return c && (c.miloginUsername||c.milogin_username);
+    var c=cgs[id]; return c && (c.miloginOnFile||c.miloginUsername||c.milogin_username);
   });
   var failed=[];
   for(var i=0;i<ids.length;i++){
@@ -7490,11 +7513,12 @@ async function _fetchMiloginForBackup(){
       if(!r.ok){ failed.push(ids[i]); continue; }
       var d=await r.json();
       if(d&&typeof d.milogin_password==='string'&&d.milogin_password) out[ids[i]]=d.milogin_password;
+      else if(cgs[ids[i]].miloginOnFile) failed.push(ids[i]);   // stored, but the server can't read it
     }catch(e){ failed.push(ids[i]); }
   }
   // Never let a partial read pass as complete — a backup you believe holds the credentials but
   // doesn't is worse than one you know doesn't.
-  return { creds:out, failed:failed };
+  return { creds:out, failed:failed, expected:Object.keys(out).length+failed.length };
 }
 // Caregiver SSNs aren't in the roster or localStorage (only ones revealed this session are in memory), so
 // fetch them explicitly for a FULL backup, as the MI Login credential is.
@@ -7503,7 +7527,7 @@ async function _fetchSsnForBackup(){
   // Anyone who HAS a stored SSN: last4 present (the roster's proof one exists), or a full value
   // already in memory. A caregiver with neither has nothing to back up.
   var ids=Object.keys(cgs).filter(function(id){
-    var c=cgs[id]; return c && (c.ssnLast4 || c.ssn_last4 || c.ssn);
+    var c=cgs[id]; return c && (c.ssnLast4 || c.ssn_last4 || c.ssnOnFile || c.ssn);
   });
   var failed=[];
   for(var i=0;i<ids.length;i++){
@@ -7519,7 +7543,7 @@ async function _fetchSsnForBackup(){
   }
   // Same rule as the credentials: a backup you BELIEVE holds the SSNs but doesn't is worse than
   // one you know doesn't. Report what could not be read.
-  return { ssns:out, failed:failed };
+  return { ssns:out, failed:failed, expected:ids.length };
 }
 async function doBackupToOneDrive(includeFullSSN,silent,password){
   // Never write real SSNs/credentials to a file without a password.
@@ -7536,12 +7560,7 @@ async function doBackupToOneDrive(includeFullSSN,silent,password){
       if(_stale.length){
         // An automatic backup never stores an out-of-date copy; it tries again next time.
         if(silent)throw new Error('could not load the latest '+_stale.join(', ')+' from the database');
-        var _go=await new Promise(function(res){
-          showConfirm('Couldn\u2019t load the latest '+_stale.join(', ')+' from the database.\n\n'+
-            'You can still back up the copy on this computer, but it may be out of date. The file will be marked as possibly out of date.',
-            function(){res(true);},{title:'Backup may be out of date',okText:'Back up anyway',onCancel:function(){res(false);}});
-        });
-        if(!_go)return null;
+        if(!(await _askStaleBackup(_stale)))return null;
       }
     } else {
       _stale=['everything (not signed in)'];
@@ -7550,24 +7569,9 @@ async function doBackupToOneDrive(includeFullSSN,silent,password){
     // Build the backup payload (same logic as JSON export)
     var p=getClients();
     if(!Object.keys(p).length){throw new Error('No clients yet.');}
-    var _mi={creds:{},failed:[]}, _ss={ssns:{},failed:[]}, _cs={ssns:{},failed:[]};
-    if(includeFullSSN){
-      _mi=await _fetchMiloginForBackup();
-      _ss=await _fetchSsnForBackup();
-      _cs=await _fetchClientSsnsForBackup();
-      var _missing=[];
-      if(_mi.failed.length)_missing.push(_mi.failed.length+' MI Login credential'+(_mi.failed.length===1?'':'s'));
-      if(_ss.failed.length)_missing.push(_ss.failed.length+' caregiver SSN'+(_ss.failed.length===1?'':'s'));
-      if(_cs.failed.length)_missing.push(_cs.failed.length+' client SSN'+(_cs.failed.length===1?'':'s'));
-      if(_missing.length&&!silent){
-        showAlert('Could not read '+_missing.join(' and ')+'. The backup will be written WITHOUT '+
-          'them — everything else is included. A FULL backup missing these cannot fully rebuild a '+
-          'wiped device, so re-run it once the connection is healthy.',
-          {title:'Backup is not complete',danger:true});
-      }
-    }
-    var payload=_buildBackupPayload(includeFullSSN,_mi.creds,_ss.ssns,_cs.ssns);
-    if(_stale.length)payload._possiblyOutOfDate=_stale;
+    var sec=includeFullSSN?await _backupSecrets():null;
+    var payload=_buildBackupPayload(includeFullSSN,sec&&sec.creds,sec&&sec.ssns,sec&&sec.clientSsns,{secrets:sec,stale:_stale});
+    var _short=payload._incomplete||[];
     var content=JSON.stringify(payload);
     if(includeFullSSN)content=await _encryptBackup(content,password);
     var bytes=new Blob([content]).size;
@@ -7582,7 +7586,7 @@ async function doBackupToOneDrive(includeFullSSN,silent,password){
       var hms=ts.slice(11,19).replace(/:/g,'-');
       manualMarker='_'+hms+'_manual';
     }
-    var fname='liberty_clients_'+dateOnly+_BACKUP_ENV_TAG+manualMarker+(includeFullSSN?'_FULL':'_masked')+'.json';
+    var fname='liberty_clients_'+dateOnly+_BACKUP_ENV_TAG+manualMarker+(includeFullSSN?'_FULL':'_masked')+(_short.length?'_INCOMPLETE':'')+'.json';
     var path='Liberty Home Care Backups/'+fname;
     var resp=await _oneDrivePut(path,content,bytes);
     if(!resp.ok){
@@ -7602,11 +7606,12 @@ async function doBackupToOneDrive(includeFullSSN,silent,password){
         'Folder: Liberty Home Care Backups\n'+
         'Size: '+(bytes/1024).toFixed(1)+' KB\n'+
         'Contains: '+_backupCounts(payload)+'\n'+
+        _incompleteNote(_short)+
         (_stale.length?'\n⚠️ Possibly out of date: '+_stale.join(', ')+' could not be loaded from the database.\n':'')+
         (includeFullSSN?'\n🔒 Locked with your password. It holds full SSNs and MI Login passwords; you need the password to restore it.':'')+
         '\n\nClick Open to view in OneDrive, or OK to dismiss.',
         function(){if(info.webUrl)window.open(info.webUrl,'_blank');},
-        {title:'Manual Backup Complete',okText:'Open in OneDrive',danger:false,extraText:'OK',onExtra:function(){}}
+        {title:_short.length?'Backup is not complete':'Manual Backup Complete',okText:'Open in OneDrive',danger:false,extraText:'OK',onExtra:function(){}}
       );
     }
     return info;
@@ -7622,19 +7627,21 @@ async function doBackupToOneDrive(includeFullSSN,silent,password){
 // Reloads every dataset a backup contains; returns the names of those that did not load fresh.
 async function _refreshForBackup(){
   var p0=_profilesLoadOk, c0=_cwLoadOk, o0=Object.assign({},_loadOk);
-  await Promise.all([loadProfilesAPI(),loadCaregiversAPI(),loadCaseworkersAPI(),loadSupervisorsAPI(),loadTasksAPI(),loadSignaturesAPI()]
+  await Promise.all([loadProfilesAPI(),loadCaregiversAPI(),loadCaseworkersAPI(),loadSupervisorsAPI(),loadTasksAPI(),loadSignaturesAPI(),loadClientNotesAPI()]
     .map(function(pr){return Promise.resolve(pr).catch(function(){});}));
   var out=[];
   if(_profilesLoadOk<=p0)out.push('clients and invoices');
   if(_cwLoadOk<=c0)out.push('caseworkers');
-  [['caregivers','caregivers'],['supervisors','supervisors'],['tasks','tasks'],['signatures','signatures']].forEach(function(x){
+  var st=await apiRequest('GET','/settings');
+  if(!st.ok||!st.data)out.push('settings'); else _databaseId=String(st.data.database_id||'');
+  [['caregivers','caregivers'],['supervisors','supervisors'],['tasks','tasks'],['signatures','signatures'],['notes','client notes']].forEach(function(x){
     if(_loadOk[x[0]]<=o0[x[0]])out.push(x[1]);
   });
   return out;
 }
 function _backupCounts(pl){
-  var inv=0; Object.keys(pl.clients||{}).forEach(function(n){inv+=((pl.clients[n]||{}).invoices||[]).length;});
-  return Object.keys(pl.clients||{}).length+' clients, '+inv+' invoices, '+Object.keys(pl.caregivers||{}).length+' caregivers, '+
+  var inv=0,nt=0; Object.keys(pl.clients||{}).forEach(function(n){var c=pl.clients[n]||{};inv+=(c.invoices||[]).length;nt+=(c.notesLog||[]).length;});
+  return Object.keys(pl.clients||{}).length+' clients, '+inv+' invoices, '+nt+' dated notes, '+Object.keys(pl.caregivers||{}).length+' caregivers, '+
     (pl.caseworkers||[]).length+' caseworkers, '+(pl.tasks||[]).length+' tasks';
 }
 // Graph's simple upload stops at 4 MB; larger files go through an upload session in 3.2 MB pieces.
@@ -7664,7 +7671,9 @@ function _stripInternalPHI(copy){
 // A restore tells this from an older name-keyed file by _clientsKeyedBy. see DECISIONS.md#backup-by-key
 function _backupClients(){
   var c=getClients(), out={};
-  Object.keys(c).forEach(function(k){ var r=JSON.parse(JSON.stringify(c[k])); r._name=clientNameOf(k); out[k]=r; });
+  Object.keys(c).forEach(function(k){ var r=JSON.parse(JSON.stringify(c[k])); r._name=clientNameOf(k);
+    var nl=_notesFor(k); if(nl.length) r.notesLog=nl.map(function(n){ return {id:n.id,body:n.body,author:n.author,created_at:n.created_at,source:n.source||null}; });
+    out[k]=r; });
   return _stripInternalPHI(out);
 }
 function _maskSsnValue(v){
@@ -7673,7 +7682,8 @@ function _maskSsnValue(v){
 }
 // The whole backup payload, built in one testable place. Everything that leaves this device for
 // OneDrive goes through here, so the SSN rules are enforced once and can be pinned by a test.
-function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId,ssnByClient){
+// Used for the OneDrive backup and the downloaded one alike. info: {secrets: _backupSecrets(), stale: [...]}
+function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId,ssnByClient,info){
   var copy=_backupClients();
   Object.keys(copy).forEach(function(k){
     var prof=copy[k]; if(!prof)return;
@@ -7693,14 +7703,21 @@ function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId,ssnByClient)
     if(includeFullSSN && ssnByCgId && ssnByCgId[id]) c.ssn=ssnByCgId[id];
     if(!includeFullSSN && c.ssn) c.ssn=_maskSsnValue(c.ssn);
   });
-  return {
+  info=info||{};
+  var count={clients:Object.keys(copy).length,invoices:0,notes:0,caregivers:Object.keys(cgCopy).length,
+    caseworkers:getCaseworkers().length,supervisors:Object.keys(getSupervisors()).length,signatures:getSigs().length,tasks:getTodos().length};
+  Object.keys(copy).forEach(function(k){ count.invoices+=(copy[k].invoices||[]).length; count.notes+=(copy[k].notesLog||[]).length; });
+  var sec=info.secrets||{}, out={
     _exportedAt:new Date().toISOString(),
     _exportedBy:currentUserEmail(),   // window.signedInEmail was never assigned — every backup said "unknown"
     _includesFullSSN:!!includeFullSSN,
     _appVersion:'liberty-homecare-v13',
     // The database these client ids belong to. A restore uses them only against the same one.
+    _databaseId:_databaseId||undefined,
     _apiBase:API_BASE,
     _clientsKeyedBy:'store',
+    // What the file should hold, so a short one shows itself. Counts only.
+    _manifest:Object.assign(count,sec.manifest||{}),
     caregivers:cgCopy,
     caseworkers:getCaseworkers(),
     // Supervisors were in NO backup and no restore branch — a wiped device lost every supervisor
@@ -7712,13 +7729,21 @@ function _buildBackupPayload(includeFullSSN,miloginByCgId,ssnByCgId,ssnByClient)
     tasks:getTodos(),
     clients:copy
   };
+  if(sec.missing&&sec.missing.length)out._incomplete=sec.missing;
+  if(info.stale&&info.stale.length)out._possiblyOutOfDate=info.stale;
+  return out;
 }
-function doExportProfiles(includeFullSSN,password){
-  if(!includeFullSSN) return _doExportProfiles(false,{ssns:{},failed:[]});
-  if(!password){showAlert('A full backup must be locked with a password.');return Promise.resolve();}
+function _incompleteNote(list){
+  return list&&list.length?'\n\u26a0\ufe0f Could not read '+list.join(' and ')+'. The file is marked INCOMPLETE and can\u2019t fully rebuild a lost database, so make another one.\n':'';
+}
+async function doExportProfiles(includeFullSSN,password){
+  if(includeFullSSN&&!password){showAlert('A full backup must be locked with a password.');return;}
+  showToast('Getting the latest from the database\u2026',3000);
+  var stale=await _refreshForBackup();
+  if(stale.length&&!(await _askStaleBackup(stale)))return;
   // Recorded before the SSN reads start, so even an export that fails partway is in the log.
-  _logRosterExport(true);
-  return _fetchClientSsnsForBackup().then(function(cs){ return _doExportProfiles(true,cs,true,password); });
+  _logRosterExport(includeFullSSN);
+  return _doExportProfiles(includeFullSSN,includeFullSSN?await _backupSecrets():null,password,stale);
 }
 function _logRosterExport(includeFullSSN){
   // HIPAA §164.528: a bulk extract of the roster is a disclosure. It used to leave no record at all.
@@ -7729,30 +7754,20 @@ function _logRosterExport(includeFullSSN){
       names.forEach(function(k){ _auditClientRef(k,'Included in a FULL-SSN roster export'); });
   }catch(e){ console.error('export audit failed',e); }
 }
-function _doExportProfiles(includeFullSSN,_cs,_logged,password){
-  // A copy, by store key: live data is not touched.
-  var copy=_backupClients();
-  Object.keys(copy).forEach(function(k){
-    var prof=copy[k]; if(!prof)return;
-    if(includeFullSSN){ if(_cs.ssns[k]) prof.ssn=_cs.ssns[k]; }
-    else _maskClientSsn(prof);
-    var _nl=_notesFor(k);
-    if(_nl.length) prof.notesLog=_nl.map(function(n){ return {body:n.body,author:n.author,created_at:n.created_at,source:n.source||null}; });
-  });
-  if(includeFullSSN&&_cs.failed.length)
-    showAlert('Could not read the SSN of '+_cs.failed.join(', ')+'. The file is written without them.',{title:'Export is not complete',danger:true});
-  if(!_logged)_logRosterExport(includeFullSSN);
-  var fname='liberty_clients_'+_localYmd()+_BACKUP_ENV_TAG+(includeFullSSN?'_FULL':'_masked')+'.json';
+function _doExportProfiles(includeFullSSN,sec,password,stale){
+  if(includeFullSSN&&!password){ showAlert('A full backup must be locked with a password.'); return Promise.resolve(); }
+  var pl=_buildBackupPayload(includeFullSSN,sec&&sec.creds,sec&&sec.ssns,sec&&sec.clientSsns,{secrets:sec,stale:stale}), short=pl._incomplete||[];
+  var fname='liberty_clients_'+_localYmd()+_BACKUP_ENV_TAG+(includeFullSSN?'_FULL':'_masked')+(short.length?'_INCOMPLETE':'')+'.json';
   function save(text){
     var b=new Blob([text],{type:'application/json'}),u=URL.createObjectURL(b);
     var a=document.createElement('a');a.href=u;a.download=fname;a.click();URL.revokeObjectURL(u);
   }
-  copy=Object.assign({_clientsKeyedBy:'store'},copy);
-  if(!includeFullSSN){ save(JSON.stringify(copy,null,2)); return Promise.resolve(); }
-  if(!password){ showAlert('A full backup must be locked with a password.'); return Promise.resolve(); }
-  return _encryptBackup(JSON.stringify(copy),password).then(function(text){
+  if(!includeFullSSN){ save(JSON.stringify(pl,null,2)); return Promise.resolve(); }
+  return _encryptBackup(JSON.stringify(pl),password).then(function(text){
     save(text);
-    showConfirm('Password-locked backup downloaded.\n\nFile: '+fname+'\n\nYou need the password to restore it. Still store it somewhere safe and do not email or share it.',function(){},{title:'Backup Locked',okText:'OK',danger:false});
+    showConfirm('Password-locked backup downloaded.\n\nFile: '+fname+'\nContains: '+_backupCounts(pl)+'\n'+_incompleteNote(short)+
+      '\nYou need the password to restore it. Still store it somewhere safe and do not email or share it.',function(){},
+      {title:short.length?'Backup is not complete':'Backup Locked',okText:'OK',danger:false});
   });
 }
 
@@ -7909,6 +7924,7 @@ async function _doExportClientsAsPDFFolders(clientsWithInvoices,profiles){
 }
 // Two shapes are importable: the JSON export ({name:{...}}) and the OneDrive backup
 // ({clients:{...}, caregivers:{...}, ...}). Treating every top-level key as a client restored none.
+function _strList(v){ return Array.isArray(v)?v.map(String):[]; }
 function _parseBackupFile(raw){
   var imp=JSON.parse(raw);
   if(!imp||typeof imp!=='object')throw new Error('not an object');
@@ -7924,7 +7940,8 @@ function _parseBackupFile(raw){
              supervisors:imp.supervisors||null,
              signatures:imp.signatures||null,
              meta:{ exportedAt:imp._exportedAt||'', exportedBy:imp._exportedBy||'', includesFullSSN:!!imp._includesFullSSN,
-                    apiBase:imp._apiBase||'' } };
+                    apiBase:imp._apiBase||'', databaseId:typeof imp._databaseId==='string'?imp._databaseId:'',
+                    incomplete:_strList(imp._incomplete), outOfDate:_strList(imp._possiblyOutOfDate) } };
   }
   // Flat export. Drop any underscore-prefixed metadata defensively so it can never become a client.
   var clients={}; Object.keys(objs(imp)).forEach(function(k){ if(k.charAt(0)!=='_')clients[k]=imp[k]; });
@@ -7952,179 +7969,126 @@ function importProfiles(ev){
   };r.readAsText(file);
 }
 function _importProfilesRaw(raw,ev){
-  (function(){
+  try{
+    var parsed=_parseBackupFile(raw), keys=Object.keys(parsed.clients), nameOf=parsed.nameOf||function(k){return k;}, meta=parsed.meta||{};
+    if(!keys.length){showConfirm('No clients found in that file.',function(){},{title:'Nothing to Import',okText:'OK',danger:false});return;}
+    var here={}; Object.keys(getClients()).forEach(function(k){ here[clientNameOf(k)]=1; });
+    var conf=keys.map(nameOf).filter(function(n){return here[n];});
+    var warn=_backupWarnings(meta);
+    if(!conf.length&&!warn){ _runRestore(parsed); return; }
+    showConfirm(warn+(conf.length?conf.length+' client'+(conf.length>1?'s are':' is')+' already here: '+conf.join(', ')+'.\n\n'+
+      'Their current details and invoices are kept. The backup only fills in empty fields and missing notes and months, '+
+      'so an old backup can never undo newer work. ':'')+'Clients not here yet are restored in full.\n\n'+
+      'If the backup can\u2019t show that a client is the same person as one here with that name, you will be asked.',
+      function(){ _runRestore(parsed); },{title:'Restore from backup',okText:'Restore'});
+  }catch(err){showConfirm('Could not read that file. It may be corrupted or not a valid JSON export.',function(){},{title:'Import Failed',okText:'OK',danger:false});}
+  finally{ if(ev&&ev.target)ev.target.value=''; }
+}
+function _backupWarnings(meta){
+  return (meta.incomplete&&meta.incomplete.length?'\u26a0\ufe0f This backup is INCOMPLETE. It was made without '+meta.incomplete.join(' and ')+'.\n\n':'')+
+    (meta.outOfDate&&meta.outOfDate.length?'\u26a0\ufe0f This backup may be out of date: '+meta.outOfDate.join(', ')+' could not be loaded when it was made.\n\n':'');
+}
+// Restores a parsed backup. Everything goes to the server, which adds what is missing and changes nothing that
+// is here; nothing is written to this browser first. People before the records that point at them.
+var _restoreRunning=false;
+async function _runRestore(parsed){
+  if(_restoreRunning){ showAlert('A restore is already running. Wait for it to finish.'); return; }
+  _restoreRunning=true;
+  try{ await _doRestore(parsed); }
+  catch(e){ console.error('restore stopped',e); showAlert('The restore stopped: '+((e&&e.message)||e)+'. Import the same file again; records that were saved are left alone.',{title:'Import INCOMPLETE',danger:true}); }
+  finally{ _restoreRunning=false; }
+}
+async function _doRestore(parsed){
+  var imp=parsed.clients, keys=Object.keys(imp), nameOf=parsed.nameOf||function(k){return k;}, meta=parsed.meta||{};
+  showToast('Checking what is already here\u2026',3000);
+  var stale=await _refreshForBackup();
+  if(stale.length){ showConfirm('Nothing was restored. The latest '+stale.join(', ')+' could not be loaded, so what is missing can\u2019t be told. Check your connection and import the file again.',
+    function(){},{title:'Import Failed',okText:'OK',danger:false}); return; }
+  var total=0, failed=[], added={caregivers:0,caseworkers:0,supervisors:0,signatures:0};
+  var send=async function(kind,label,path,body){
+    total++;
+    var r=await apiRequest('POST',path,body);
+    if(!r.ok){ failed.push(label); console.error('restore write failed ['+label+']:',r.error); }
+    else if(!(r.data&&r.data.existing)) added[kind]++;   // someone may have added it meanwhile
+  };
+  var missing=function(o,have){ return o&&typeof o==='object'&&!Array.isArray(o)?Object.keys(o).filter(function(id){return o[id]&&!have[id];}):[]; };
+  var roster=function(b){ return Object.assign(b,{only_if_missing:true}); };
+  await Promise.all(missing(parsed.supervisors,getSupervisors()).map(function(id){ var x=parsed.supervisors[id];
+    return send('supervisors','supervisor '+(x.name||id),'/supervisors',roster(Object.assign(_cwBody(x),{id:id}))); })
+    .concat(missing(parsed.caregivers,getCaregivers()).map(function(id){
+      var x=parsed.caregivers[id], b=_cgBody(id,x);
+      // A masked backup's '***-**-1234' is not an SSN.
+      if(!/^\d{3}-?\d{2}-?\d{4}$/.test(b.ssn)) delete b.ssn;
+      if(!b.milogin_password) delete b.milogin_password;
+      return send('caregivers','caregiver '+(x.name||id),'/caregivers',roster(b)); })));
+  var cwHere={}; getCaseworkers().forEach(function(c){ if(c)cwHere[c.id]=1; });
+  await Promise.all((Array.isArray(parsed.caseworkers)?parsed.caseworkers:[]).filter(function(c){return c&&c.id!=null&&!cwHere[c.id];})
+    .map(function(c){ return send('caseworkers','caseworker '+(c.name||c.id),'/caseworkers',roster(_cwBody(c))); }));
+  var sigHere={}; getSigs().forEach(function(x){ if(x)sigHere[x.id]=1; });
+  await Promise.all((Array.isArray(parsed.signatures)?parsed.signatures:[]).filter(function(x){return x&&x.id&&!sigHere[x.id];})
+    .map(function(x){ return send('signatures','signature '+(x.label||x.id),'/signatures',{id:x.id,label:x.label||'',data_url:x.data||x.data_url||''}); }));
+
+  // Clients one at a time, in file order. A backup's ids count only in the database they came from; a file
+  // from before Release 9.5 has only the address. see DECISIONS.md#restore-by-id
+  var sameDb=meta.databaseId&&_databaseId?meta.databaseId===_databaseId:!!(meta.apiBase&&meta.apiBase===API_BASE);
+  // One file, two records of one name: two people. What one record became is not offered to the next.
+  var byStore=parsed.keyedBy==='store', used={}, asks=[], skipped=[], invSkipped=[], ssnSkipped=[], notes=0, clientsDone=0;
+  var opts=function(k,more){
+    var id=parseInt(imp[k]._dbId,10); id=id>0?id:null;
+    return Object.assign({id:sameDb?id:null,databaseId:sameDb?meta.databaseId:'',restoreKey:meta.databaseId&&id?'bk_'+meta.databaseId+'_'+id:'',
+      notIds:Object.keys(used).map(Number)},more);
+  };
+  var free=function(c){ return !used[c.id]; };
+  var one=async function(k,more){
     try{
-      var parsed=_parseBackupFile(raw);
-      var imp=parsed.clients,keys=Object.keys(imp);
-      // A file key is only an index into this file; the client's name comes from nameOf.
-      var nameOf=parsed.nameOf||function(k){return k;};
-      var here={}; Object.keys(getClients()).forEach(function(k){ here[clientNameOf(k)]=1; });
-      // A backup's client ids are used only if it was taken from this database. An older backup has no
-      // marker: its clients are matched by name never, and a same-name client is put to the owner.
-      // see DECISIONS.md#restore-by-id
-      var trustIds=!!(parsed.meta&&parsed.meta.apiBase&&parsed.meta.apiBase===API_BASE);
-      var backupId=function(name){ var r=imp[name]; var v=trustIds&&r?parseInt(r._dbId,10):NaN; return v>0?v:null; };
-      var cl=getClients();
-      if(!keys.length){showConfirm('No clients found in that file.',function(){},{title:'Nothing to Import',okText:'OK',danger:false});return;}
-      // For each imported record: if SSN looks masked (***-**-****), preserve any existing real SSN
-      keys.forEach(function(name){
-        // The real SSN is taken only from the same client (by id), never from a namesake.
-        var incoming=imp[name],bid=backupId(name),existing=bid?cl['c'+bid]:null;
-        if(incoming&&incoming.ssn&&/^\*\*\*-\*\*-/.test(incoming.ssn)){
-          // Masked SSN — keep existing real value if we have one, otherwise drop the masked placeholder
-          if(existing&&existing.ssn&&!/^\*\*\*-\*\*-/.test(existing.ssn)){
-            incoming.ssn=existing.ssn;
-          } else {
-            delete incoming.ssn;
-          }
-        }
-      });
-      var conf=keys.filter(function(k){return here[nameOf(k)];}).map(nameOf);
-      function doImport(){
-        // Restore rosters MISSING locally (a wiped device has none) and push them to the server; existing records
-        // are left alone so a restore never overwrites newer work.
-        var restored={caregivers:0,caseworkers:0,supervisors:0,signatures:0};
-        // Track every server write this restore starts, so completion is reported rather than assumed: a restore
-        // isn't done until the data is safe beyond this browser.
-        var writes=[];
-        var _track=function(label,pr){ if(pr&&typeof pr.then==='function')writes.push({label:label,p:pr}); };
-        try{
-          if(parsed.caregivers&&typeof parsed.caregivers==='object'){
-            var cgs=getCaregivers(),cgAdd=[];
-            Object.keys(parsed.caregivers).forEach(function(id){
-              if(!cgs[id]&&parsed.caregivers[id]){ cgs[id]=parsed.caregivers[id]; cgAdd.push(id); }
-            });
-            if(cgAdd.length){
-              // A MASKED backup's '***-**-1234' is not an SSN and would overwrite the real encrypted value (the weekly
-              // auto-backup is always masked), so demote it to the last-4 display field. A restored record also must
-              // not claim the server's current row_version.
-              cgAdd.forEach(function(id){ if(cgs[id]) delete cgs[id]._rowVersion; });
-              cgAdd.forEach(function(id){
-                var _c=cgs[id]; if(!_c||!/^\*+-\*+-/.test(_c.ssn||''))return;
-                if(!_c.ssnLast4){ var _d=String(_c.ssn).replace(/\D/g,''); if(_d.length>=4)_c.ssnLast4=_d.slice(-4); }
-                delete _c.ssn;
-              });
-              saveCaregiversLS(cgs); restored.caregivers=cgAdd.length;
-              cgAdd.forEach(function(id){ if(typeof saveCaregiverAPI==='function')_track('caregiver '+((cgs[id]&&cgs[id].name)||id),saveCaregiverAPI(id,cgs[id],true)); }); }
-          }
-          if(Array.isArray(parsed.caseworkers)){
-            var cws=getCaseworkers(),have={}; cws.forEach(function(c){ if(c&&c.id!=null)have[c.id]=1; });
-            var cwAdd=parsed.caseworkers.filter(function(c){ return c&&c.id!=null&&!have[c.id]; });
-            cwAdd.forEach(function(c){ if(c) delete c._rowVersion; });
-            if(cwAdd.length){ saveCaseworkersLS(cws.concat(cwAdd)); restored.caseworkers=cwAdd.length;
-              cwAdd.forEach(function(c){ if(typeof saveCaseworkerAPI==='function')_track('caseworker '+((c&&c.name)||(c&&c.id)),saveCaseworkerAPI(c,true)); }); }
-          }
-          if(parsed.supervisors&&typeof parsed.supervisors==='object'){
-            var sups=getSupervisors(),supAdd=[];
-            Object.keys(parsed.supervisors).forEach(function(id){
-              if(!sups[id]&&parsed.supervisors[id]){ sups[id]=parsed.supervisors[id]; supAdd.push(id); }
-            });
-            supAdd.forEach(function(id){ if(sups[id]) delete sups[id]._rowVersion; });
-            if(supAdd.length){ saveSupervisorsLS(sups); restored.supervisors=supAdd.length;
-              supAdd.forEach(function(id){ if(typeof saveSupervisorAPI==='function')_track('supervisor '+((sups[id]&&sups[id].name)||id),saveSupervisorAPI(sups[id])); }); }
-          }
-          if(Array.isArray(parsed.signatures)&&typeof saveSigsLS==='function'){
-            var sigs=getSigs(),sHave={}; sigs.forEach(function(x){ if(x&&x.id)sHave[x.id]=1; });
-            var sAdd=parsed.signatures.filter(function(x){ return x&&x.id&&!sHave[x.id]; });
-            if(sAdd.length){ saveSigsLS(sigs.concat(sAdd)); restored.signatures=sAdd.length;
-              // C3: push restored signatures to the database too, like every other roster. A signature certifies an
-              // invoice.
-              sAdd.forEach(function(x){
-                try{
-                  _track('signature '+(x.label||x.id),
-                    fetch(API_BASE+'/signatures',{method:'POST',headers:apiHeaders(),
-                      body:JSON.stringify({id:x.id,label:x.label||'',data_url:x.data||x.data_url||''})})
-                      .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r; }));
-                }catch(e){ _track('signature '+(x.label||x.id), Promise.reject(e)); }
-              });
-            }
-          }
-        }catch(e){ console.error('roster restore failed',e); }
-        // Each client goes to the server, which compares it with the real record: missing clients are created,
-        // existing ones only get empty fields and missing months. One at a time, in file order.
-        var invSkipped=[], ssnSkipped=[], sameName=[], chain=Promise.resolve();
-        var _afterRestore=function(k,r){ (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(nameOf(k)+' '+x.period+' ('+(x.reason==='owner only'?'only the owner can restore a sent or paid invoice':x.reason)+')'); });
-          if(r.ssnIncomplete) ssnSkipped.push(nameOf(k));
-          return _restoreClientNotes(r&&r.id, imp[k]); };
-        keys.forEach(function(k){
-          var p=chain.then(function(){ return restoreClientOnServer(nameOf(k), imp[k], {id:backupId(k)}); })
-            .then(function(r){ if(r&&r.sameName){ sameName.push({key:k,name:nameOf(k),cands:r.sameName}); return; }
-              return _afterRestore(k,r); });
-          chain=p.catch(function(){});
-          _track('client '+nameOf(k), p);
-        });
-        renderSidebarClients();renderClientGrid();updateStats();
-        var _extra=[];
-        if(restored.caregivers)_extra.push(restored.caregivers+' caregiver'+(restored.caregivers>1?'s':''));
-        if(restored.caseworkers)_extra.push(restored.caseworkers+' caseworker'+(restored.caseworkers>1?'s':''));
-        if(restored.supervisors)_extra.push(restored.supervisors+' supervisor'+(restored.supervisors>1?'s':''));
-        if(restored.signatures)_extra.push(restored.signatures+' signature'+(restored.signatures>1?'s':''));
-        var _meta=parsed.meta&&parsed.meta.exportedAt?('\n\nBackup taken '+new Date(parsed.meta.exportedAt).toLocaleString()+
-          (parsed.meta.exportedBy?(' by '+parsed.meta.exportedBy):'')+
-          (parsed.meta.includesFullSSN?'':'\n\nNote: this backup was MASKED, so SSNs were not restored — they remain as stored on the server.')):'';
-        var _summary='Imported '+keys.length+' client'+(keys.length>1?'s':'')+
-          (_extra.length?(', plus '+_extra.join(', ')):'')+'.'+_meta+
-          (parsed.keyedBy==='store'?'':'\n\nThis backup is from before clients with the same name were kept apart: if two clients shared a name then, only one of them is in this file.');
-        if(!writes.length){
-          showConfirm(_summary,function(){},{title:'Import Complete',okText:'OK',danger:false});
-          return;
-        }
-        showToast('Restoring '+writes.length+' record'+(writes.length===1?'':'s')+' to the database…',4000);
-        // allSettled, not all: one failed record must not hide the fate of the other 200.
-        Promise.allSettled(writes.map(function(x){return x.p;})).then(function(results){
-          // Clients the server could not match by id but that share a name with one here: the owner
-          // decides, one at a time. Skipped ones are listed.
-          return _resolveSameNameRestores(sameName, imp, _afterRestore).then(function(sn){ return {results:results,sn:sn}; });
-        }).then(function(all){
-          var results=all.results, sn=all.sn;
-          var failed=[];
-          results.forEach(function(r,i){
-            if(r.status==='rejected'){
-              failed.push(writes[i].label);
-              console.error('restore write failed ['+writes[i].label+']:', r.reason);
-            }
-          });
-          var okCount=results.length-failed.length-sn.skipped.length;
-          // Recorded on the server so the owner's dashboard shows an incomplete restore from any computer.
-          _pushSettings({restore_last:{at:new Date().toISOString(),total:results.length,failed:failed.slice(0,50)}}).catch(function(){});
-          if(typeof loadProfilesAPI==='function') loadProfilesAPI();   // show what the server now has
-          if(invSkipped.length) _summary+='\n\nInvoices left out:\n• '+invSkipped.join('\n• ');
-          if(ssnSkipped.length) _summary+='\n\nThe backup has an incomplete Social Security number for these clients, so it was not restored: '+ssnSkipped.join(', ')+'.';
-          if(sn.skipped.length){
-            _summary=_summary.replace(/^Imported \d+ clients?/,'Imported '+(keys.length-sn.skipped.length)+' of '+keys.length+' client'+(keys.length>1?'s':''));
-            _summary+='\n\nNot restored, because you said they are not the same person as the client here with that name: '+sn.skipped.join(', ')+'.';
-          }
-          sn.failed.forEach(function(f){ failed.push(f); });
-          if(!failed.length){
-            logActivity('import','Restore complete — '+okCount+' record(s) written to the database');
-            showConfirm(_summary+(okCount?'\n\nAll '+okCount+' record'+(okCount===1?'':'s')+' confirmed saved to the database.':'\n\nNothing was written to the database.'),
-              function(){},{title:'Import Complete',okText:'OK',danger:false});
-            return;
-          }
-          // NEVER say "complete" when something did not land. Name the records so they can be
-          // re-tried deliberately; the local copies are still here, so a second import fixes them.
-          logActivity('import','Restore INCOMPLETE — '+okCount+' saved, '+failed.length+' FAILED: '+failed.slice(0,20).join(', '));
-          showConfirm(_summary+
-            '\n\n⚠ NOT FULLY RESTORED. '+okCount+' record'+(okCount===1?'':'s')+' reached the database, but '+
-            failed.length+' FAILED:\n\n• '+failed.slice(0,15).join('\n• ')+
-            (failed.length>15?('\n…and '+(failed.length-15)+' more.'):'')+
-            '\n\nThose records exist only in this browser right now. Check your connection and import the '+
-            'same file again — records that already saved are left alone.',
-            function(){},{title:'Import INCOMPLETE',okText:'OK',danger:true});
-        });
-      }
-      if(conf.length){
-        showConfirm(conf.length+' client'+(conf.length>1?'s are':' is')+' already here: '+conf.join(', ')+'.\n\n'+
-          'Their current details and invoices are kept. The backup only fills in empty fields and missing months, '+
-          'so an old backup can never undo newer work. Clients not here yet are restored in full.'+
-          (trustIds?'':'\n\nThis backup is from an older version, so for each client here with the same name you will be asked whether it is the same person.'),
-          doImport,{title:'Restore from backup',okText:'Restore'});
-      } else {
-        doImport();
-      }
-    }catch(err){showConfirm('Could not read that file. It may be corrupted or not a valid JSON export.',function(){},{title:'Import Failed',okText:'OK',danger:false});}
-    ev.target.value='';
-  })();
+      var r=await restoreClientOnServer(nameOf(k),imp[k],opts(k,more));
+      if(r.sameName) return r.sameName;
+      if(byStore&&r.id)used[r.id]=1;
+      clientsDone++;
+      (r.invoicesSkipped||[]).forEach(function(x){ invSkipped.push(nameOf(k)+' '+x.period+' ('+(x.reason==='owner only'?'only the owner can restore a sent or paid invoice':x.reason)+')'); });
+      if(r.ssnIncomplete)ssnSkipped.push(nameOf(k));
+      // The server restores the notes with the client; one older than Release 9.5 doesn't.
+      if(r.notesAdded===undefined) await _restoreClientNotes(r.id,imp[k]); else notes+=r.notesAdded;
+    }catch(e){ console.error('restore failed ['+nameOf(k)+']:',e); failed.push('client '+nameOf(k)+(e&&e.message?' ('+e.message+')':'')); }
+    return null;
+  };
+  showToast('Restoring '+(total+keys.length)+' records to the database\u2026',4000);
+  for(var i=0;i<keys.length;i++){ total++; var c0=await one(keys[i]); if(c0)asks.push({key:keys[i],cands:c0}); }
+  // Clients the server could not tell apart from one here: the owner decides, one at a time.
+  for(var j=0;j<asks.length;j++){
+    // An older server also lists clients this file already became: with none left, it is a separate person.
+    var k=asks[j].key, cands=asks[j].cands.filter(free), same=null;
+    for(var n=0;n<cands.length&&!same;n++) if(await _askSameRestore(nameOf(k),imp[k],cands[n]))same=cands[n];
+    if(same) await one(k,{targetId:same.id});
+    else if(!cands.length||await _askSeparateRestore(nameOf(k),imp[k])) await one(k,{createNew:true});
+    else skipped.push(nameOf(k));
+  }
+
+  // Recorded last, with every failure in it, so the owner's dashboard shows an incomplete restore from any computer.
+  _pushSettings({restore_last:{at:new Date().toISOString(),total:total,failed:failed.slice(0,50)}}).catch(function(){});
+  loadProfilesAPI();   // show what the server now has, rosters and notes included
+  var ok=total-failed.length-skipped.length, many=function(x,w){ return x?[x+' '+w+(x>1?'s':'')]:[]; };
+  var extra=many(added.caregivers,'caregiver').concat(many(added.caseworkers,'caseworker'),many(added.supervisors,'supervisor'),many(added.signatures,'signature'),many(notes,'dated note'));
+  var sum='Imported '+(clientsDone<keys.length?clientsDone+' of ':'')+keys.length+' client'+(keys.length>1?'s':'')+(extra.length?', plus '+extra.join(', '):'')+'.';
+  if(meta.exportedAt) sum+='\n\nBackup taken '+new Date(meta.exportedAt).toLocaleString()+(meta.exportedBy?' by '+meta.exportedBy:'')+
+    (meta.includesFullSSN?'':'\n\nNote: this backup was MASKED, so SSNs were not restored \u2014 they remain as stored on the server.');
+  var w=_backupWarnings(meta); if(w)sum+='\n\n'+w.trim();
+  if(!byStore) sum+='\n\nThis backup is from before clients with the same name were kept apart: if two clients shared a name then, only one of them is in this file.';
+  if(invSkipped.length) sum+='\n\nInvoices left out:\n\u2022 '+invSkipped.join('\n\u2022 ');
+  if(ssnSkipped.length) sum+='\n\nThe backup has an incomplete Social Security number for these clients, so it was not restored: '+ssnSkipped.join(', ')+'.';
+  if(skipped.length) sum+='\n\nSkipped, as you chose: '+skipped.join(', ')+'.';
+  if(!failed.length){
+    logActivity('import','Restore complete — '+ok+' record(s) written to the database');
+    showConfirm(sum+(ok?'\n\nAll '+ok+' record'+(ok===1?'':'s')+' confirmed saved to the database.':'\n\nNothing was written to the database.'),
+      function(){},{title:'Import Complete',okText:'OK',danger:false});
+    return;
+  }
+  // NEVER say "complete" when something did not land. Name the records so they can be re-tried.
+  logActivity('import','Restore INCOMPLETE — '+ok+' saved, '+failed.length+' FAILED: '+failed.slice(0,20).join(', '));
+  showConfirm(sum+'\n\n\u26a0 NOT FULLY RESTORED. '+ok+' record'+(ok===1?'':'s')+' reached the database, but '+failed.length+' FAILED:\n\n\u2022 '+failed.slice(0,15).join('\n\u2022 ')+
+    (failed.length>15?('\n\u2026and '+(failed.length-15)+' more.'):'')+
+    '\n\nThose records were not saved. Check your connection and import the same file again \u2014 records that already saved are left alone.',
+    function(){},{title:'Import INCOMPLETE',okText:'OK',danger:true});
 }
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 // Shared escaping (ENGINEERING-RULES.md #16): esc() for text and quoted attributes, escJsAttr() for a value
@@ -8570,7 +8534,7 @@ function _renderSaveFails(){
 }
 // Anything the server does not have yet: open edits, saves under way, failed saves, records kept only here.
 function _hasUnsavedWork(){
-  if(unsavedChanges||cgUnsavedChanges||cwUnsavedChanges||_hasNoteDraft()||_savesInFlight>0)return true;
+  if(_restoreRunning||unsavedChanges||cgUnsavedChanges||cwUnsavedChanges||_hasNoteDraft()||_savesInFlight>0)return true;
   if(Object.keys(_saveFails).some(function(k){return !!_saveFails[k].retry;}))return true;
   if(!_apiToken)return false;
   var c=getClients(); return Object.keys(c).some(function(k){return _profileHasUnsyncedChanges(c[k]);});
@@ -10289,7 +10253,7 @@ function loadProfilesAPI() {
           zip: c.zip || '', county: c.county || '',
           phone: c.phone || '', homePhone: c.home_phone || '', clientEmail: c.client_email || '', caregiverId: c.caregiver_id || '',
           dob: c.dob || '', gender: c.gender || '', preferredLanguage: c.preferred_language || '',
-          driversLicense: c.drivers_license || '', ssn: c.ssn || '', ssnLast4: c.ssn_last4 || '',
+          driversLicense: c.drivers_license || '', ssn: c.ssn || '', ssnLast4: c.ssn_last4 || '', ssnOnFile: !!c.ssn_present,
           startDate: c.start_date || '', liveIn: !!c.live_in, noBirthdayEmail: !!c.no_birthday_email,
           clientStatus: c.client_status || 'active', hasComplex: !!c.has_complex,
           clientNotes: c.client_notes || '', _dbId: c.id,
@@ -10580,6 +10544,7 @@ function saveProfileSP(name, data, quiet) {
         if (body.ssn) {
           var pss = _recOf(_ref);
           if (pss && pss.ssn === body.ssn) {
+            pss.ssnLast4 = data.ssnLast4 = String(body.ssn).replace(/\D/g, '').slice(-4); pss.ssnOnFile = data.ssnOnFile = true;
             if (pss._key) delete _ssnMem[pss._key]; delete pss.ssn; delete data.ssn;
             _clientSigNow = _clientSig(pss); pss._clientSynced = data._clientSynced = _clientSigNow;
             saveClients(getClients());
@@ -11037,6 +11002,11 @@ function restoreClientOnServer(name, rec, opts){
   });
   var body={client:client,invoices:invoices};
   if(opts.targetId) body.target_id=opts.targetId;
+  else if(opts.createNew) body.create_new=true;
+  if(opts.id&&opts.databaseId) body.database_id=opts.databaseId;
+  if(opts.restoreKey) body.restore_key=opts.restoreKey;
+  if(opts.notIds&&opts.notIds.length) body.not_ids=opts.notIds;
+  var nl=_backupNotes(rec); if(nl.length) body.notes=nl;
   return apiRequest('POST','/homecare-clients/restore',body).then(function(r){
     if(r.status===409&&r.data&&r.data.code==='same_name') return {sameName:r.data.candidates||[]};
     if(!r.ok) throw new Error(r.error||('HTTP '+r.status));
@@ -11045,50 +11015,34 @@ function restoreClientOnServer(name, rec, opts){
 }
 // Asks, for each backup client that shares a name with a client here, whether they are the same person.
 // "Same person" restores into that client (by its id); anything else skips it. One question at a time.
-function _resolveSameNameRestores(list, imp, after){
-  var out={restored:[],skipped:[],failed:[]}, chain=Promise.resolve();
-  (list||[]).forEach(function(item){
-    chain=chain.then(function(){
-      var k=item.key!=null?item.key:item.name;   // the file key (older callers: the name)
-      var rec=imp[k]||{}, cands=item.cands||[], i=0;
-      var next=function(){
-        if(i>=cands.length){ out.skipped.push(item.name); return; }
-        var c=cands[i++];
-        return _askSameRestore(item.name, rec, c).then(function(same){
-          if(!same) return next();
-          return restoreClientOnServer(item.name, rec, {targetId:c.id})
-            .then(function(r){ out.restored.push(item.name); return after(k, r||{}); })
-            .catch(function(e){ console.error('restore failed ['+item.name+']:', e); out.failed.push('client '+item.name); });
-        });
-      };
-      return next();
-    });
-  });
-  return chain.then(function(){ return out; });
-}
-function _askSameRestore(name, rec, cand){
+// True or false, however the dialog closes (Escape included), or the restore never finishes.
+function _askRestore(text, okText, cancelText, title){
   return new Promise(function(resolve){
-    // Settles however the dialog closes (Escape included), or the restore never finishes.
     var done=false, modal=document.getElementById('confirmModal'), mo=null;
     var res=function(v){ if(done)return; done=true; if(mo)mo.disconnect(); resolve(v); };
-    var line=function(dob,mid,city){
-      var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(dob||'')); if(m)dob=m[2]+'/'+m[3]+'/'+m[1];
-      var parts=[]; if(dob)parts.push('Date of birth '+dob); if(mid)parts.push('Medicaid '+mid); if(city)parts.push(city);
-      return parts.length?parts.join(' \u00b7 '):'(no date of birth, Medicaid ID or city on file)';
-    };
-    showConfirm('The backup has a client named “'+name+'”, and a client with that name is already here. '+
-      'The backup can\u2019t show they are the same person.\n\n'+
-      'In the backup: '+line(rec.dob,rec.medicaidId,rec.city)+'\n'+
-      'Here now: '+line(cand.dob,cand.medicaid_id,cand.city)+'\n\n'+
-      'If they are the same person, the backup fills in only this client\u2019s empty fields and missing months. '+
-      'Otherwise this backup client is skipped.',
-      function(){res(true);},{title:'Same name \u2014 same person?',okText:'Same person',danger:false,
-        cancelText:'Not the same \u2014 skip',onCancel:function(){res(false);}});
+    showConfirm(text,function(){res(true);},{title:title,okText:okText,danger:false,cancelText:cancelText,onCancel:function(){res(false);}});
     if(modal&&typeof MutationObserver==='function'){
       mo=new MutationObserver(function(){ if(!modal.classList.contains('open'))setTimeout(function(){res(false);},0); });
       mo.observe(modal,{attributes:true,attributeFilter:['class']});
     }
   });
+}
+function _whoLine(dob,mid,city){
+  var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(dob||'')); if(m)dob=m[2]+'/'+m[3]+'/'+m[1];
+  var parts=[]; if(dob)parts.push('Date of birth '+dob); if(mid)parts.push('Medicaid '+mid); if(city)parts.push(city);
+  return parts.length?parts.join(' \u00b7 '):'(no date of birth, Medicaid ID or city on file)';
+}
+function _askSameRestore(name, rec, cand){
+  return _askRestore('The backup has a client named \u201c'+name+'\u201d, and a client with that name is already here. '+
+    'The backup can\u2019t show they are the same person.\n\n'+
+    'In the backup: '+_whoLine(rec.dob,rec.medicaidId,rec.city)+'\n'+
+    'Here now: '+_whoLine(cand.dob,cand.medicaid_id,cand.city)+'\n\n'+
+    'If they are the same person, the backup fills in only this client\u2019s empty fields and missing notes and months. '+
+    'If not, you can add this one as a separate client next.','Same person','Not the same','Same name \u2014 same person?');
+}
+function _askSeparateRestore(name, rec){
+  return _askRestore('Add \u201c'+name+'\u201d from the backup as a separate client?\n\n'+
+    _whoLine(rec.dob,rec.medicaidId,rec.city)+'\n\nYou will then have more than one client with this name.','Add separate client','Skip','Not the same person');
 }
 // ref: the client's key (or, from older callers, its name). The id comes from that record, so a rename
 // or a namesake can't make this delete someone else.
@@ -11218,6 +11172,7 @@ function loadCaregiversAPI() {
           // The list endpoint no longer returns the full SSN (minimum necessary) — only the last 4,
           // which is what the masked export needs. The full value is fetched when the field is focused.
           ssn: cg.ssn || '', ssnLast4: cg.ssn_last4 || '',
+          ssnOnFile: !!cg.ssn_present, miloginOnFile: !!cg.milogin_present,   // stored, even if it can't be read
           notes: cg.notes || '',
           _rowVersion: cg.row_version_hex || null   // optimistic-concurrency token
         };
@@ -11344,6 +11299,11 @@ function saveCaregiverAPI(id, cg, quiet) {
       }
       if (result && result._rebased) _rosterReloadSoon(loadCaregiversAPI);
       // The server now holds this SSN: drop it from memory so later saves don't send it again.
+      if (body.ssn) {
+        cg.ssnLast4 = String(body.ssn).replace(/\D/g, '').slice(-4); cg.ssnOnFile = true;
+        var held = getCaregivers(); if (held[id]) { held[id].ssnLast4 = cg.ssnLast4; held[id].ssnOnFile = true; saveCaregiversLS(held); }
+      }
+      if (body.milogin_password) { var hm = getCaregivers(); cg.miloginOnFile = true; if (hm[id]) { hm[id].miloginOnFile = true; saveCaregiversLS(hm); } }
       if (body.ssn && _cgSsnMem[id] === body.ssn) { delete _cgSsnMem[id]; delete cg.ssn; }
       return result;
     });

@@ -77,10 +77,10 @@ test('a JSON export holds both twins, each with its own notes', async () => {
   let saved = null;
   stub(w, 'Blob', function (parts) { saved = parts.join(''); });
   w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {};
-  await w._doExportProfiles(false, { ssns: {}, failed: [] }, true);
+  await w._doExportProfiles(false);
   const file = JSON.parse(saved);
   assert.strictEqual(file._clientsKeyedBy, 'store');
-  eq(byName(file, 'Jane Doe').map((r) => r._dbId + ':' + r.notesLog[0].body), ['7:seven', '8:eight']);
+  eq(byName(file.clients, 'Jane Doe').map((r) => r._dbId + ':' + r.notesLog[0].body), ['7:seven', '8:eight']);
 });
 
 function restoreApp(fileObj, serverFn) {

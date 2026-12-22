@@ -215,7 +215,9 @@ migration is verified; it is a temporary limit, not a business rule.
   template storage; SSNs are whole or refused; only the owner sets the rate. Website first, then the server.
 - 9.4 🔨 Saves: forms ask before replacing someone else's newer value, every failed save stays listed, nothing
   is announced before the server has it, a retried create is one client, and a delete is about what was seen.
-- 9.5 Backup and restore, starting with the missing dated notes.
+- 9.5 🔨 Backup and restore: both backups hold the dated notes and say when something could not be read; a
+  restore matches people only on proof, can add a separate same-name client, never changes a record that is
+  here, and reports every failure to the owner; the weekly backup is the owner's only.
 - 9.6 Screen lock and signing.
 - 9.7 Tasks, history accuracy and smaller items.
 

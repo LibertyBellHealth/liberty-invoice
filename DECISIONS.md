@@ -343,14 +343,32 @@ stays as a names-in/names-out wrapper for older callers and tests.
 
 ## restore-by-id
 
-Release 7.9, 2026-12. A restore never decides that two records are one person because the names
-match. The server matches by id only: `target_id` (the owner's answer), else `client.id`. The browser
-sends a backup's ids only when the backup's `_apiBase` is this database; older backups have no marker,
-and ids from another database would name someone else. A backup client that matches no id but shares a
-name with a client here comes back as 409 `same_name` with the candidates (date of birth, Medicaid ID,
-city), nothing written, and the owner is asked per client. A masked SSN is filled only from the client
-with the same id. `create_new` exists on the server for when names may repeat (7.15); the browser does
-not offer it while the one-client-per-name index is on.
+Release 7.9, extended in 9.5, 2026-12. A restore never decides that two records are one person because
+the names match. A client id means something only in the database it came from, and a rebuilt database
+hands the same numbers to other people, so the database has a name of its own (settings key
+`database_id`, made once by the server) and a backup records it. The server matches in this order: the
+owner's answer; a client restored earlier from the same record (`restore_key`, kept as the client's
+create key, so repeating a restore into a rebuilt database adds nobody twice); the backup's id, if the
+database is the same and the Medicaid ID and birth date don't both say otherwise; one client with the
+same name and Medicaid ID. Anything else with a name that is already here is put to the owner: same
+person, a separate client, or skip. Two records of one name in a file are two people: what one became is
+never offered to the next. A file from before 9.5 has no database name; its address stands in for it.
+
+A restore only adds. Supervisors and caregivers go first, then caseworkers, then clients, each with
+`only_if_missing`, so a worker who is already here is not changed, whatever this browser believed.
+Notes are restored with their author and time, and each note here accounts for one in the file ("No
+answer" on Monday and on Tuesday are two). Uploaded files are not in a backup. They are stored under
+the client's id, so a rebuilt database must start with its own storage container, or a client given an
+old number would show someone else's files.
+
+## backup-contents
+
+Release 9.5, 2026-12. The OneDrive backup and the downloaded one are the same file, made by
+`_buildBackupPayload`: everything, dated notes included, with `_manifest` counts. A full backup that
+could not read an SSN or MI Login password it knows is stored is marked: in the file (`_incomplete`), its
+name, the dialog, and again when someone restores it. The weekly backup runs only for the owner, into
+the owner's OneDrive; it is masked but still names clients, and the app does not encrypt it. Encrypting
+it would need a key kept somewhere it can be recovered from, which is not decided.
 
 ## audit-name-rows
 

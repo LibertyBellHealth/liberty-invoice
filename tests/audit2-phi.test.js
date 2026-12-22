@@ -46,27 +46,29 @@ test('backup payload: the full-SSN mode is explicit, and records who exported it
   assert.ok(p._exportedBy && p._exportedBy.length, 'an actor is always recorded');
 });
 
-test('JSON export: the masked download carries no full SSN and no _clientSynced', () => {
+test('JSON export: the masked download carries no full SSN and no _clientSynced', async () => {
   const w = loadApp(); seed(w);
   let blob = '';
   w.Blob = function (parts) { blob = String(parts[0]); return { type: 'application/json' }; };
   w.URL.createObjectURL = () => 'blob:x';
   w.URL.revokeObjectURL = () => {};
-  w.doExportProfiles(false);
+  await w.doExportProfiles(false);
   assert.ok(blob.length, 'export produced a payload');
   assert.ok(!blob.includes(SSN), 'no full SSN in a masked export');
   assert.ok(!blob.includes('_clientSynced'), 'no dirty-tracking signature in a masked export');
 });
 
-test('a bulk export is recorded in the activity log (HIPAA disclosure accounting)', () => {
+test('a bulk export is recorded in the activity log (HIPAA disclosure accounting)', async () => {
   const w = loadApp(); seed(w);
   w.Blob = function (parts) { return { type: 'application/json' }; };
   w.URL.createObjectURL = () => 'blob:x';
   w.URL.revokeObjectURL = () => {};
   // The full-SSN path ends by opening the confirm modal, whose DOM doesn't exist in bare jsdom.
   // The audit write happens before that, so swallow the render error and assert on the record.
-  // The full export is async now (it fetches each client's SSN); the record is written before that starts.
-  try { const pr = w.doExportProfiles(true, 'correct horse battery'); if (pr && pr.catch) pr.catch(() => {}); } catch (e) { /* modal DOM only */ }
+  // The record is written before the SSN reads start: these never finish.
+  w._backupSecrets = () => new Promise(() => {});
+  w.doExportProfiles(true, 'correct horse battery').catch(() => {});
+  await new Promise((r) => setTimeout(r, 10));
   const log = w.getActivity();
   assert.ok(log.some(e => /export/i.test(e.type) && /FULL-SSN/.test(e.text)),
     'a full-SSN roster export must leave a record — it previously left none at all');

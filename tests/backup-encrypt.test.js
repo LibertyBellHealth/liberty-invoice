@@ -95,7 +95,7 @@ test('a downloaded full export is the locked file, never plain JSON', async () =
   w.Blob = function (parts) { written = parts.join(''); };
   w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {};
   const realConfirm = w.showConfirm; w.showConfirm = () => {};
-  await w._doExportProfiles(true, { ssns: { c1: '123-45-6789' }, failed: [] }, true, 'correct horse battery');
+  await w._doExportProfiles(true, { clientSsns: { c1: '123-45-6789' }, missing: [] }, 'correct horse battery');
   w.showConfirm = realConfirm;
   assert.ok(written, 'nothing downloaded');
   assert.ok(!written.includes('123-45-6789') && !written.includes('Pat Demo'), 'plain PHI in the downloaded file');
