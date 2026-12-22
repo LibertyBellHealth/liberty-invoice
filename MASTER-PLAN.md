@@ -187,7 +187,7 @@ migration is verified; it is a temporary limit, not a business rule.
 - 7.8 remove the duplicate-name block, after the migration is verified.
 - Later, after stability: multiple caregivers and coverage history.
 
-## Release 8: cleanup (in progress)
+## Release 8: cleanup ✅
 
 - 8.1 ✅ Escape/Tab act on the dialog opened last; restore refuses oversized files, absurd round counts
   and non-record entries; the carrier schedule keeps its latest 36 months (this month was cut off after 3 years).
@@ -197,7 +197,7 @@ migration is verified; it is a temporary limit, not a business rule.
 - 8.3 ✅ Measured with 100/300/400 made-up clients × 24 invoices: screens render in 1–16 ms; the cost was
   saving. A client save blocked ~0.9 s at 400 clients (store re-read on every write; 3 write-backs per
   save). Now ~0.5 s: saves reuse the stored names, and a confirmed save writes the store once.
-- Still to do: comment trim.
+- 8.4 ✅ Comment trim: 27 blocks of 4+ comment lines shortened (115 → 60 lines); no code changed.
 
 ## Risks raised during the work
 
