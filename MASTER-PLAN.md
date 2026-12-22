@@ -192,7 +192,9 @@ migration is verified; it is a temporary limit, not a business rule.
 - 8.1 ✅ Escape/Tab act on the dialog opened last; restore refuses oversized files, absurd round counts
   and non-record entries; the carrier schedule keeps its latest 36 months (this month was cut off after 3 years).
 - Single connection-pool promise: already done (db.js keeps one promise, cleared on failure).
-- Still to do: redundant requests, remaining "Saved" indicators, measured performance work, comment trim.
+- 8.2 ✅ Save buttons say "Saving…" until the server confirms (client info, invoice, caregiver, caseworker,
+  agency); a repeat data load joins the one in flight unless a save or sign-in happened since.
+- Still to do: measured performance work, comment trim.
 
 ## Risks raised during the work
 

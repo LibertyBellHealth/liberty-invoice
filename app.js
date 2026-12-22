@@ -2397,7 +2397,7 @@ function saveClientInfo(opts){
     activeProfileName=newName;
   }
   saveClients(getClients()); delete rec._name;
-  saveProfileSP(activeProfileName,rec);
+  var _infoSave=saveProfileSP(activeProfileName,rec);
   unsavedChanges=false;
   logActivity('edit','Profile updated for '+activeProfileName);
   _auditClientRef(_curRef(),'Profile information updated');
@@ -2406,7 +2406,7 @@ function saveClientInfo(opts){
   var st=rec.clientStatus||'active';
   document.getElementById('detailMeta').innerHTML=(rec.medicaidId?'Medicaid: '+esc(rec.medicaidId):'No Medicaid ID')+(rec.phone?' &nbsp;·&nbsp; '+esc(fmtPhone(rec.phone)):'')+' &nbsp;<span class="cs-badge cs-'+cssToken(st)+'">'+esc(clientStatusLabel(st))+'</span>'+' &nbsp;'+_programBadge(rec);
   renderSidebarClients();
-  var btn=document.getElementById('saveInfoBtn');btn.textContent='Saved';setTimeout(function(){btn.textContent='Save Changes';},1800);
+  _savedWhenDone(document.getElementById('saveInfoBtn'),_infoSave,'Save Changes');
 }
 // Financial history is never deleted (ENGINEERING-RULES.md #9): a client with a sent or paid invoice is archived.
 function clientHasInvoiceHistory(prof){
@@ -5321,11 +5321,11 @@ function saveCgInfoPane(){
   var cgiMiu=document.getElementById('cgi-milogin-user');if(cgiMiu)cg.miloginUsername=cgiMiu.value;
   // Empty means "not loaded", not "cleared": the field fills only on focus. Same guard as the SSN above.
   var cgiMip=_typedSecret(document.getElementById('cgi-milogin-pass'));if(cgiMip)cg.miloginPassword=cgiMip;
-  saveCaregiversLS(cgs);saveCaregiverAPI(activeCgId,cg);
+  saveCaregiversLS(cgs);var _cgSave=saveCaregiverAPI(activeCgId,cg);
   document.getElementById('cgDetailName').textContent=cg.name;
   var st=cg.status||'active';
   document.getElementById('cgDetailMeta').innerHTML=esc(cg.emptype||'')+(cg.payRate?' · $'+esc(cg.payRate)+'/hr':'')+' &nbsp;<span class="cs-badge cs-'+cssToken(st)+'">'+esc(st.charAt(0).toUpperCase()+st.slice(1))+'</span>';
-  var btn=document.getElementById('cgSaveInfoBtn');if(btn){btn.textContent='Saved ✓';setTimeout(function(){btn.textContent='Save Changes';},1800);}
+  _savedWhenDone(document.getElementById('cgSaveInfoBtn'),_cgSave,'Save Changes');
   addAuditEntry(cg.name,'Caregiver profile updated','staff');
   cgUnsavedChanges=false;
   renderCaregiverGrid();
@@ -7974,10 +7974,10 @@ function _doSaveInvoiceToClient(bp,ref){
     rec.invoices.unshift({billingPeriod:bp,savedAt:new Date().toLocaleString(),status:'draft',invoiceNote:'',data:captureFullInvoice()});
     _auditClientRef(ref,'Invoice '+bp+' created');
   }
-  saveClients(getClients());saveProfileSP(forClient,rec);
+  saveClients(getClients());var _invSave=saveProfileSP(forClient,rec);
   logActivity('invoice','Invoice '+bp+' saved for '+forClient);
   try{_store.removeItem('lhca_draft_'+forClient);}catch(e){}
-  var btn=document.getElementById('saveInvoiceBtn');btn.textContent='Saved';setTimeout(function(){btn.textContent='Save Invoice';},1800);
+  _savedWhenDone(document.getElementById('saveInvoiceBtn'),_invSave,'Save Invoice');
   document.getElementById('dupWarning').style.display='none';
   updateStats();
 }
@@ -8274,6 +8274,16 @@ function trackSave(label,doSave){
       _showSaveStatus('failed',label+' ('+(e&&e.message?e.message:'unknown')+')',(e&&e.isConflict)?null:function(){trackSave(label,doSave);});
       throw e;
     });
+}
+// A Save button reads "Saving…" until the server answers, then "Saved ✓"; on a failure it just resets
+// (the failure toast says what went wrong). It used to say "Saved" the moment it was clicked.
+function _savedWhenDone(el,pr,idle){
+  if(!el)return;
+  el.textContent='Saving\u2026';
+  Promise.resolve(pr).then(function(){
+    el.textContent='Saved \u2713';
+    setTimeout(function(){ if(el.textContent==='Saved \u2713')el.textContent=idle; },1800);
+  },function(){ el.textContent=idle; });
 }
 // ── Silent-save guards (D8/D10/D13) ──────────────────
 // Optimistic updates and quiet saves must never report success on a failed call. Both expect a promise
@@ -12413,10 +12423,10 @@ function saveCwInfoPane(){
   // once it has options, or the supervisor (CC'd on invoices) is silently unassigned.
   var cwiSup=document.getElementById('cwi-supervisor');
   if(cwiSup&&cwiSup.options&&cwiSup.options.length>1)cw.supervisor_id=cwiSup.value||'';
-  saveCaseworkersLS(arr);saveCaseworkerAPI(cw);
+  saveCaseworkersLS(arr);var _cwSave=saveCaseworkerAPI(cw);
   document.getElementById('cwDetailName').textContent=(cw.title?cw.title+' ':'')+cw.name;
   document.getElementById('cwDetailMeta').innerHTML=esc(cw.agency||'')+(cw.phone?' · '+esc(cw.phone):'')+(cw.org?' &nbsp;'+_cwOrgBadge(cw):'');
-  var btn=document.getElementById('cwSaveInfoBtn');if(btn){btn.textContent='Saved ✓';setTimeout(function(){btn.textContent='Save Changes';},1800);}
+  _savedWhenDone(document.getElementById('cwSaveInfoBtn'),_cwSave,'Save Changes');
   addAuditEntry(cw.name,'Caseworker profile updated','staff');
   cwUnsavedChanges=false;
   renderCaseworkerList();
@@ -12843,6 +12853,7 @@ function getAgencyInfo(){
   var out={}; for(var k in D){ out[k]=(saved[k]!==undefined&&saved[k]!=='')?saved[k]:D[k]; }
   return out;
 }
+var _agencyLastPush=null;
 function saveAgencyInfo(obj){
   var D=_agencyDefaults();
   var clean={}; for(var k in D){ clean[k]=(obj&&obj[k]!=null)?String(obj[k]):D[k]; }
@@ -12850,6 +12861,7 @@ function saveAgencyInfo(obj){
   // Report the real outcome: a failed push would be silently reverted by the next load, and these details
   // are stamped onto the MSA-4676.
   var _agencyPush=(typeof _pushSettings==='function')?_pushSettings({agency:clean}):null;
+  _agencyLastPush=_agencyPush;
   if(_agencyPush&&_agencyPush.catch)_agencyPush.catch(function(e){
     if(e&&e.notSignedIn)return;   // local-only until sign-in — expected, not a failure
     showAlert('The agency details were saved on this device, but the server did not accept them ('+((e&&e.message)||'error')+').\n\nThey will revert on the next reload and forms will use the old details. Try saving again.',{title:'Agency details not synced'});
@@ -12871,7 +12883,9 @@ function saveAgencyFromSettings(){
     agency_address:g('ag-address'), agency_city:g('ag-city'), agency_state:g('ag-state'), agency_zip:g('ag-zip'),
     agency_relationship:getAgencyInfo().agency_relationship
   });
-  var s=document.getElementById('agencyStatus'); if(s){s.textContent='Saved ✓';setTimeout(function(){s.textContent='';},1800);}
+  // Not signed in: kept on this device until sign-in, which is the expected outcome here.
+  var pr=_agencyLastPush&&_agencyLastPush.catch?_agencyLastPush.catch(function(e){ if(e&&e.notSignedIn)return; throw e; }):null;
+  _savedWhenDone(document.getElementById('agencyStatus'),pr,'');
 }
 // Set of dict keys that hold dates and should be normalized to MM/DD/YYYY
 var _DATE_DICT_KEYS={client_dob:1,caregiver_dob:1,signature_date:1,today_date:1,last_seen:1,resolved_date:1,start_date:1};
@@ -15575,3 +15589,25 @@ function _asstInit(){
 }
 // app.js runs at the end of <body>, so the DOM is ready; init immediately (guarded for the jsdom tests).
 _asstInit();
+
+// One request per dataset at a time. A load asked for while the same one is already on its way (and nothing
+// was saved or signed in/out since it started) joins it: sign-in used to fetch the caseworker list 3 times.
+function _joinInFlight(fn){
+  var cur=null, key='';
+  var wrapped=function(){
+    var k=_authGen+':'+_saveGen;
+    if(cur&&k===key)return cur;
+    var p=fn.apply(this,arguments);
+    if(!p||typeof p.then!=='function')return p;
+    cur=p; key=k;
+    var clear=function(){ if(cur===p)cur=null; };
+    p.then(clear,clear);
+    return p;
+  };
+  wrapped._joins=fn;
+  return wrapped;
+}
+['loadProfilesAPI','loadCaregiversAPI','loadCaseworkersAPI','loadSupervisorsAPI','loadSettingsAPI','loadTasksAPI',
+ 'loadClientNotesAPI','loadSignaturesAPI'].forEach(function(n){
+  if(typeof window[n]==='function'&&!window[n]._joins)window[n]=_joinInFlight(window[n]);
+});
