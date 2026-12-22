@@ -29,7 +29,7 @@ var _docUploadedOnce = Object.create(null);   // document uploads that went thro
 function _loadTicket(){ return { a: _authGen, s: _saveGen }; }
 function _loadStale(t){ return !t || t.a !== _authGen || t.s !== _saveGen || _savesInFlight > 0; }
 // Successful loads per dataset, so a caller can tell a fresh load from a failed or dropped one.
-var _loadOk = { caregivers: 0, supervisors: 0, tasks: 0, signatures: 0, notes: 0 };
+var _loadOk = { caregivers: 0, supervisors: 0, tasks: 0, signatures: 0, notes: 0, settings: 0 };
 var _databaseId = '';   // the database's own name (from /settings); '' on a server older than Release 9.5
 var _apiTokenTimer = null; // handle for the self-rescheduling refresh; cleared on sign-out/idle
 
@@ -960,12 +960,13 @@ function _findInv(list,period){
 // see DECISIONS.md#approval-by-month
 function _authPeriodNum(a){ var d=_ymd(a&&a.effectiveDate); return d&&d.m>=1&&d.m<=12?d.y*12+d.m:null; }
 function _effectivePeriod(a){ var d=_ymd(a&&a.effectiveDate); return d?_periodNorm(d.m+'/'+d.y):''; }
-function _authHasHours(a){ return !!a&&a.hours!=null&&String(a.hours).trim()!==''&&!isNaN(parseFloat(a.hours)); }
+// Approved time above zero: 0 hours approves nothing.
+function _authHasHours(a){ return !!a&&a.hours!=null&&String(a.hours).trim()!==''&&(parseFloat(a.hours)||0)*60+(parseInt(a.minutes,10)||0)>0; }
 function authForPeriod(prof,period){
   var a=prof&&prof.authorization; if(!a)return null;
   var want=_periodNum(period), cur=_authPeriodNum(a);
-  if(want==null||cur==null||cur<=want)return a;   // undated: nothing says it doesn't cover the month
-  return (a.prior||[]).filter(function(x){var n=_authPeriodNum(x);return n!=null&&n<=want;})
+  if(want==null||cur==null)return a;   // undated: nothing says it doesn't cover the month
+  return [a].concat(a.prior||[]).filter(function(x){var n=_authPeriodNum(x);return n!=null&&n<=want;})
     .sort(function(x,y){return _authPeriodNum(y)-_authPeriodNum(x);})[0]||null;
 }
 // The approvals to keep once `next` replaces `prev`.
@@ -973,8 +974,22 @@ function _priorApprovals(prev,next){
   var n=_authPeriodNum(next); if(n==null)return (prev&&prev.prior)||[];
   var all=((prev&&prev.prior)||[]).slice();
   if(_authHasHours(prev)&&_authPeriodNum(prev)!=null)
-    all.unshift({hours:prev.hours,minutes:prev.minutes,effectiveDate:prev.effectiveDate,rate:prev.rate,tasks:prev.tasks||[],formType:prev.formType||''});
+    all.unshift(_keptApproval(prev));
   return all.filter(function(x){return _authPeriodNum(x)<n;}).slice(0,8);
+}
+function _keptApproval(a){ return {hours:a.hours,minutes:a.minutes,effectiveDate:a.effectiveDate,rate:a.rate,tasks:a.tasks||[],formType:a.formType||''}; }
+// True when `next` starts in an earlier month than the approval on file.
+function _isOlderApproval(prev,next){
+  var n=_authPeriodNum(next), p=_authPeriodNum(prev);
+  return n!=null&&p!=null&&n<p&&_authHasHours(prev);
+}
+// The record to store once `next` is imported. An older form is filed for its own months; the newer one stays current.
+function _withApproval(prev,next){
+  if(!_isOlderApproval(prev,next)){ var kept=_priorApprovals(prev,next); if(kept.length)next.prior=kept; return next; }
+  var n=_authPeriodNum(next), out=Object.assign({},prev);
+  out.prior=[_keptApproval(next)].concat((prev.prior||[]).filter(function(x){return _authPeriodNum(x)!==n;}))
+    .sort(function(x,y){return _authPeriodNum(y)-_authPeriodNum(x);}).slice(0,8);
+  return out;
 }
 // True when a client has a real DHS-1210 authorization on file (hours, tasks, or an effective date).
 // A DHS-1210 is what officially makes you the client's agency, so it gates the Active status.
@@ -2120,7 +2135,7 @@ function renderAuthPane(edit){
     return '<tr><td style="padding:4px 8px;">'+esc(t.task||'')+'</td><td style="padding:4px 8px;color:#5B5B5B;">'+esc(t.perDay||'—')+'</td><td style="padding:4px 8px;color:#5B5B5B;">'+esc(t.freq||'')+'</td><td style="padding:4px 8px;text-align:right;">'+esc(t.perMonth||'')+'</td><td style="padding:4px 8px;text-align:right;">'+(t.amount!=null?'$'+Number(t.amount).toFixed(2):'—')+'</td></tr>';
   }).join('');
   // First invoice: offer it when there's no invoice yet for the authorization's effective month.
-  var _effPeriod=_effectivePeriod(a);
+  var _effPeriod=_firstInvoicePeriod(prof);
   var _canCreateInv=_effPeriod && !((prof.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,_effPeriod);}));
   host.innerHTML='<div class="form-card" style="max-width:720px;">'+
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px;flex-wrap:wrap;">'+
@@ -3379,9 +3394,14 @@ function showDhsReview(file,res,target){
   var prof=_recOf(targetName)||{};
   var cws=getCaseworkers();
   var found=_dhsFindCaseworker(res, cws), match=found?found.cw:null;
-  var hasCw=!!prof.caseworkerId;
+  var hasCw=!!prof.caseworkerId, _onFile=prof.authorization, _older=_isOlderApproval(_onFile,res);
   var row=function(l,v){return '<div style="display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:13px;"><span style="color:#5B5B5B;">'+l+'</span><span style="font-weight:600;color:#222222;text-align:right;">'+v+'</span></div>';};
   var warn=(res.warnings&&res.warnings.length)?'<div style="background:#FFF4DB;border:1px solid #ffeaa7;color:#92400E;font-size:12px;padding:6px 10px;border-radius:6px;margin:8px 0;">Couldn\'t read: '+esc(res.warnings.join(', '))+' — verify before saving.</div>':'';
+  if(_older){
+    var _same=(_onFile.prior||[]).find(function(x){return _authPeriodNum(x)===_authPeriodNum(res);});
+    warn+='<div style="background:#FFF4DB;border:1px solid #ffeaa7;color:#92400E;font-size:12px;padding:6px 10px;border-radius:6px;margin:8px 0;">This form is older than the approval on file ('+esc(_onFile.effectiveDate)+', '+esc(_authHM(_onFile))+' a month), which stays current. This one will cover '+esc(_effectivePeriod(res))+' until the next approval'+
+      (_same?', replacing the '+esc(_authHM(_same))+' on file for that month':'')+'.</div>';
+  }
   var tasksHtml=(res.tasks||[]).map(function(t){
     return '<tr><td style="padding:2px 6px;">'+esc(t.task)+'</td><td style="padding:2px 6px;color:#5B5B5B;">'+esc(t.freq)+'</td><td style="padding:2px 6px;text-align:right;">'+esc(t.perMonth)+'</td><td style="padding:2px 6px;text-align:right;">'+(t.amount!=null?'$'+t.amount.toFixed(2):'—')+'</td></tr>';
   }).join('');
@@ -3389,7 +3409,7 @@ function showDhsReview(file,res,target){
   if(match){
     cwSection='<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;"><input type="checkbox" id="dhs-link-cw" '+(!hasCw&&(found.by==='email'||found.named)?'checked':'')+' style="margin-top:3px;"><span>Set this client\'s caseworker to <b>'+esc(match.name)+'</b> <span style="color:#166534;">(matched by '+(found.by==='phone'?(found.named?'phone and name':'phone only — check the name'):found.by)+')</span></span></label>';
   } else if(res.aswName){
-    cwSection='<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;"><input type="checkbox" id="dhs-add-cw" checked style="margin-top:3px;"><span>Add <b>'+esc(res.aswName)+'</b> ('+esc(res.aswEmail||'no email')+') as a caseworker and assign to this client</span></label>';
+    cwSection='<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;"><input type="checkbox" id="dhs-add-cw"'+(_older?'':' checked')+' style="margin-top:3px;"><span>Add <b>'+esc(res.aswName)+'</b> ('+esc(res.aswEmail||'no email')+') as a caseworker and assign to this client</span></label>';
   }
   // #5: the caseworker to potentially update is the client's current one (a differing email wouldn't match),
   // unless the form names someone else: their contact details must not land on this one.
@@ -3481,6 +3501,9 @@ async function _applyDhsImport(file,res,opts){
   var ref=(opts&&opts.target)||_curRef();
   var prof=_recOf(ref), name=_nameOfRef(ref);
   if(!prof){ showAlert('That client is no longer available, so the authorization was NOT saved. Re-open the client and import the form again.'); return; }
+  if(_isOlderApproval(prof.authorization,res)&&!_authHasHours(res)){
+    showAlert('Nothing was saved. This form is older than the approval on file, and its approved hours could not be read.',{title:'Authorization not saved'}); return;
+  }
   // A new caseworker is saved before the client points at them. If that fails, the rest still goes in.
   var _newCw=null;
   if(!opts.match && opts.add && res.aswName){
@@ -3494,7 +3517,7 @@ async function _applyDhsImport(file,res,opts){
     if(!prof){ showAlert('That client is no longer available, so the authorization was NOT saved.'); return; }
   }
   var _wasAuth=prof.authorization;
-  prof.authorization={
+  var _next={
     hours:res.hours!=null?res.hours:null, minutes:res.minutes!=null?res.minutes:null,
     effectiveDate:res.effectiveDate||'', reassessDate:res.reassessDate||'',
     rate:res.rate!=null?res.rate:'', total:res.total!=null?res.total:'',
@@ -3503,8 +3526,7 @@ async function _applyDhsImport(file,res,opts){
     importedAt:new Date().toLocaleString(), sourceFile:file.name,
     formType:res.formType||'DHS-1210',   // tracks which form (older DHS-1210 vs newer MDHHS-6064)
   };
-  var _kept=_priorApprovals(_wasAuth,prof.authorization);
-  if(_kept.length)prof.authorization.prior=_kept;   // months before the renewal still bill the old approval
+  prof.authorization=_withApproval(_wasAuth,_next);   // each month still bills the approval that covers it
   // Caseworker verify/match/add (the "verify and match; if not there, add it" ask).
   if(opts.match && opts.link){ prof.caseworkerId=opts.match.id; prof.worker=opts.match.name; }
   else if(_newCw){ prof.caseworkerId=_newCw.id; prof.worker=_newCw.name; }
@@ -7881,12 +7903,7 @@ function exportClientsXLSX(){
         'Billing Period':inv.billingPeriod||'',
         'Status':inv.status||'draft',
         'Saved At':inv.savedAt||'',
-        // The GRAND total when the invoice carries one: svcHH alone omits complex care, so a
-        // complex-care invoice exported fewer hours than it billed.
-        'Hours (HH.MM)':(function(d){
-          var hh=(d&&d.grandHH)||(d&&d.svcHH)||'', mm=(d&&d.grandHH)?(d.grandMM||''):((d&&d.svcMM)||'');
-          return hh===''?'':(hh+'.'+_padMin(mm));
-        })(inv.data),
+        'Hours (HH.MM)':(function(m){ return m==null?'':Math.floor(m/60)+'.'+_padMin(m%60); })(_billedMins(inv.data)),
         // The configured rate, not a hardcoded one — every reprint path falls back to stateRate().
         // Hardcoding 27.00 meant that after a rate change the spreadsheet and the PDF disagreed.
         'Hourly Rate':(inv.data&&inv.data.hourlyRate)||stateRate(),
@@ -9458,6 +9475,13 @@ async function sendEmail(){
   // The open client's key: every read and write below goes to this person, a namesake never.
   var ref=forClient?_curRef():_clientRef(cn);
   if(!isInvoiceAdmin()){showAlert('Only the account owner can email invoices.');return;}
+  if(_rateChecking)return;
+  _rateChecking=true;
+  var _rateOk=false; try{ _rateOk=await _confirmStateRate(); }finally{ _rateChecking=false; }
+  if(!_rateOk){showAlert('Nothing was sent: the state rate in Settings could not be checked with the server.\n\nCheck your connection and try again.',{title:'Invoice not sent',danger:true});return;}
+  if(activeProfileName!==forClient||(forClient&&!stillOn('client',ref))||document.getElementById('clientName').value.trim()!==cn){
+    showAlert('The open client changed. Nothing has been sent.',{title:'Client changed'});return;
+  }
   // Every check, the save and the status use the open record; cn only prints.
   var recName=_nameNow(ref)||forClient||cn;
   // Only Active clients are invoiced; In Progress (stored 'inactive'), Lost and Terminated never are,
@@ -9478,7 +9502,14 @@ async function sendEmail(){
     // Validate what will be SENT: the live form the PDF is built from, not the stored invoice. Status is
     // forced to 'draft' because validateInvoiceForSend skips submitted/paid, and a re-send must be checked.
     var _liveSE={ billingPeriod:bp, status:'draft', data:captureFullInvoice() };
-    var issuesSE=validateInvoiceForSend(recName,profSE,_liveSE,cwRecSE);
+    var _kinds=[], issuesSE=validateInvoiceForSend(recName,profSE,_liveSE,cwRecSE,_kinds);
+    // Re-sending a Submitted invoice for the same time: its approval may have been replaced since.
+    var _again=!!invSE&&invSE.status==='submitted'&&_billedMins(invSE.data)===_billedMins(_liveSE.data);
+    var _stops=issuesSE.filter(function(t,i){return _kinds[i]==='stop'||(_kinds[i]==='approval'&&!_again);});
+    if(_stops.length){
+      showAlert('Nothing was sent. Fix '+(_stops.length>1?'these':'this')+' first:\n\n• '+_stops.join('\n• '),{title:'Invoice can’t be sent yet',danger:true});
+      return;
+    }
     if(!_liveSE.data.sigId&&getSigs().length)issuesSE.push('No signature has been placed on this invoice.');
     if(issuesSE.length){
       var proceed=false;
@@ -9687,6 +9718,7 @@ function loadSettingsAPI(){
       // against the value it is about to be judged against.
       var _agBase={}; try{ _agBase=JSON.parse(localStorage.getItem('lhca_agency')||'{}'); }catch(e){}
       if(s.state_rate!=null && s.state_rate!=='') localStorage.setItem('lhca_state_rate', String(s.state_rate));
+      _loadOk.settings++;
       if(s.agency && typeof s.agency==='object') localStorage.setItem('lhca_agency', JSON.stringify(s.agency));
       // Never repaint the agency form while it's being edited: there's no dirty tracking, so a late GET would
       // wipe typing and the next Save would persist the server's values.
@@ -9710,6 +9742,19 @@ function loadSettingsAPI(){
       if(sr && s.state_rate && document.activeElement!==sr) sr.value=String(s.state_rate);
     })
     .catch(function(e){ console.warn('Load settings failed (using local):', e); });
+}
+var _rateChecking=false;
+// Brings this device's state rate up to the server's before an invoice is checked against it. False: not known.
+async function _confirmStateRate(){
+  var t=_loadTicket();
+  try{
+    var r=await fetch(API_BASE+'/settings',{headers:apiHeaders()}); if(!r.ok)return false;
+    var s=await r.json(), v=s&&s.state_rate!=null?String(s.state_rate).trim():'';
+    if(!s||typeof s!=='object')return false;
+    if(v===''||parseFloat(v)===parseFloat(stateRate()))return true;
+    if(_loadStale(t))return false;   // a save is still going, so either rate could be the new one
+    localStorage.setItem('lhca_state_rate',v); return true;
+  }catch(e){ return false; }
 }
 function copyMonth(){
   var bp=document.getElementById('billingPeriod').value.trim();if(!bp||bp.length<7){showAlert('Enter a billing period first (MM/YYYY).');return;}
@@ -13835,8 +13880,9 @@ function billingAcceptRate(period,rate){
   },{title:'Accept this rate?',okText:'It’s right',danger:false});
 }
 // Per-invoice validation — returns array of issue strings (empty = ready)
-function validateInvoiceForSend(name,prof,inv,cwRec){
-  var issues=[];
+// kinds (optional) collects, for each issue, 'ask' (the owner may send anyway), 'approval' or 'stop'.
+function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
+  var out=[], add=function(kind,t){ out.push(t); if(kinds)kinds.push(kind); }, issues={push:function(t){ add('stop',t); }};
   if(!inv)return ['No invoice for this period — fill out the invoice first'];
   // Submitted/paid invoices are already done — no point flagging issues on them
   if(inv.status==='submitted'||inv.status==='paid')return [];
@@ -13849,8 +13895,8 @@ function validateInvoiceForSend(name,prof,inv,cwRec){
     issues.push('The invoice prints Medicaid ID '+d.medicaidId+', but the client’s file says '+prof.medicaidId+'. Correct whichever is wrong, then save.');
   if(d.billingPeriod&&inv.billingPeriod&&!_samePeriod(d.billingPeriod,inv.billingPeriod))
     issues.push('The invoice form says '+d.billingPeriod+' but it is filed under '+inv.billingPeriod+'. Open it and save it again.');
-  var _rate=_rateIssue(d.hourlyRate,inv.billingPeriod); if(_rate)issues.push(_rate);
-  if(!cwRec||!cwRec.agency)issues.push('Caseworker has no Agency set (Bill To will be empty)');
+  var _rate=_rateIssue(d.hourlyRate,inv.billingPeriod); if(_rate)add(/^The invoice bills/.test(_rate)?'ask':'stop',_rate);
+  if(!cwRec||!cwRec.agency)add('ask','Caseworker has no Agency set (Bill To will be empty)');
   if(!cwRec||!cwRec.email)issues.push('Caseworker has no email');
   if(!prof.worker&&!prof.caseworkerId)issues.push('No caseworker assigned');
   else if(!cwRec||!cwRec.name)
@@ -13877,23 +13923,19 @@ function validateInvoiceForSend(name,prof,inv,cwRec){
   // agency a recoupment, and nothing else in the app compares these two numbers.
   try{
     var a=inv.billingPeriod?authForPeriod(prof,inv.billingPeriod):(prof&&prof.authorization);
-    // Compare what is CERTIFIED, 'Total Time for Billing Period' (service + complex care), not service alone.
-    var _mins=function(hh,mm){ hh=String(hh==null?'':hh).trim();
-      return /^\d{1,3}$/.test(hh) ? (parseInt(hh,10)*60+(parseInt(mm,10)||0)) : -1; };
-    var _svc=_mins(d.svcHH,d.svcMM), _cplx=_mins(d.cplxHH,d.cplxMM), _grand=_mins(d.grandHH,d.grandMM);
-    // The largest figure the form could carry: grandHH (in the hidden complex-care section) can be stale while
-    // svcHH holds the real edited value, so check both.
-    var billed=Math.max(_svc, _grand, (_svc>=0?_svc:0)+(_cplx>=0?_cplx:0));
-    var _bh=Math.floor(billed/60), _bm=billed%60;
-    if(a&&a.hours!=null&&String(a.hours).trim()!==''&&billed>=0){
-      var appr=parseInt(a.hours,10)*60+(parseInt(a.minutes,10)||0);
-      if(appr>0&&billed>appr)
-        issues.push('Billed time ('+_bh+':'+_padMin(_bm)+') exceeds the authorized '+a.hours+':'+_padMin(a.minutes||0));
-      // Complex care marked but no billing-period total typed: the form certifies svc + cplx across
-      // two pages while grand is blank, so nothing downstream shows the real total.
-      if(_cplx>0&&_grand<0)
-        issues.push('Complex care is filled in but "Total Time for Billing Period" is blank — enter the combined total so the certified form and the authorization check agree.');
-    }
+    // What is CERTIFIED (_billedMins) against what is approved.
+    var _hmTxt=function(m){return Math.floor(m/60)+':'+_padMin(m%60);};
+    var _svc=_hmMins(d.svcHH,d.svcMM)||0, _cplx=_hmMins(d.cplxHH,d.cplxMM)||0, _grand=_hmMins(d.grandHH,d.grandMM), _p1=_hmMins(d.p1HH,d.p1MM);
+    var billed=Math.max(_billedMins(d)||0, d.hasComplex?_svc+_cplx:0);
+    if(a&&!_authHasHours(a))
+      add('approval','The approval on file for this client has no approved hours. Enter them on the Authorization tab.');
+    else if(a&&billed>_hmMins(a.hours,a.minutes))
+      add('approval','Billed time ('+_hmTxt(billed)+') exceeds the authorized '+a.hours+':'+_padMin(a.minutes||0));
+    if(d.hasComplex){
+      if(_grand==null)issues.push('Complex care is included but “Total Time for Billing Period” is blank. Enter '+_hmTxt(_svc+_cplx)+'.');
+      else if(_grand!==_svc+_cplx)issues.push('“Total Time for Billing Period” is '+_hmTxt(_grand)+', but the two pages add up to '+_hmTxt(_svc+_cplx)+'. Correct whichever is wrong.');
+      if(_p1!=null&&_p1!==_svc)issues.push('“Total Time from Previous Page” is '+_hmTxt(_p1)+', but page 1 says '+_hmTxt(_svc)+'.');
+    }else if(_cplx>0)issues.push('Complex care time is filled in but “Include Page 2” is off, so it would not be billed. Turn it on, or clear the time.');
   }catch(e){}
   // A CHAMPS client is billed to MDHHS. If their caseworker sits under a CARRIER org, this Medicaid claim
   // would be emailed to a private insurer. An unset org is 'unknown', not 'wrong', and is left alone.
@@ -13901,16 +13943,13 @@ function validateInvoiceForSend(name,prof,inv,cwRec){
     issues.push('Caseworker '+(cwRec.name||'')+' is listed under '+cwRec.org+', not MDHHS — a Medicaid '+
       'invoice must not be emailed to a carrier. Fix the caseworker\'s Organization, or assign this client to an MDHHS caseworker.');
   }
-  // No authorization at all means the over-bill cross-check never ran, so flag it. Not flagged when an
-  // authorization exists but its hours didn't parse: issues block the send, and a failed OCR read
-  // shouldn't stop billing a client who is authorised.
   if(!hasAuthorization(prof))
-    issues.push('No DHS-1210 on file — nothing authorises this billing, and the hours could not be checked against anything.');
+    add('approval','No DHS-1210 on file — nothing authorises this billing, and the hours could not be checked against anything.');
   else if(inv.billingPeriod&&!authForPeriod(prof,inv.billingPeriod))
-    issues.push('No approval on file covers '+inv.billingPeriod+'. The one on file starts '+prof.authorization.effectiveDate+'.');
+    add('approval','No approval on file covers '+inv.billingPeriod+'. The one on file starts '+prof.authorization.effectiveDate+'.');
   // Signature: at least one must exist locally so the PDF auto-places it
-  if(!getSigs().length)issues.push('Missing signature — PDF will export with no signature on it');
-  return issues;
+  if(!getSigs().length)add('ask','Missing signature — PDF will export with no signature on it');
+  return out;
 }
 
 function previewMonthlyInvoices(){
@@ -14081,11 +14120,18 @@ function _billingRows(period){
     return {key:n,name:clientNameOf(n),prof:p,inv:inv,cw:cw,blocker:blocker,canGen:!inv&&!!gen[n]&&!gen[n].partialMonth,firstMonth:!inv&&!!(gen[n]&&gen[n].partialMonth)};
   });
 }
-function _billHours(inv){
-  var d=(inv&&inv.data)||{}, hh=d.grandHH||d.svcHH||'', mm=d.grandHH?(d.grandMM||''):(d.svcMM||'');
-  if(hh===''&&mm==='')return null;
-  return (parseInt(hh,10)||0)+(parseInt(mm,10)||0)/60;
+// The minutes the printed form certifies, or null when blank. Page 2 (complex care) carries its own total;
+// without it that total is hidden and may be left over, so only page 1 counts.
+function _hmMins(hh,mm){
+  hh=String(hh==null?'':hh).trim(); mm=String(mm==null?'':mm).trim();
+  return hh===''&&mm===''?null:(parseInt(hh,10)||0)*60+(parseInt(mm,10)||0);
 }
+function _billedMins(d){
+  d=d||{}; var svc=_hmMins(d.svcHH,d.svcMM); if(!d.hasComplex)return svc;
+  var grand=_hmMins(d.grandHH,d.grandMM), cplx=_hmMins(d.cplxHH,d.cplxMM);
+  return grand!=null?grand:(svc==null&&cplx==null?null:(svc||0)+(cplx||0));
+}
+function _billHours(inv){ var m=_billedMins(inv&&inv.data); return m==null?null:m/60; }
 function _billAmount(inv){
   var h=_billHours(inv); if(h==null)return '—';
   var d=(inv&&inv.data)||{}, r=parseFloat(String(d.hourlyRate!=null&&String(d.hourlyRate).trim()!==''?d.hourlyRate:stateRate()).replace(/[^0-9.]/g,''));
@@ -14108,6 +14154,10 @@ function billingOpenInvoice(n,period){
   var p=_recOf(n); if(!p){showToast('That client is no longer in the list.',3000);return;}
   var inv=p&&_findInv(p.invoices,period);
   _setActiveClient(p._key||n); navInvoice(inv?inv.data:undefined,period);
+}
+function billingReviewFirstMonth(n,period){
+  navDetail(n,'auth');
+  if(_isCurClient(n))createFirstInvoiceFromAuth(period);   // not when unsaved edits kept another client open
 }
 function billingGenerateOne(n){
   var k=_clientRef(n);
@@ -14201,7 +14251,7 @@ function renderBillingPage(fresh){
         var a=authForPeriod(r.prof,period)||{}, auth=(a.hours||a.minutes)?(a.hours||0)+':'+String(a.minutes||0).padStart(2,'0'):'—';
         var act=r.inv?'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Open</button> '+_billBadge(r.inv.status)
           :r.canGen?'<button class="btn btn-primary btn-sm" onclick="billingGenerateOne(\''+escJsAttr(r.key)+'\')">Generate</button>'
-          :r.firstMonth?'<button class="btn btn-primary btn-sm" onclick="navDetail(\''+escJsAttr(r.key)+'\',\'auth\')" title="Choose full month or prorated on the Authorization tab">Review first month</button>'
+          :r.firstMonth?'<button class="btn btn-primary btn-sm" onclick="billingReviewFirstMonth(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')" title="Choose full month or prorated">Review first month</button>'
           :'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Create manually</button>';
         return '<tr><td>'+_billClientLink(r.key)+'</td><td>'+esc(auth)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+
           (r.blocker?_billNote(r.blocker,'warn'):_billNote('Ready','ok'))+'</td><td>'+act+'</td></tr>';
@@ -14655,7 +14705,8 @@ function _ymd(v){
   if(m)return {y:+m[3],m:+m[1],d:+m[2]};
   return null;
 }
-function _dhsBuildFirstInvoice(res, prof, period){
+// firstDay: first day served, for a prorated month.
+function _dhsBuildFirstInvoice(res, prof, period, firstDay){
   var pp=String(period||'').split('/'); if(pp.length!==2||pp[1].length!==4)return null;
   var days=daysIn(pp[0],pp[1]); var cols=_dhsSvcColNames();
   var grid=[]; for(var d=0;d<days;d++){ var row=[]; for(var c=0;c<cols.length;c++)row.push(false); grid.push(row); }
@@ -14670,11 +14721,11 @@ function _dhsBuildFirstInvoice(res, prof, period){
   });
   // The day grid certifies service on each marked day, so mark nothing before a mid-month start. Done here
   // so the manual and auto-generate paths both get it.
-  var _firstDay=1;
+  var _firstDay=firstDay||1;
   try{
     var _sd=_ymd(prof&&prof.startDate);
     if(_sd && _sd.y===parseInt(pp[1],10) && _sd.m===parseInt(pp[0],10))
-      _firstDay=Math.max(1,_sd.d);
+      _firstDay=Math.max(_firstDay,_sd.d);
   }catch(e){}
   (res.tasks||[]).forEach(function(t){
     var col=_dhsMapTaskToCol(t.task);
@@ -14703,8 +14754,8 @@ function _dhsBuildFirstInvoice(res, prof, period){
 
 // Prorate a monthly authorization for a partial first month: authorized minutes × (days served ÷
 // days in month), rounded to the nearest minute. Returns {hours, minutes, daysServed, daysInMonth}.
-function _proratedFirstMonth(a, effectiveDate){
-  var eff=String(effectiveDate||'').split('/');
+function _proratedFirstMonth(a, startDate){
+  var eff=String(startDate||'').split('/');
   if(eff.length!==3)return null;
   var mm=parseInt(eff[0],10), dd=parseInt(eff[1],10), yyyy=parseInt(eff[2],10);
   if(!mm||!dd||!yyyy)return null;
@@ -14721,25 +14772,29 @@ function _proratedFirstMonth(a, effectiveDate){
   return { hours:Math.floor(proMin/60), minutes:proMin%60, daysServed:served, daysInMonth:inMonth, day:dd };
 }
 // Create a first invoice (Draft) for the active client from their DHS-1210 authorization.
-function createFirstInvoiceFromAuth(){
+// forPeriod: the month the Billing page is on; without it, the client's first month.
+function createFirstInvoiceFromAuth(forPeriod){
   if(!activeProfileName)return;
   var ref=_curRef(), p=getClients(), prof=curClient();
   if(!prof||!hasAuthorization(prof)){ showAlert('No DHS-1210 authorization on file for this client.'); return; }
   var _no=_notBillable(prof); if(_no){ showAlert(_no); return; }
   // Approved hours are the billed amount — without them the invoice would certify a blank Total Time.
+  var period=_periodNorm(forPeriod)||_firstInvoicePeriod(prof);
   if(!hasBillableAuthorization(prof)){ showAlert('This authorization has no approved HOURS on file, so an invoice built from it would have a blank Total Time.\n\nAdd the approved hours on the Authorization tab (or re-import the DHS-1210), then generate.'); return; }
-  var a=prof.authorization;
-  var period=_effectivePeriod(a);
   if(!period){ showAlert('The authorization has no valid effective date, so the billing period can’t be set. Add one on the Authorization tab first.'); return; }
+  if(!hasBillableAuthorization(prof,period)){ showAlert('No approval with hours on file covers '+period+'. Check the effective date on the Authorization tab.'); return; }
+  var a=authForPeriod(prof,period);
   if((prof.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);})){ showAlert('An invoice for '+period+' already exists for this client.'); return; }
   // A mid-month start can be billed either way, so ASK; billing the full month silently over-bills MDHHS
   // when service didn't cover it.
-  var _pro=_proratedFirstMonth(a, a.effectiveDate);
+  var _day=_partialFirstDay(prof,period), _pro=_day?_proratedFirstMonth(a,period.replace('/','/'+_day+'/')):null;
+  if(_day&&!_pro){ showAlert('The first month could not be worked out. Check the service start date and the approval’s effective date.'); return; }
   if(_pro){
     var _full=a.hours+':'+_padMin(a.minutes||0);
     var _part=_pro.hours+':'+_padMin(_pro.minutes);
     showConfirm(
-      activeProfileName+'’s service starts on day '+_pro.day+' of '+period+', so this first month is partial.\n\n'+
+      activeProfileName+'’s first month, '+period+', is partial: '+
+        (_startsInsidePeriod(prof,period)&&_ymd(prof.startDate).d===_pro.day?'service starts':'the approval starts')+' on day '+_pro.day+'.\n\n'+
       'How should it be billed?\n\n'+
       '• Full month — the whole authorized '+_full+' (correct when MDHHS pays the monthly amount regardless of start day)\n'+
       '• Prorate — '+_part+', for the '+_pro.daysServed+' of '+_pro.daysInMonth+' days actually served\n\n'+
@@ -14763,7 +14818,7 @@ function _createFirstInvoice(store,prof,a,period,pro,ref){
   var _no=_notBillable(prof); if(_no){ showAlert(_no); return; }   // may have changed while the question was open
   var _nm=ref?_nameNow(ref):activeProfileName;
   var built=_dhsBuildFirstInvoice({hours:(pro?pro.hours:a.hours), minutes:(pro?pro.minutes:a.minutes),
-                                   rate:a.rate, tasks:a.tasks||[]}, prof, period);
+                                   rate:a.rate, tasks:a.tasks||[]}, prof, period, pro?pro.day:0);
   if(!built){ showAlert('Could not build the invoice from this authorization.'); return; }
   var inv={ id:'dhs_'+Date.now()+'_'+Math.random().toString(36).slice(2,7), billingPeriod:period,
     savedAt:new Date().toLocaleString(), status:'draft', invoiceNote:'', data:built.data };
@@ -14786,6 +14841,12 @@ function _createFirstInvoice(store,prof,a,period,pro,ref){
   }
 }
 
+// The first month to bill from the approval on file: when it starts, or when service does if that is later.
+function _firstInvoicePeriod(prof){
+  var a=(prof&&prof.authorization)||{}, s=_ymd(prof&&prof.startDate), p=_effectivePeriod(a);
+  var sp=s?_periodNorm(s.m+'/'+s.y):'';
+  return p&&sp&&_periodNum(sp)>_periodNum(p)?sp:p;
+}
 // True when the service start falls INSIDE the billing period (a partial first month).
 function _startsInsidePeriod(prof,period){
   try{
@@ -14797,6 +14858,18 @@ function _startsInsidePeriod(prof,period){
     var d=_ymd(sd); if(!d)return false;
     return (d.y===py) && (d.m===pm) && (d.d>1);
   }catch(e){ return false; }
+}
+// The first day of a partial FIRST month, or 0 when the whole month is billed. The one rule every way of making
+// an invoice asks. see DECISIONS.md#partial-first-month
+function _partialFirstDay(prof,period){
+  var want=_periodNum(period), a=authForPeriod(prof,period), day=0;
+  if(want==null)return 0;
+  if(_startsInsidePeriod(prof,period))day=_ymd(prof.startDate).d;
+  // An approval that starts mid-month is a renewal if anything came before it, and a first month if not.
+  var s=_ymd(prof.startDate), before=(s&&s.y*12+s.m<want)||(((prof.authorization||{}).prior)||[]).some(function(x){var n=_authPeriodNum(x);return n!=null&&n<want;})||
+    (prof.invoices||[]).some(function(i){var n=_periodNum(i&&i.billingPeriod);return n!=null&&n<want;});
+  if(!before&&_authPeriodNum(a)===want)day=Math.max(day,_ymd(a.effectiveDate).d);
+  return day>1?day:0;
 }
 function findClientsEligibleForAutoGen(period){
   var profiles=getClients();var out=[];   // by key: entries carry key (who) and name (shown)
@@ -14810,7 +14883,7 @@ function findClientsEligibleForAutoGen(period){
     if(hasCurrent)return;
     // Service STARTS inside this period → partial month → the owner must choose full-month or
     // prorate. Never make that call automatically in either direction.
-    if(_startsInsidePeriod(p,period)){ out.push({key:name,name:clientNameOf(name),partialMonth:true}); return; }
+    if(_partialFirstDay(p,period)){ out.push({key:name,name:clientNameOf(name),partialMonth:true}); return; }
     // Most recent prior invoice (if any) — kept only as a fallback signal; the grid is built fresh
     // from the authorization, not copied from it.
     var prior=(p.invoices||[]).slice().sort(function(a,b){return new Date(b.savedAt||0)-new Date(a.savedAt||0);})[0];
@@ -14870,8 +14943,9 @@ function _doAutoGenerateInvoices(eligible,period){
   eligible.forEach(function(e){
     // Partial first month: held back so the owner makes the full-month-or-prorate call on the
     // Authorization tab.
-    if(e.partialMonth){ partialMonth.push(e.name); return; }
-    var prof=profiles[_k(e)], a=authForPeriod(prof,period), newInv=null;
+    var prof=profiles[_k(e)];
+    if(e.partialMonth||_partialFirstDay(prof,period)){ partialMonth.push(e.name); return; }
+    var a=authForPeriod(prof,period), newInv=null;
     var built=_authHasHours(a) ? _dhsBuildFirstInvoice({hours:a.hours,minutes:a.minutes,rate:a.rate,tasks:a.tasks||[]}, prof, period) : null;
     if(built) newInv={ billingPeriod:period, savedAt:new Date().toLocaleString(), status:'draft', invoiceNote:'', data:built.data };
     if(!newInv){skipped++;return;}
@@ -14901,7 +14975,7 @@ function _doAutoGenerateInvoices(eligible,period){
     // Say who was dropped between the confirm and the write, rather than quietly generating fewer.
     (alreadyHas.length?('Skipped — an invoice for '+period+' already existed by the time you confirmed:\n• '+alreadyHas.join('\n• ')+'\n\n'):'')+
     (partialMonth.length?('⚠ NOT generated — service starts partway through '+period+', so these are a PARTIAL month and\nyou need to choose full-month or prorated:\n• '+partialMonth.join('\n• ')+
-      '\n\nCreate each from the client’s Authorization tab, which asks. Auto-generating would have billed\nthe FULL authorized hours for a month that was only partly served.\n\n'):'')+
+      '\n\nCreate each with “Review first month” on the Billing page’s Generate tab, which asks. Auto-generating would have billed\nthe FULL authorized hours for a month that was only partly served.\n\n'):'')+
     'All new invoices are marked Draft. An Undo banner will stay on the Clients page for 24 hours — use it if you change your mind.'+_unMsg,
     {title:_bad.length?'Some invoices were not saved':'Auto-Generation Complete',danger:!!_bad.length}
   );
@@ -15103,11 +15177,11 @@ function _pickSignature(count){
 }
 // Bumped each time a load from the server lands, so a send can tell a fresh read from a failed one.
 var _profilesLoadOk=0, _cwLoadOk=0;
-// True only when clients, caseworkers and supervisors (the CC) all came back fresh.
+// True only when clients, caseworkers, supervisors (the CC) and the state rate all came back fresh.
 async function _refreshBillingData(){
-  var p0=_profilesLoadOk, c0=_cwLoadOk, s0=_loadOk.supervisors;
-  try{ await Promise.all([loadProfilesAPI(), loadCaseworkersAPI(), loadSupervisorsAPI()]); }catch(e){ return false; }
-  return _profilesLoadOk>p0 && _cwLoadOk>c0 && _loadOk.supervisors>s0;
+  var p0=_profilesLoadOk, c0=_cwLoadOk, s0=_loadOk.supervisors, r0=_loadOk.settings;
+  try{ await Promise.all([loadProfilesAPI(), loadCaseworkersAPI(), loadSupervisorsAPI(), loadSettingsAPI()]); }catch(e){ return false; }
+  return _profilesLoadOk>p0 && _cwLoadOk>c0 && _loadOk.supervisors>s0 && _loadOk.settings>r0;
 }
 function _billingCaseworker(prof,cws){
   return _clientCaseworker(prof||{},cws);

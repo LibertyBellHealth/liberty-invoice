@@ -97,8 +97,8 @@ test('Email Worker validates what is on the form, not the last saved version', a
   // ...but the OPEN FORM now says 800 hours.
   w.captureFullInvoice = () => ({ svcHH: '800', svcMM: '00', grandHH: '800', grandMM: '00' });
   let shown = '';
-  w.showConfirm = (msg, ok, opts) => { shown = String(msg); if (opts && opts.onCancel) opts.onCancel(); };
-  w.showAlert = () => {};
+  w.showConfirm = () => { throw new Error('over-billing is not something to confirm'); };
+  w.showAlert = (msg) => { shown = String(msg); };
   w.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
   await w.sendEmail().catch(() => {});
   assert.match(shown, /exceeds the authorized/,

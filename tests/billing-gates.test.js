@@ -65,7 +65,7 @@ test('an invoice with no DHS-1210 at all is flagged', () => {
     '99 hours with nothing authorising it passed with no warning at all');
 });
 
-test('an authorization whose HOURS did not parse is NOT blocked', () => {
+test('an authorization whose HOURS did not parse is held until they are entered', () => {
   const w = loadApp(); resetStorage(w); w.saveSigsLS([{ id: 1, data: 'x' }]);
   const cw = { id: 1, name: 'W', email: 'w@mi.gov', agency: 'MDHHS - Wayne', org: 'MDHHS' };
   const issues = w.validateInvoiceForSend('Jane',
@@ -73,7 +73,5 @@ test('an authorization whose HOURS did not parse is NOT blocked', () => {
     { clientName: 'Jane', medicaidId: '1', caseworkerId: 1, worker: 'W',
       authorization: { effectiveDate: '01/01/2026', tasks: [{ task: 'Bathing' }] } },
     { billingPeriod: '08/2026', status: 'draft', data: { svcHH: '20', svcMM: '00' } }, cw);
-  assert.strictEqual(issues.length, 0,
-    'every issue blocks the batch send — blocking on a failed OCR read would stop legitimate ' +
-    'billing for a client who IS authorised: ' + issues.join(' | '));
+  assert.deepStrictEqual(Array.from(issues), ['The approval on file for this client has no approved hours. Enter them on the Authorization tab.']);
 });

@@ -50,10 +50,11 @@ test('the open client changing across the dialog stops the send', async () => {
   bp(w, '08/2026');
   w.activeProfileName = 'Alice';
   let pressOk;
-  w.validateInvoiceForSend = () => ['Something to confirm'];
+  w.validateInvoiceForSend = (n, p, i, c, kinds) => { kinds.push('ask'); return ['Something to confirm']; };
   w.showConfirm = (msg, ok) => { pressOk = ok; };
 
   const sending = w.sendEmail();
+  await new Promise((r) => setTimeout(r, 5));
   w.activeProfileName = 'Bob';    // Back button reaches another client while the dialog is up
   pressOk();
   await sending;

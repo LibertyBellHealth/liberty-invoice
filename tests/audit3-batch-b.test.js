@@ -19,7 +19,7 @@ test('a complex-care invoice over the authorization is caught', () => {
   const w = loadApp(); resetStorage(w);
   w.saveSigsLS([{ id: 1, data: 'x' }]);
   const issues = w.validateInvoiceForSend('Jane Doe', profWith({ hours: '20', minutes: '0' }),
-    invWith({ svcHH: '15', svcMM: '00', cplxHH: '10', cplxMM: '00', grandHH: '25', grandMM: '00' }), CW);
+    invWith({ svcHH: '15', svcMM: '00', hasComplex: true, cplxHH: '10', cplxMM: '00', grandHH: '25', grandMM: '00' }), CW);
   assert.ok(issues.some((i) => /exceeds the authorized/.test(i)),
     'billed 25:00 against a 20:00 authorization — a 5-hour over-bill that used to go to MDHHS unflagged');
 });
@@ -36,7 +36,7 @@ test('an invoice within the authorization is clean', () => {
   const w = loadApp(); resetStorage(w);
   w.saveSigsLS([{ id: 1, data: 'x' }]);
   const issues = w.validateInvoiceForSend('Jane Doe', profWith({ hours: '20', minutes: '0' }),
-    invWith({ svcHH: '15', svcMM: '00', cplxHH: '05', cplxMM: '00', grandHH: '20', grandMM: '00' }), CW);
+    invWith({ svcHH: '15', svcMM: '00', hasComplex: true, cplxHH: '05', cplxMM: '00', grandHH: '20', grandMM: '00' }), CW);
   assert.ok(!issues.some((i) => /exceeds the authorized/.test(i)), 'exactly at the authorization is allowed');
 });
 

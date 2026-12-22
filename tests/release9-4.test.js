@@ -245,7 +245,7 @@ test('deleting one namesake leaves the other’s clients alone', () => {
 // ── 39 ──
 test('a supervisor list that did not refresh stops the billing run; the CC goes into the claim', async () => {
   const { w, s } = app([]); let sup = true;
-  stub(w, 'loadProfilesAPI', async () => { w.eval('_profilesLoadOk++'); }); stub(w, 'loadCaseworkersAPI', async () => { w.eval('_cwLoadOk++'); }); stub(w, 'loadSupervisorsAPI', async () => { if (sup) w.eval('_loadOk.supervisors++'); });
+  stub(w, 'loadProfilesAPI', async () => { w.eval('_profilesLoadOk++'); }); stub(w, 'loadCaseworkersAPI', async () => { w.eval('_cwLoadOk++'); }); stub(w, 'loadSettingsAPI', async () => { w.eval('_loadOk.settings++'); }); stub(w, 'loadSupervisorsAPI', async () => { if (sup) w.eval('_loadOk.supervisors++'); });
   assert.strictEqual(await w._realRefreshBillingData(), true); sup = false; assert.strictEqual(await w._realRefreshBillingData(), false);
   await w.claimInvoiceSend([{ id: 7 }], 'a@x.com', false, ''); await w.claimInvoiceSend([{ id: 7 }], 'a@x.com', false);
   assert.deepStrictEqual(s.calls.map((c) => c.body.cc), ['', undefined]);

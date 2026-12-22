@@ -63,6 +63,9 @@ function loadApp() {
   window._refreshForBackup = async () => [];
   window._realRefreshBillingData = window._refreshBillingData;
   window._refreshBillingData = async () => true;
+  // Email Worker first checks the state rate with the server.
+  window._realConfirmStateRate = window._confirmStateRate;
+  window._confirmStateRate = async () => true;
   // Email Worker asks who it is going to; suites that test that question put the real one back.
   window._realConfirmInvoiceTo = window._confirmInvoiceTo;
   window._confirmInvoiceTo = async () => true;
