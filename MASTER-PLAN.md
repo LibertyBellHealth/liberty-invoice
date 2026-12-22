@@ -148,14 +148,21 @@ migration is verified; it is a temporary limit, not a business rule.
     search, birthdays, recently viewed, caregiver/caseworker/supervisor pages, activity feed, reports,
     roster spreadsheet, invoice-PDF folders (namesakes get their Medicaid ID). Opening a client
     (`openClient`/`navDetail`) now goes by key end to end.
-  - 7.12 invoices and billing: invoice page, history, auto-generate, monthly send, forms. Built: every invoice action
+  - 7.12 ✅ LIVE 2026-12-21 (invoice#227) invoices and billing: invoice page, history, auto-generate, monthly send, forms. Built: every invoice action
     goes by the client's key: save, overwrite, status, note, delete, Email Worker, first invoice from
     the authorization, all-invoices list, Billing page tabs, auto-generate and its undo (by id, older
     records by name), the monthly caseworker send (each namesake's own PDF, with the Medicaid ID in the
     file name), preview and state forms (picker shows the Medicaid ID for namesakes). The save path
     writes row versions, ids and unsaved marks back by key; a deleted client is restored only onto a
     server row no other client holds.
-  - 7.13 tasks, documents, assistant, workflows, backup export/import.
+  - 7.13 tasks, documents, assistant, workflows, backup export/import. Built: backups and JSON
+    exports key clients by store key with the name inside (`_clientsKeyedBy:'store'`), so a same-name
+    pair is two clients in the file, each with its own SSN and notes. Restore reads both formats, sends
+    each client by its own name and id, and says when an older name-keyed file can hold only one of a
+    same-name pair. Tasks, workflows and renewal reminders link by id; a task, renewal or history entry
+    that carries only a name goes to a client only while one client has that name. The assistant sees
+    namesakes labelled with their Medicaid ID and refuses to act on a shared name until told which one
+    (no backend change). Deleting a caregiver or caseworker detaches every client, namesakes too.
   - 7.14 retire the name view and the name→id map; end-to-end identical-name tests across every
     area (block bypassed only in tests and dev); independent review.
   - 7.15 lift the block: migration drops UX_HC_Name, front and back checks removed. Owner approves

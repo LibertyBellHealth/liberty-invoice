@@ -23,6 +23,8 @@ function edit(w, changes) {
   return w.getProfiles()['Ann Lee'];
 }
 
+const byName = (c, n) => Object.values(c).find((r) => r && r._name === n);   // 7.13: backups are keyed by store key
+
 test('only the changed fields are sent, with the version', async () => {
   const w = loadApp(); seed(w);
   const posts = [];
@@ -106,5 +108,5 @@ test('yes/no fields and empty values compare as the server stores them', () => {
 test('the confirmed copy never goes into a backup', () => {
   const w = loadApp(); seed(w);
   const payload = w._buildBackupPayload(false);
-  assert.ok(!('_base' in payload.clients['Ann Lee']));
+  assert.ok(!('_base' in byName(payload.clients, 'Ann Lee')));
 });

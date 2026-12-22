@@ -378,3 +378,20 @@ is the only one and no other client already holds it; otherwise a new row is mad
 the invoice itself (id, else period and save time), not its position in the list. Auto-generate undo
 records store the client's id and key; records from before keep working by name. Billing rows, send
 groups and form pickers list every client; namesakes are told apart by Medicaid ID.
+
+## backup-by-key
+
+Release 7.13, 2026-12. Backups and JSON exports key clients by store key, each record carrying its
+name in `_name`, and mark the file `_clientsKeyedBy:'store'`. A name-keyed file could hold only one of
+two clients with the same name. Restore uses the file key only as an index: the name it sends is the
+record's, and ids are trusted only from the same database (restore-by-id). A file without the marker
+is an older name-keyed one; it is restored as before, and the summary says it may be missing one of a
+same-name pair.
+
+## name-only-records
+
+Release 7.13, 2026-12. Tasks, renewal reminders and history entries written before ids carry only a
+client name. One is given to a client only while no other client has that name (`_nameIsUnique`):
+shown on its page, matched as its renewal, moved by a rename. Otherwise it stays as it is, visible in
+the task list, linked to no one, so nothing about one person is shown or acted on as another's. The
+assistant labels namesakes "Name (Medicaid ID n)" and acts on a shared name only with that label.

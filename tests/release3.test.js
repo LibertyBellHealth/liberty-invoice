@@ -67,14 +67,15 @@ test('a full backup carries each client\'s fetched SSN; a masked one only the la
   w.fetch = (url) => { urls.push(String(url)); return /\/8\/ssn$/.test(url) ? fail(500) : ok({ ssn: '123-45-6789' }); };
   const cs = await w._fetchClientSsnsForBackup();
   assert.deepStrictEqual(urls.map((u) => u.replace(/^.*homecare-clients\//, '')).sort(), ['5/ssn', '8/ssn']);
-  assert.strictEqual(cs.ssns['Jane Doe'], '123-45-6789');
-  assert.strictEqual(cs.ssns['Edited Here'], '987-65-4321', 'an SSN edited this session wins');
+  const key = (n) => Object.keys(w.getClients()).find((k) => w.clientNameOf(k) === n);   // 7.13: by store key
+  assert.strictEqual(cs.ssns[key('Jane Doe')], '123-45-6789');
+  assert.strictEqual(cs.ssns[key('Edited Here')], '987-65-4321', 'an SSN edited this session wins');
   assert.deepStrictEqual(JSON.parse(JSON.stringify(cs.failed)), ['Broken']);
 
   const full = w._buildBackupPayload(true, {}, {}, cs.ssns);
-  assert.strictEqual(full.clients['Jane Doe'].ssn, '123-45-6789');
+  assert.strictEqual(full.clients[key('Jane Doe')].ssn, '123-45-6789');
   const masked = w._buildBackupPayload(false);
-  assert.strictEqual(masked.clients['Jane Doe'].ssn, '***-**-6789');
+  assert.strictEqual(masked.clients[key('Jane Doe')].ssn, '***-**-6789');
   assert.ok(!JSON.stringify(masked).includes('987-65-4321'));
 });
 
