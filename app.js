@@ -10823,6 +10823,7 @@ function loadCaregiversAPI() {
           notes: cg.notes || '',
           _rowVersion: cg.row_version_hex || null   // optimistic-concurrency token
         };
+        obj[cg.id]._base = _rosterBaseOf(_cgBody(cg.id, obj[cg.id]));
       });
       // A save may have started DURING this fetch — its writes aren't in this response, so merging
       // now would show pre-save data (mirrors the guard in loadProfilesAPI).
@@ -10848,9 +10849,57 @@ function _trackRosterSave(p){
   Promise.resolve(p).then(function(){_savesInFlight--;_saveGen++;},function(){_savesInFlight--;_saveGen++;});
   return p;
 }
-function saveCaregiverAPI(id, cg, quiet) {
-  var _doSave = function(){
-    var body = {
+// ── Roster saves (caregivers, caseworkers, supervisors): only the fields that changed ──
+// _base is the record as last read from or saved to the server, in the shape the save sends. With it a save
+// sends only what changed, so it can't put back a field someone else changed meanwhile; after a version
+// clash it re-sends on the current version when the other person changed none of the same fields.
+var _ROSTER_SECRET = { ssn: 1, milogin_password: 1 };   // sent only when typed; never compared
+function _rosterNorm(v){
+  if (v === true) return '1'; if (v === false) return '0'; if (v == null) return '';
+  var t = String(v).trim(); return /^\d{4}-\d{2}-\d{2}T/.test(t) ? t.slice(0, 10) : t;
+}
+function _rosterBaseOf(full){ var b = {}; Object.keys(full).forEach(function(k){ if (!_ROSTER_SECRET[k]) b[k] = full[k]; }); return b; }
+// always: fields sent even when unchanged (the server needs them).
+function _rosterDiff(full, base, always){
+  if (!base) return { body: full, changed: null };
+  var out = { id: full.id }, changed = [];
+  Object.keys(full).forEach(function(k){
+    if (k === 'id') return;
+    if (_ROSTER_SECRET[k]) { if (full[k]) { out[k] = full[k]; changed.push(k); } return; }
+    if (_rosterNorm(full[k]) !== _rosterNorm(base[k]) || (always && always[k])) { out[k] = full[k]; changed.push(k); }
+  });
+  return { body: out, changed: changed };
+}
+// POST, and after a 409 retry once on the current version if none of `changed` was changed by the other
+// person. Resolves the response body (with _rebased when retried); throws a conflict otherwise.
+function _rosterPost(path, body, changed, base, conflictMsg){
+  var post = function(b){ return fetch(API_BASE + path, { method: 'POST', headers: apiHeaders(), body: JSON.stringify(b), keepalive: true }); };
+  var conflict = function(){ var ce = new Error(conflictMsg); ce.isConflict = true; return ce; };
+  return post(body).then(function(r){
+    if (r.status !== 409) return r;
+    if (!changed || !base || changed.some(function(k){ return _ROSTER_SECRET[k]; })) throw conflict();
+    return fetch(API_BASE + path, { headers: apiHeaders() })
+      .then(function(rl){ return rl.ok ? rl.json() : null; }).catch(function(){ return null; })
+      .then(function(list){
+        var row = (list || []).find(function(x){ return x && String(x.id) === String(body.id); });
+        var ver = row && row.row_version_hex;
+        if (!ver || changed.some(function(k){ return _rosterNorm(row[k]) !== _rosterNorm(base[k]); })) throw conflict();
+        return post(Object.assign({}, body, { expected_version: ver })).then(function(r2){
+          if (r2.status === 409) throw conflict();
+          r2._rebased = true; return r2;
+        });
+      });
+  }).then(function(r){
+    if (r.status === 404) return r;
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    var rb = !!r._rebased;
+    return r.json().then(function(j){ if (rb && j) j._rebased = true; return j; });
+  });
+}
+// After a merged save, reload the list so the other person's changes show here too.
+function _rosterReloadSoon(load){ setTimeout(function(){ if (typeof load === 'function') load(); }, 50); }
+function _cgBody(id, cg){
+  return {
         id: id, name: cg.name || '',
         first_name: cg.firstName || '', last_name: cg.lastName || '',
         middle_name: cg.middleName || '', nickname: cg.nickname || '',
@@ -10868,34 +10917,36 @@ function saveCaregiverAPI(id, cg, quiet) {
         // Identity (sensitive — these fields are masked in exports too)
         dob: cg.dob || '', drivers_license: cg.driversLicense || '', ssn: cg.ssn || '',
         no_birthday_email: cg.noBirthdayEmail ? 1 : 0
-    };
+  };
+}
+function saveCaregiverAPI(id, cg, quiet) {
+  var _doSave = function(){
+    var full = _cgBody(id, cg);
     // S8: only send ssn when present; omitting it makes the backend keep the stored value.
-    if (!cg.ssn || /^\*+-\*+-/.test(cg.ssn)) delete body.ssn;
-    // Optimistic concurrency: send the row_version we last read so a stale save is rejected
-    // (409) instead of silently overwriting another user's edit.
+    if (!full.ssn || /^\*+-\*+-/.test(full.ssn)) delete full.ssn;
+    if (!full.milogin_password) delete full.milogin_password;
+    var base = cg._rowVersion ? cg._base : null;
+    var d = _rosterDiff(full, base), body = d.body;
+    if (d.changed && !d.changed.length) return Promise.resolve({ id: id, row_version: cg._rowVersion, unchanged: true });
+    // Optimistic concurrency: a stale save is refused (409), then merged if the edits don't overlap.
     if (cg._rowVersion) body.expected_version = cg._rowVersion;
-    return fetch(API_BASE + '/caregivers', {
-      method: 'POST', headers: apiHeaders(),
-      body: JSON.stringify(body),
-      keepalive: true,   // survives tab close, so the pagehide note flush can actually deliver
-    }).then(function(r){
-      if (r.status === 409) {
-        var ce = new Error("This caregiver's info was changed by someone else. Reload to get the latest, then re-apply your edit.");
-        ce.isConflict = true; throw ce;
-      }
-      if (r.status === 404) {
+    // keepalive (in _rosterPost) survives tab close, so the pagehide note flush can deliver.
+    return _rosterPost('/caregivers', body, d.changed, base,
+      "This caregiver's info was changed by someone else, in the same fields you changed. Reload to get the latest, then re-apply your edit.")
+    .then(function(r){
+      if (r && r.status === 404) {
         // The server refuses to quietly re-add a record someone deleted. Reload to see the current list.
         var de = new Error("This caregiver was deleted by someone else, so your edit was not saved. Reload to see the current list.");
         de.isConflict = true; throw de;
       }
-      if(!r.ok)throw new Error('HTTP '+r.status);
-      return r.json();
+      return r;
     }).then(function(result){
-      // Refresh the concurrency token so the NEXT save carries the current one.
+      // Refresh the concurrency token so the NEXT save carries the current one, and the base it compares to.
       if (result && result.row_version) {
-        cg._rowVersion = result.row_version;
-        var cgs = getCaregivers(); if (cgs[id]) { cgs[id]._rowVersion = result.row_version; saveCaregiversLS(cgs); }
+        cg._rowVersion = result.row_version; cg._base = _rosterBaseOf(full);
+        var cgs = getCaregivers(); if (cgs[id]) { cgs[id]._rowVersion = result.row_version; cgs[id]._base = cg._base; saveCaregiversLS(cgs); }
       }
+      if (result && result._rebased) _rosterReloadSoon(loadCaregiversAPI);
       // The server now holds this SSN: drop it from memory so later saves don't send it again.
       if (body.ssn && _cgSsnMem[id] === body.ssn) { delete _cgSsnMem[id]; delete cg.ssn; }
       return result;
@@ -11132,6 +11183,7 @@ function loadCaseworkersAPI(){
                  notes:c.notes||'', supervisor_id:c.supervisor_id||'',
                  _rowVersion:c.row_version_hex||null };   // optimistic-concurrency token
       });
+      arr.forEach(function(x){ x._base = _rosterBaseOf(_cwBody(x)); });
       if (_loadStale(_t)) { syncEnd(); return; }   // signed out, or a save raced this fetch
       // D11: merge so a transient empty/partial response can't wipe the cache and an unsynced local addition
       // survives. A synced row missing from the server is dropped.
@@ -11143,35 +11195,31 @@ function loadCaseworkersAPI(){
     })
     .catch(function(e){ console.error('Load caseworkers error:', e); showDbError('caseworkers'); syncEnd(); });
 }
+// What a caseworker save sends: the record without the app's own markers.
+function _cwBody(cw){ var b = Object.assign({}, cw); delete b._rowVersion; delete b._unsaved; delete b._base; return b; }
 function saveCaseworkerAPI(cw, quiet){
   var _doSave = function(){
-    var body = Object.assign({}, cw);
-    // Optimistic concurrency: send the row_version we last read (as expected_version) so a
-    // stale save is rejected (409) instead of silently overwriting another user's edit.
+    var full = _cwBody(cw), base = cw._rowVersion ? cw._base : null;
+    var d = _rosterDiff(full, base), body = d.body;
+    if (d.changed && !d.changed.length) return Promise.resolve({ id: cw.id, row_version: cw._rowVersion, unchanged: true });
+    // Optimistic concurrency: a stale save is refused (409), then merged if the edits don't overlap.
     if (cw._rowVersion) body.expected_version = cw._rowVersion;
-    delete body._rowVersion;   // internal token, not a DB column
-    delete body._unsaved;      // internal failed-save marker, not a DB column
-    return fetch(API_BASE + '/caseworkers', {
-      method: 'POST', headers: apiHeaders(), body: JSON.stringify(body),
-      keepalive: true,   // as above
-    }).then(function(r){
-      if (r.status === 409) {
-        var ce = new Error("This caseworker's info was changed by someone else. Reload to get the latest, then re-apply your edit.");
-        ce.isConflict = true; throw ce;
-      }
-      if (r.status === 404) {
+    return _rosterPost('/caseworkers', body, d.changed, base,
+      "This caseworker's info was changed by someone else, in the same fields you changed. Reload to get the latest, then re-apply your edit.")
+    .then(function(r){
+      if (r && r.status === 404) {
         // The server refuses to quietly re-add a record someone deleted. Reload to see the current list.
         var de = new Error("This caseworker was deleted by someone else, so your edit was not saved. Reload to see the current list.");
         de.isConflict = true; throw de;
       }
-      if(!r.ok)throw new Error('HTTP '+r.status);
-      return r.json();
+      return r;
     }).then(function(result){
       if (result && result.row_version) {
-        cw._rowVersion = result.row_version;
+        cw._rowVersion = result.row_version; cw._base = _rosterBaseOf(full);
         var cws = getCaseworkers(); var c = cws.find(function(x){return x.id===cw.id;});
-        if (c) { c._rowVersion = result.row_version; saveCaseworkersLS(cws); }
+        if (c) { c._rowVersion = result.row_version; c._base = cw._base; saveCaseworkersLS(cws); }
       }
+      if (result && result._rebased) _rosterReloadSoon(loadCaseworkersAPI);
       return result;
     });
   };
@@ -11206,6 +11254,7 @@ function loadSupervisorsAPI(){
       (rows||[]).forEach(function(s){
         map[s.id]={id:s.id,name:s.name||'',title:s.title||'',phone:s.phone||'',email:s.email||'',notes:s.notes||'',
           _rowVersion:s.row_version_hex||null};   // optimistic-concurrency token
+        map[s.id]._base=_rosterBaseOf(_cwBody(map[s.id]));
       });
       if (_loadStale(_t)) { syncEnd(); return; }   // signed out, or a save raced this fetch
       // Merge so an unsynced addition survives and a transient empty response doesn't wipe the cache. Synced
@@ -11222,22 +11271,21 @@ function saveSupervisorAPI(sup){
   return _trackRosterSave(_rosterSaveMarked('supervisor', sup.id, trackSave('supervisor: '+(sup.name||sup.id||''), function(){
     // Optimistic concurrency (mirror of caseworkers): send the row_version we last read so a stale
     // save is rejected (409) instead of silently overwriting another device's edit.
-    var body=Object.assign({},sup);
+    var full=_cwBody(sup), base=sup._rowVersion?sup._base:null;
+    // The server needs the name on every save, so it is always sent (and compared on a clash).
+    var d=_rosterDiff(full, base, {name:1}), body=d.body;
     if(sup._rowVersion) body.expected_version=sup._rowVersion;
-    delete body._rowVersion;   // internal token, not a DB column
-    delete body._unsaved;      // internal failed-save marker, not a DB column
-    return fetch(API_BASE+'/supervisors',{
-      method:'POST',headers:apiHeaders(),body:JSON.stringify(body)
-    }).then(function(r){
-      if(r.status===409){ var ce=new Error("This supervisor was changed by someone else. Reload to get the latest, then re-apply your edit."); ce.isConflict=true; throw ce; }
-      if(r.status===404){ var de=new Error("This supervisor was deleted by someone else, so your edit was not saved. Reload to see the current list."); de.isConflict=true; throw de; }
-      if(!r.ok)throw new Error('HTTP '+r.status);
-      return r.json();
+    return _rosterPost('/supervisors', body, d.changed, base,
+      "This supervisor was changed by someone else, in the same fields you changed. Reload to get the latest, then re-apply your edit.")
+    .then(function(r){
+      if(r&&r.status===404){ var de=new Error("This supervisor was deleted by someone else, so your edit was not saved. Reload to see the current list."); de.isConflict=true; throw de; }
+      return r;
     }).then(function(result){
       if(result&&result.row_version){
-        sup._rowVersion=result.row_version;
-        var sups=getSupervisors(); if(sups[sup.id]){ sups[sup.id]._rowVersion=result.row_version; saveSupervisorsLS(sups); }
+        sup._rowVersion=result.row_version; sup._base=_rosterBaseOf(full);
+        var sups=getSupervisors(); if(sups[sup.id]){ sups[sup.id]._rowVersion=result.row_version; sups[sup.id]._base=sup._base; saveSupervisorsLS(sups); }
       }
+      if(result&&result._rebased) _rosterReloadSoon(loadSupervisorsAPI);
       return result;
     });
   })));
@@ -11980,7 +12028,8 @@ function saveCaseworker(){
     cws.push(rec);
   }
   saveCaseworkersLS(cws);
-  saveCaseworkerAPI(rec);
+  // Save the stored record, which carries the version and base; rec alone has neither.
+  saveCaseworkerAPI(cws.find(function(c){return c.id===rec.id;})||rec);
   hideCaseworkerForm();
   if(editingId&&activeCwId===editingId){
     // Return to detail view if we were editing from the detail view
