@@ -13,7 +13,7 @@ function app() {
   resetStorage(w);
   ['saveProfileSP', 'logActivity', 'updateStats', 'renderOverviewPane', 'addAuditEntry']
     .forEach((f) => { w[f] = () => {}; });
-  w.pending = null;
+  w.pending = null; w.apiRequest = () => Promise.resolve({ ok: true, status: 200, data: { row_version: 'aa' } });
   w.showConfirm = (msg, onOk, opts) => { w.pending = { ok: onOk, opts: opts || {} }; };
   w.activeProfileName = 'Jane Doe';
   w.saveProfilesLS({
@@ -29,32 +29,32 @@ const sel = (idx, value) => ({ dataset: { idx: String(idx) }, value: value, clas
 const statusOf = (w, client, period) =>
   (w.getProfiles()[client].invoices.find((i) => i.billingPeriod === period) || {}).status;
 
-test('marking Paid asks first, and applies to the right invoice', () => {
+test('marking Paid asks first, and applies to the right invoice', async () => {
   const w = app();
   w.changeInvStatus(sel(0, 'paid'));
   assert.ok(w.pending, 'marking Paid must be confirmed');
-  w.pending.ok();
+  w.pending.ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(statusOf(w, 'Jane Doe', '08/2026'), 'paid');
   assert.strictEqual(statusOf(w, 'Jane Doe', '07/2026'), 'submitted', 'the other month is untouched');
 });
 
-test('an invoice arriving mid-dialog does not shift the change onto another month', () => {
+test('an invoice arriving mid-dialog does not shift the change onto another month', async () => {
   const w = app();
   w.changeInvStatus(sel(0, 'paid'));              // targeting 08/2026, currently index 0
   const store = w.getProfiles();
   store['Jane Doe'].invoices.unshift({ billingPeriod: '09/2026', status: 'draft', dbId: 'db_09', data: {} });
   w.saveProfilesLS(store);                        // a sync lands: every index moves
-  w.pending.ok();
+  w.pending.ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(statusOf(w, 'Jane Doe', '08/2026'), 'paid', 'the targeted month must be the one marked');
   assert.strictEqual(statusOf(w, 'Jane Doe', '09/2026'), 'draft', 'the newcomer must not be marked Paid');
   assert.strictEqual(statusOf(w, 'Jane Doe', '07/2026'), 'submitted');
 });
 
-test('navigating to another client mid-dialog does not mark THEIR invoice', () => {
+test('navigating to another client mid-dialog does not mark THEIR invoice', async () => {
   const w = app();
   w.changeInvStatus(sel(0, 'paid'));
   w.activeProfileName = 'Bob Roe';                // owner moves on while the dialog is open
-  w.pending.ok();
+  w.pending.ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(statusOf(w, 'Jane Doe', '08/2026'), 'paid');
   assert.strictEqual(statusOf(w, 'Bob Roe', '08/2026'), 'draft', "Bob's invoice must be untouched");
 });
@@ -68,14 +68,14 @@ test('cancelling restores the dropdown and changes nothing', () => {
   assert.strictEqual(statusOf(w, 'Jane Doe', '08/2026'), 'draft');
 });
 
-test('unlocking a Paid invoice is confirmed as the risky change it is', () => {
+test('unlocking a Paid invoice is confirmed as the risky change it is', async () => {
   const w = app();
   const store = w.getProfiles();
   store['Jane Doe'].invoices[0].status = 'paid';
   w.saveProfilesLS(store);
   w.changeInvStatus(sel(0, 'draft'));
   assert.ok(w.pending && w.pending.opts.danger, 'reverting Paid must be flagged dangerous');
-  w.pending.ok();
+  w.pending.ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(statusOf(w, 'Jane Doe', '08/2026'), 'draft');
 });
 

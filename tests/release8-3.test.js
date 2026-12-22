@@ -35,9 +35,10 @@ test('a confirmed client save writes the store once, with the id, version and ba
   const w = loadApp(); resetStorage(w);
   w.spToken = 'x';
   seed(w, { n1: { _name: 'New Person', clientName: 'New Person', invoices: [] } });
-  w.fetch = (u, o) => Promise.resolve({ ok: true, status: 200,
-    json: () => Promise.resolve(o && o.method === 'POST' ? { id: 42, row_version: '00000000000000AA' } : []) });
-  const set = w._store.setItem.bind(w._store); let writes = 0;
+  let writes = 0;   // counted from the request on: a new client's insert key is stored before it
+  w.fetch = (u, o) => { if (o && o.method === 'POST') { writes = 0; assert.ok(stored(w).n1._createKey); } return Promise.resolve({ ok: true, status: 200,
+    json: () => Promise.resolve(o && o.method === 'POST' ? { id: 42, row_version: '00000000000000AA' } : []) }); };
+  const set = w._store.setItem.bind(w._store);
   w._store.setItem = (k, v) => { if (k === 'lhca_clients') writes++; return set(k, v); };
   await w.saveProfileSP('New Person', w.getClients().n1, true);
   const rec = stored(w).n1;

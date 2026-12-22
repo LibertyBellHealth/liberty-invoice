@@ -213,7 +213,8 @@ migration is verified; it is a temporary limit, not a business rule.
 - 9.3 🔨 Server guards: every invoice change, delete and send names the version it is about; a send also pins
   the client and the caseworker's email; only drafts can be deleted; signing templates come only from the
   template storage; SSNs are whole or refused; only the owner sets the rate. Website first, then the server.
-- 9.4 Saves: overwritten, lost or duplicated changes.
+- 9.4 🔨 Saves: forms ask before replacing someone else's newer value, every failed save stays listed, nothing
+  is announced before the server has it, a retried create is one client, and a delete is about what was seen.
 - 9.5 Backup and restore, starting with the missing dated notes.
 - 9.6 Screen lock and signing.
 - 9.7 Tasks, history accuracy and smaller items.

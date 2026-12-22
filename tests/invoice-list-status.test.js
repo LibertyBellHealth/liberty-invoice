@@ -11,7 +11,7 @@ function app() {
   resetStorage(w);
   ['saveProfileSP', 'logActivity', 'updateStats', 'renderOverviewPane', 'addAuditEntry', 'navDetail']
     .forEach((f) => { w[f] = () => {}; });
-  w.pending = null;
+  w.pending = null; w.apiRequest = () => Promise.resolve({ ok: true, status: 200, data: { row_version: 'aa' } });
   w.showConfirm = (msg, onOk, opts) => { w.pending = { msg: msg, ok: onOk, opts: opts || {} }; };
   ['allInvoicesModal', 'allInvModalList', 'allInvModalSubtitle', 'allInvModalTitle'].forEach((id) => {
     if (!w.document.getElementById(id)) {
@@ -38,14 +38,14 @@ test('the list offers a real status control, not a label', () => {
   assert.ok([...s[0].options].map((o) => o.value).includes('paid'));
 });
 
-test('marking Paid from the list asks first, then applies to that exact invoice', () => {
+test('marking Paid from the list asks first, then applies to that exact invoice', async () => {
   const w = app();
   w.openAllInvoicesModal('outstanding');
   const s = selects(w).find((x) => x.getAttribute('data-client') === w.getProfiles()['Jane Doe']._key);
   s.value = 'paid';
   w.changeInvStatusFromList(s);
   assert.ok(w.pending, 'marking Paid must still be confirmed');
-  w.pending.ok();
+  w.pending.ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(statusOf(w, 'Jane Doe', '07/2026'), 'paid');
   assert.strictEqual(statusOf(w, 'Bob Roe', '07/2026'), 'submitted', "the other client's row is untouched");
 });
@@ -59,14 +59,14 @@ test('the control is keyed by client and period, not by row position', () => {
   });
 });
 
-test('a paid invoice drops out of the outstanding list once marked', () => {
+test('a paid invoice drops out of the outstanding list once marked', async () => {
   const w = app();
   w.openAllInvoicesModal('outstanding');
   assert.strictEqual(selects(w).length, 2);
   const s = selects(w).find((x) => x.getAttribute('data-client') === w.getProfiles()['Jane Doe']._key);
   s.value = 'paid';
   w.changeInvStatusFromList(s);
-  w.pending.ok();
+  w.pending.ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(selects(w).length, 1, 'the list should refresh and drop the paid invoice');
   assert.strictEqual(selects(w)[0].getAttribute('data-client'), w.getProfiles()['Bob Roe']._key);
 });
@@ -81,12 +81,12 @@ test('cancelling changes nothing', () => {
   assert.strictEqual(statusOf(w, 'Jane Doe', '07/2026'), 'submitted');
 });
 
-test('the detail-page dropdown still works and still guards Paid', () => {
+test('the detail-page dropdown still works and still guards Paid', async () => {
   const w = app();
   w.activeProfileName = 'Jane Doe';
   const sel = { dataset: { idx: '0' }, value: 'paid', className: '' };
   w.changeInvStatus(sel);
   assert.ok(w.pending);
-  w.pending.ok();
+  w.pending.ok(); await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(statusOf(w, 'Jane Doe', '07/2026'), 'paid');
 });

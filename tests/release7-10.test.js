@@ -86,7 +86,7 @@ test('delete goes to the open client\'s id, even after a rename and with a names
   await s.ok(); await tick();
   const del = s.fetches.filter((f) => f.m === 'DELETE');
   assert.strictEqual(del.length, 1);
-  assert.match(del[0].u, /\/homecare-clients\/8$/);
+  assert.match(del[0].u, /\/homecare-clients\/8\?/);
   assert.deepStrictEqual(Object.keys(raw(w)).sort(), ['c7', 'c9']);
   assert.strictEqual(s.audits[0].id, 8);
 });
@@ -195,7 +195,7 @@ test('deleting either twin deletes that one, by its own id', async () => {
     w.fetch = (u, o) => { s.fetches.push({ u: String(u), m: o && o.method }); return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{}') }); };
     w.deleteClient(); await s.ok(); await tick();
     const del = s.fetches.filter((f) => f.m === 'DELETE');
-    assert.match(del[0].u, new RegExp('/homecare-clients/' + id + '$'), key);
+    assert.match(del[0].u, new RegExp('/homecare-clients/' + id + '\\?'), key);
     assert.ok(raw(w)[other] && !raw(w)[key], key + ' gone, ' + other + ' kept');
   }
 });

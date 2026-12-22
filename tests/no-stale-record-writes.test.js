@@ -23,7 +23,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').split(
 // Reviewed and safe — each reads a global only in a way that cannot write to the wrong record.
 const ALLOWED = {
   handleCgDocScan: 'same — the upload target is captured before the request',
-  deleteCaseworker: 'the callback filters by the captured id, not by the global',
+  saveClientInfo: 'the callbacks check stillOn(ref) or compare the form\'s own key before touching anything',
 };
 // Release 7.10: _clearAuth, _clearCarrierAuth, archiveClient and addClientNote now hold the client's key
 // and check it with _isCurClient, so they no longer read the global after the gap at all.

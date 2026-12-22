@@ -13,8 +13,8 @@ function quiet(w) {
   w.showAlert = () => {}; w.showToast = () => {}; w.addAuditEntry = () => {};
   w.logActivity = () => {}; w.aiTrack = () => {}; w.currentUserEmail = () => 'owner@example.com';
   w.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
-  ['saveProfileSP','saveCaregiverAPI','saveCaseworkerAPI','saveSupervisorAPI','deleteCaregiverAPI',
-   'deleteCaseworkerAPI','deleteSupervisorAPI','renderCaregiverGrid','renderCaseworkerList','updateStats',
+  ['saveProfileSP','saveCaregiverAPI','saveCaseworkerAPI','saveSupervisorAPI',
+   'renderCaregiverGrid','renderCaseworkerList','updateStats',
    'showCwGrid','hideCaseworkerForm','hideCgForm','backToSupList','renderSupervisorList',
    'refreshSupervisorDropdowns','renderCaregiverList','renderClientGrid','renderSidebarClients',
   ].forEach((f) => { w[f] = () => {}; });

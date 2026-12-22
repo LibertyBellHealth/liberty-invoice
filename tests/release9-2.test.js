@@ -29,6 +29,7 @@ function app(a, b) {
     'renderUndoBanner', 'previewMonthlyInvoices', '_syncReassessTask'].forEach((f) => stub(w, f, () => {}));
   stub(w, 'logActivity', (t, m) => s.log.push(String(m)));
   stub(w, 'isInvoiceAdmin', () => true);
+  stub(w, 'apiRequest', async () => ({ ok: true, status: 200, data: { row_version: 'aa' } }));
   stub(w, 'getSigs', () => [{ id: 's1', data: 'x' }]);
   stub(w, 'showAlert', (m) => s.alerts.push(String(m)));
   stub(w, 'showToast', (m) => s.toasts.push(String(m)));
@@ -245,14 +246,14 @@ test('27: a status can be changed twice from the same card', () => {
 });
 
 // ── 41: which Pat Doe ──────────────────────────────────────────────────────────────────────────
-test('41: payment rows and the Paid question carry ID, month and amount', () => {
-  const { w, s } = app({ invoices: [inv(NOV, { status: 'submitted' })] }, { medicaidId: '', invoices: [inv(NOV, { status: 'submitted' })] });
+test('41: payment rows and the Paid question carry ID, month and amount', async () => {
+  const { w, s } = app({ invoices: [inv(NOV, { status: 'submitted', dbId: 5 })] }, { medicaidId: '', invoices: [inv(NOV, { status: 'submitted' })] });
   w.eval("_billTab='payments'"); w.renderBillingPage();
   const txt = $(w, 'billTabBody').textContent;
   assert.match(txt, /Medicaid ID 1111/); assert.match(txt, /client no\. 2/);
   w.billingMarkPaid('c1', NOV);
   for (const x of [/Pat Doe/, /Medicaid ID 1111/, /11\/2026/, /\$540\.00/]) assert.match(s.ask.m, x);
-  s.ask.ok(); assert.deepStrictEqual([s.rec('c1').invoices[0].status, s.rec('c2').invoices[0].status], ['paid', 'submitted']);
+  s.ask.ok(); await new Promise((r) => setTimeout(r, 5)); assert.deepStrictEqual([s.rec('c1').invoices[0].status, s.rec('c2').invoices[0].status], ['paid', 'submitted']);
 });
 test('41: settling an unconfirmed send names the person', () => {
   const { w, s } = app({}, { invoices: [inv(NOV, { dbId: 9, sendState: 'uncertain', sendRecipient: 'casey@example.com' })] });

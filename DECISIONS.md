@@ -435,7 +435,8 @@ clients by key and id (Releases 7.8–7.14).
 
 2026-12. A client's caseworker is found by the linked id (`_clientCaseworker`). The stored name is used
 only for an older client with no working link, and only when exactly one caseworker has that name; two
-caseworkers may share a name. The old `id===X || name===Y` search could return an earlier caseworker
+caseworkers may share a name. A client linked to a caseworker who was deleted has none (9.4): the stored
+name is not used, since it may now match a namesake. The old `id===X || name===Y` search could return an earlier caseworker
 whose name matched over the linked one. `migrate-link-caseworkers.sql` (backend) links name-only clients
 whose name matches one caseworker and lists the rest for a person to pick.
 
@@ -444,3 +445,16 @@ whose name matches one caseworker and lists the rest for a person to pick.
 Release 9.3, 2026-12. Nobody, the owner included, can delete a Submitted or Paid invoice: it is the billing
 record. One marked by mistake goes back to Draft first, which leaves both steps in the history. The server
 checks the version, refuses while a send is open, and writes the history line itself.
+
+## form-opened-with
+
+Release 9.4, 2026-12. A profile form remembers the record it was filled from. On save, a field this form did
+not change keeps the newer value; a field both people changed is asked about, with both values shown, and
+nothing is saved until the person chooses. The invoice editor does the same with the invoice's contents.
+Its status is left out: sending an invoice changes that, and is no one else's edit.
+
+## create-key
+
+Release 9.4, 2026-12. A new client carries a key made and stored here before the request. A retry after a
+lost answer sends the same key and gets the first row back, so one person is never two. Restoring a client
+someone deleted works the same way and sends the whole record; the old look-up by name is gone.

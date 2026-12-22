@@ -115,7 +115,7 @@ test('view: a CHAMPS client still gets the DHS-1210 pane', () => {
   assert.match(w.document.getElementById('authContent').innerHTML, /Import DHS-1210/);
 });
 
-test('edit → save stores the schedule and adds one renewal task 30 days before the end', () => {
+test('edit → save stores the schedule and adds one renewal task 30 days before the end', async () => {
   const w = loadApp(); resetStorage(w); quiet(w);
   let posts = 0; w.saveProfileSP = () => { posts++; return Promise.resolve(); };
   w.document.body.insertAdjacentHTML('beforeend', '<div id="authContent"></div>');
@@ -127,7 +127,7 @@ test('edit → save stores the schedule and adds one renewal task 30 days before
   set('ca-proc', 'T1019'); set('ca-rate', '7.46'); set('ca-unit-min', '15');
   set('ca-start', '2026-08-13'); set('ca-end', '2027-02-12');
   DAAA.week.forEach((u, i) => set('ca-day-' + i, String(u)));
-  w.saveCarrierAuthPane();
+  w.saveCarrierAuthPane(); await new Promise((r) => setTimeout(r, 5));
   assert.deepStrictEqual(w._alerts, []);
   assert.strictEqual(posts, 1, 'saved to the server');
   const ca = w.getProfiles()['Pat Carrier'].carrierAuth;
@@ -138,7 +138,7 @@ test('edit → save stores the schedule and adds one renewal task 30 days before
   assert.strictEqual(tasks.length, 1);
   assert.strictEqual(tasks[0].due, '2027-01-13');
   // Saving again (renewal moved out) updates the same task rather than adding another.
-  w.renderAuthPane(true); set('ca-end', '2027-08-12'); w.saveCarrierAuthPane();
+  w.renderAuthPane(true); set('ca-end', '2027-08-12'); w.saveCarrierAuthPane(); await new Promise((r) => setTimeout(r, 5));
   tasks = w.getTodos().filter((t) => /^Carrier authorization ends /.test(t.text));
   assert.strictEqual(tasks.length, 1);
   assert.strictEqual(tasks[0].due, '2027-07-13');

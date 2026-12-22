@@ -250,13 +250,13 @@ test('the assistant will not act on a shared name until told which client', () =
   assert.match(w._asstQueryBilling({ what: 'client', client_name: 'Jane Doe' }).error, /More than one/);
 });
 
-test('an assistant update named by label changes that twin, even if renamed during the dialog', () => {
+test('an assistant update named by label changes that twin, even if renamed during the dialog', async () => {
   const { w, s } = app();
   stub(w, 'saveProfileSP', (n, d) => { s.saves.push(n + ':' + d._dbId); return Promise.resolve(); });
   const r = w._asstUpdateClient({ client_name: 'Jane Doe (Medicaid ID 2222)', field: 'phone', value: '999' });
   assert.ok(r.opened, JSON.stringify(r));
   const st = raw(w); st.c8._name = 'Jane Q'; st.c8.clientName = 'Jane Q'; w._store.setItem('lhca_clients', JSON.stringify(st)); w._profilesCache = null;
-  s.ok();
+  s.ok(); await new Promise((r) => setTimeout(r, 5));
   eq([raw(w).c8.phone, raw(w).c7.phone, s.saves, s.audits.map((a) => a.id)], ['999', '111', ['Jane Q:8'], [8]]);
 });
 
