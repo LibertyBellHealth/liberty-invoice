@@ -159,12 +159,6 @@ var _store = (function () {
 // Older versions kept business data in localStorage; remove any copy a crash or force-quit left behind.
 try { Object.keys(localStorage).filter(function (k) { return BIZ_KEY.test(k); })
   .forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
-function getIdMap() {
-  var m; try { m = JSON.parse(_store.getItem('lhca_id_map') || '{}') || {}; } catch(e) { m = {}; }
-  // The records' own ids win: the stored map is by name and can go stale.
-  try { var c = getClients(); for (var k in c) { if (c[k] && c[k]._dbId != null) m[clientNameOf(k)] = c[k]._dbId; } } catch(e) {}
-  return m;
-}
 
 // ── Shared API request (ENGINEERING-RULES.md #14, #20) ───────────────────────
 // New server calls go through here: sign-in token, a timeout, and a sign-out check, so a reply that lands
@@ -567,7 +561,6 @@ function routeFromHash(){
       if(/^\d+$/.test(seg)){
         nm=null; var _cv=getClients();
         for(var ck in _cv){ if(_cv[ck]&&String(_cv[ck]._dbId)===seg){ openClient(ck,parts[2]||null); return; } }
-        if(!nm){ var idMap=getIdMap()||{}; for(var k2 in idMap){ if(String(idMap[k2])===seg){ nm=k2; break; } } }
         if(!nm){ if(typeof navHome==='function')navHome(); return; }
       }
       activeProfileName=nm;
@@ -2372,9 +2365,6 @@ function saveClientInfo(){
   if(newName!==activeProfileName){
     // The record keeps its key; only its name changes.
     rec._name=newName;
-    // lhca_id_map is keyed by client NAME and is how syncNewInvoices finds the client's db id.
-    // Leaving it under the old name made every later invoice save silently no-op (no dbId → early return).
-    try{ var _m=getIdMap(); if(_m[activeProfileName]!==undefined&&(!rec._dbId||String(_m[activeProfileName])===String(rec._dbId))){ _m[newName]=_m[activeProfileName]; delete _m[activeProfileName]; _store.setItem('lhca_id_map',JSON.stringify(_m)); } }catch(e){}
     // Tasks show the client's name. Only this client's tasks are renamed (by id), not a namesake's.
     try{
       var _td=getTodos(), _tdMoved=0;
@@ -2451,7 +2441,6 @@ function _forgetDeletedClient(ref){
   // After the tasks: they are matched by this client's id, which needs the record still there.
   // By key, so a namesake stays. Saving also drops the client's memory-only SSN.
   if(key){ var c=getClients(); delete c[key]; saveClients(c); }
-  else { var p=getProfiles(); delete p[name]; saveProfilesLS(p); }
 }
 function deleteClient(){
   if(!activeProfileName)return;
@@ -4274,9 +4263,8 @@ function createClient(){
   // The "must import a DHS-1210 to go Active" rule is CHAMPS-only — carrier clients don't use that form.
   if(ncStatus==='active' && ncProgram!=='carrier'){showAlert('A new client can’t start as Active — a DHS-1210 authorization is required first.\n\nCreate them as “In Progress”, then import the DHS-1210 on their Authorization tab to activate them.');return;}
   var name=(first+' '+last).trim();
-  var p=getProfiles();
-  // Overwriting would put a different person's details on the existing client's record.
-  var _same=Object.keys(p).find(function(k){return k.trim().toLowerCase()===name.toLowerCase();});
+  // The duplicate-name block (until Release 7.15): no second client with this name.
+  var _same=Object.keys(getClients()).map(clientNameOf).find(function(k){return String(k||'').trim().toLowerCase()===name.toLowerCase();});
   if(_same){
     showAlert('A client named “'+_same+'” already exists, so nothing was created.\n\n'+
       'If this is the same person, open their record instead. If it is someone else, add a middle initial or a suffix to the name.',
@@ -4286,9 +4274,9 @@ function createClient(){
   _doCreateClient(name,first,middle,last,nickname);
 }
 function _doCreateClient(name,first,middle,last,nickname){
-  var p=getProfiles();
   aiTrack('ClientCreated',{client:name});
-  if(!p[name])p[name]={invoices:[],clientNotes:''};
+  // A new record under a new key; its name is only a field.
+  var rec={invoices:[],clientNotes:''}, p={}; p[name]=rec;
   p[name].clientName=name;p[name].firstName=first;p[name].middleName=middle;p[name].lastName=last;p[name].nickname=nickname;
   p[name].program=(document.getElementById('nc-program')||{}).value||'';
   p[name].carrier=(document.getElementById('nc-carrier')||{}).value||'';
@@ -4317,14 +4305,15 @@ function _doCreateClient(name,first,middle,last,nickname){
   p[name].preferredLanguage=langNormalize(document.getElementById('nc-lang'));
   p[name].hasComplex=false;if(!p[name].tasks)p[name].tasks=captureStates();
   var authPick=_icAuthPick(), authFile=((document.getElementById('nc-auth-file')||{}).files||[])[0];
-  saveProfilesLS(p);saveProfileSP(name,p[name]);logActivity('client','New client added: '+name);
-  if(authPick==='manual'){navDetail(name,'auth');renderAuthPane(true);}
-  else if(authPick==='import'&&authFile&&!isCarrierClient(p[name])){
-    navDetail(name,'auth');
+  var key=_newClientKey(rec), cl=getClients(); rec._name=name; cl[key]=rec; saveClients(cl);
+  saveProfileSP(name,_recOf(key));logActivity('client','New client added: '+name);
+  if(authPick==='manual'){navDetail(key,'auth');renderAuthPane(true);}
+  else if(authPick==='import'&&authFile&&!isCarrierClient(rec)){
+    navDetail(key,'auth');
     if(_dhsReady())handleDhsImport({files:[authFile]});
     else showAlert('The PDF reader is still loading. Use “Import DHS-1210” on this tab in a moment.');
   }
-  else navDetail(name);
+  else navDetail(key);
 }
 
 // ── Unified intake: 5 steps over the one new-client form ──
@@ -4342,7 +4331,7 @@ function _icStepError(n){
   if(n===1&&(!v('nc-first')||!v('nc-last')))return 'First Name and Last Name are required.';
   if(n===1){
     var _nm=(v('nc-first')+' '+v('nc-last')).toLowerCase();
-    var _taken=Object.keys(getProfiles()).find(function(k){return k.trim().toLowerCase()===_nm;});
+    var _taken=Object.keys(getClients()).map(clientNameOf).find(function(k){return String(k||'').trim().toLowerCase()===_nm;});
     if(_taken)return 'A client named “'+_taken+'” already exists.\n\nIf this is the same person, open their record instead. If it is someone else, add a suffix (Jr., Sr., II) to the last name.';
   }
   if(n===2&&!v('nc-program'))return 'Please choose a Program — MDHHS (CHAMPS) or Carrier (Managed Care) — for this client.';
@@ -4378,12 +4367,13 @@ function icFindDupes(profiles,rec){
   var out=[],nm=(rec.firstName+' '+rec.lastName).trim().toLowerCase();
   var ph=[phoneDigits(rec.phone),phoneDigits(rec.homePhone)].filter(function(d){return d.length===10;});
   Object.keys(profiles).forEach(function(k){
-    var c=profiles[k]||{},why=[];
-    if(k.toLowerCase()===nm)why.push('same name');
+    // profiles by store key (or by name from older callers)
+    var c=profiles[k]||{},why=[],name=(typeof clientNameOf==='function'&&clientNameOf(k))||k;
+    if(String(name).toLowerCase()===nm)why.push('same name');
     if(rec.medicaidId&&String(c.medicaidId||'').trim().toLowerCase()===rec.medicaidId.toLowerCase())why.push('same Medicaid ID');
     if(ph.length&&[phoneDigits(c.phone),phoneDigits(c.homePhone)].some(function(d){return ph.indexOf(d)>=0;}))why.push('same phone');
     if(rec.dob&&c.dob===rec.dob&&String(c.lastName||'').toLowerCase()===rec.lastName.toLowerCase())why.push('same last name and birth date');
-    if(why.length)out.push({name:k,why:why});
+    if(why.length)out.push({name:name,why:why});
   });
   return out;
 }
@@ -4427,7 +4417,7 @@ function icRenderReview(){
   var miss=icOutstanding(r);
   if(miss.length)html+='<div class="ic-missing"><b>Still needed later</b> (you can create the client now)<ul>'+miss.map(function(m){return '<li>'+e(m)+'</li>';}).join('')+'</ul></div>';
   document.getElementById('icReview').innerHTML=html;
-  var d=icFindDupes(getProfiles(),r);
+  var d=icFindDupes(getClients(),r);
   document.getElementById('icDupes').innerHTML=d.length?'<div class="ic-dupes"><b>This may already be in the CRM:</b><ul>'+
     d.map(function(x){return '<li>'+e(x.name)+' — '+e(x.why.join(', '))+'</li>';}).join('')+'</ul>Check before creating a second record.</div>':'';
 }
@@ -5740,7 +5730,7 @@ function clearAllData(){
     'Use this only when you want to force a fresh sync — for example, if local data looks out-of-date or corrupted.',
     function(){
       showConfirm('Last chance — clear local cache now?\n\n(Server data is safe; it will re-download on next reload.)',function(){
-        _store.clear(); _profilesCache=null;
+        _store.clear(); _clientCacheOk=null;
         try{localStorage.removeItem('lhca_last_synced');}catch(e){}
         showConfirm('Local cache cleared. Reload the page now to re-sync from the cloud.',function(){location.reload();},{title:'Cache Cleared',okText:'Reload Now',danger:false});
       },{title:'Confirm Clear',okText:'Clear Local Cache'});
@@ -5993,13 +5983,11 @@ function applyInvoiceAdminVisibility(){
   ['genInvoicesBtn','sb-billing','sendEmailInvBtn'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display=admin?'':'none';});
 }
 function getAuditLog(){try{return JSON.parse(_store.getItem('lhca_audit')||'[]');}catch(e){return[];}}
-// A client's database id from its current name, and back.
+// A client's database id from its key (or a name one client has), and back.
 function _clientIdFor(name){
   if(!name)return null;
+  // The record's own id. A name finds a record only when one client has it (see _recOf).
   var p=_recOf(name), id=p&&p._dbId;
-  // The name→id map only when that name is one client's: with two, a name says nothing about which.
-  if(!id){ var nm=_nameOfRef(name), c=getClients(), n=0; for(var k in c){ if(clientNameOf(k)===nm)n++; }
-    if(n<=1){ try{ id=getIdMap()[nm]; }catch(e){} } }
   return id?Number(id):null;
 }
 function _clientNameById(id){
@@ -6758,7 +6746,7 @@ function exportReportExcel(){
 
 //  PROFILES (memory store + Azure SQL)
 // S8: SSN is kept in memory only, never in localStorage, and repopulated from the API on load.
-// saveProfilesLS strips it; getProfiles overlays it. Saves send ssn only when present.
+// The store write strips it (by key); the client caches overlay it. Saves send ssn only when present.
 // Windows opened this session that display PHI, tracked so the idle/sign-out wipe can close them.
 var _phiWindows = [];
 // ALWAYS open a PHI document through here, never window.open, so sign-out and the idle timeout close it.
@@ -6770,28 +6758,53 @@ function _openPhiWindow(url, target){
   return w;
 }
 // Clients are stored by a fixed key (Release 7.4): 'c<id>' once the server has the client, 'n<random>'
-// before that. The key never changes, so a rename touches only the name. getProfiles() still gives the
-// name-keyed view the rest of the app uses; areas move to ids one at a time (MASTER-PLAN Release 7).
+// before that. The key never changes, so a rename touches only the name. Since Release 7.14 nothing reads
+// clients by name: a name finds a client only when one client has it. see DECISIONS.md#name-view-retired
 // _ssnMem and _clientSyncedMem are memory-only overlays, by the same key: the SSN and the signature that
 // embeds it never go into the store.
 var _ssnMem = Object.create(null);
 var _clientSyncedMem = Object.create(null);
-var _profilesCache=null;   // collapses repeated reads within one synchronous pass; cleared on the next microtask
+var _clientCacheOk=null;   // collapses repeated reads within one synchronous pass; cleared on the next microtask
 function _readClientStore(){ try{ return JSON.parse(_store.getItem('lhca_clients')||'{}')||{}; }catch(e){ return {}; } }
 function _newClientKey(prof){ return (prof&&prof._dbId)?'c'+prof._dbId:'n'+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
-// The store key of the client shown under `name` (or with this id), or null.
-function _clientKeyFor(name){ var p=getProfiles()[name]; return (p&&p._key)||null; }
+// The store key of the one client with this name, or null: no client has it, or more than one does.
+function _clientKeyFor(name){
+  if(name==null)return null;
+  var c=getClients(), hit=null;
+  for(var k in c){ if(clientNameOf(k)===name){ if(hit)return null; hit=k; } }
+  return hit;
+}
+// True when any client has this name.
+function _nameHeld(name){ var c=getClients(); for(var k in c){ if(clientNameOf(k)===name)return true; } return false; }
 function _clientKeyById(id){
   if(id===null||id===undefined||id==='')return null;
   var st=_readClientStore();
   for(var k in st){ if(st[k]&&String(st[k]._dbId)===String(id))return k; }
   return null;
 }
-// One build of the store per tick gives both views the same record objects, so an edit made through
-// either is saved by either. _profilesCache doubles as the "built" flag.
+// One build of the store per tick: every reader in that pass gets the same record objects.
 var _clientsCache=null, _clientNamesCache=null;
+// The name→id map (lhca_id_map) is retired: ids live on the records. A map left by an older version is
+// folded in once, only for a name exactly one client has and only where that client has no id yet and
+// no other client has the id, then removed. Returns true when a record changed.
+function _foldLegacyIdMap(st){
+  var raw=null; try{ raw=_store.getItem('lhca_id_map'); }catch(e){}
+  if(raw==null)return false;
+  var m={}; try{ m=JSON.parse(raw)||{}; }catch(e){}
+  var byName={}, ids={}, changed=false;
+  for(var k in st){ var r=st[k]; if(!r||typeof r!=='object')continue;
+    var n=r._name||r.clientName||k; (byName[n]=byName[n]||[]).push(k); if(r._dbId!=null)ids[String(r._dbId)]=1; }
+  Object.keys(m).forEach(function(n){
+    var ks=byName[n], id=m[n];
+    if(!ks||ks.length!==1||st[ks[0]]._dbId!=null||!/^\d+$/.test(String(id))||ids[String(id)])return;
+    st[ks[0]]._dbId=Number(id); ids[String(id)]=1; changed=true;
+  });
+  try{ _store.removeItem('lhca_id_map'); }catch(e){}
+  return changed;
+}
 function _buildClientCaches(){
-  var st=_readClientStore(), c={}, nm={}, view={};
+  var st=_readClientStore(), c={}, nm={};
+  if(_foldLegacyIdMap(st)) _store.setItem('lhca_clients',JSON.stringify(st));
   for(var key in st){
     var prof=st[key]; if(!prof||typeof prof!=='object')continue;
     var name=prof._name||prof.clientName||key; delete prof._name;
@@ -6799,23 +6812,18 @@ function _buildClientCaches(){
     if(_ssnMem[key]!==undefined) prof.ssn=_ssnMem[key];
     if(_clientSyncedMem[key]!==undefined) prof._clientSynced=_clientSyncedMem[key];
     c[key]=prof; nm[key]=name;
-    // Two clients with one name: the name view shows the first; the other stays in the store and in
-    // getClients() (saveProfilesLS keeps it). see DECISIONS.md#client-store-by-key
-    if(!Object.prototype.hasOwnProperty.call(view,name)) view[name]=prof;
   }
-  _clientsCache=c; _clientNamesCache=nm; _profilesCache=view;
-  Promise.resolve().then(function(){_profilesCache=null;});
+  _clientsCache=c; _clientNamesCache=nm; _clientCacheOk=true;
+  Promise.resolve().then(function(){_clientCacheOk=null;});
 }
 // Clients by store key: every client, including any that share a name.
-function getClients(){ if(!_profilesCache)_buildClientCaches(); return _clientsCache; }
+function getClients(){ if(!_clientCacheOk)_buildClientCaches(); return _clientsCache; }
 // A client's current name, by store key.
 // True when another client has the same name as this key's.
 function _namesakes(key){ var n=clientNameOf(key), c=getClients(); return Object.keys(c).some(function(k){ return k!==key&&clientNameOf(k)===n; }); }
 // Array.sort comparator for store keys, by client name.
 function _byClientName(a,b){ return String(clientNameOf(a)||'').localeCompare(String(clientNameOf(b)||'')); }
-function clientNameOf(key){ if(!_profilesCache)_buildClientCaches(); return Object.prototype.hasOwnProperty.call(_clientNamesCache,key)?_clientNamesCache[key]:null; }
-// Clients by name: the view most screens still use.
-function getProfiles(){ if(!_profilesCache)_buildClientCaches(); return _profilesCache; }
+function clientNameOf(key){ if(!_clientCacheOk)_buildClientCaches(); return Object.prototype.hasOwnProperty.call(_clientNamesCache,key)?_clientNamesCache[key]:null; }
 // A record ready for the store: memory-only fields go to their overlays, the name goes in _name.
 function _clientForStore(key,prof,name){
   if(prof.ssn) _ssnMem[key]=prof.ssn;
@@ -6826,12 +6834,12 @@ function _clientForStore(key,prof,name){
   return clone;
 }
 function _writeClients(out){
-  _profilesCache=null;
+  _clientCacheOk=null;
   // The open client follows its key: renamed here or elsewhere, the page moves to the new name. With no
-  // key yet (an older path set only the name), it adopts the key of that name.
+  // key yet (an older path set only the name), it adopts the key of the one client with that name.
   if(typeof activeProfileName!=='undefined'&&activeProfileName){
     if(_activeKey){ if(out[_activeKey]) activeProfileName=out[_activeKey]._name; }
-    else { for(var k in out){ if(out[k]&&out[k]._name===activeProfileName){ _activeKey=k; break; } } }
+    else { var _hit=null, _n=0; for(var k in out){ if(out[k]&&out[k]._name===activeProfileName){ _hit=k; _n++; } } if(_n===1)_activeKey=_hit; }
   }
   // Memory overlays of clients no longer in the store go too.
   Object.keys(_ssnMem).forEach(function(k){ if(!out[k]) delete _ssnMem[k]; });
@@ -6849,31 +6857,6 @@ function saveClients(c){
   }
   return _writeClients(out);
 }
-// Takes the name-keyed view back. Each client keeps its key: by _key, else by id, else by name, else a
-// new one. A client missing from the view is removed, as before.
-function saveProfilesLS(p){
-  _profilesCache=null;
-  var old=_readClientStore(), byId={}, byName={}, used={}, out={};
-  for(var k0 in old){ var o=old[k0]; if(!o)continue; if(o._dbId)byId[String(o._dbId)]=k0; byName[o._name||o.clientName||k0]=k0; }
-  for(var name in p){
-    var prof=p[name]; if(!prof||typeof prof!=='object')continue;
-    var key=prof._key;
-    if(!key||used[key]) key=(prof._dbId&&byId[String(prof._dbId)])||null;
-    if(!key||used[key]) key=byName[name]||null;
-    if(!key||used[key]||(old[key]&&old[key]._dbId&&prof._dbId&&String(old[key]._dbId)!==String(prof._dbId))) key=_newClientKey(prof);
-    while(used[key]) key=_newClientKey({});
-    used[key]=1;
-    out[key]=_clientForStore(key,prof,name);
-  }
-  // A client the name view couldn't show (another client has its name) was never in `p`; that is not a
-  // removal, so it stays.
-  for(var k1 in old){
-    if(out[k1]||!old[k1])continue;
-    var n1=old[k1]._name||old[k1].clientName||k1;
-    if(Object.prototype.hasOwnProperty.call(p,n1)&&p[n1]&&p[n1]._key&&p[n1]._key!==k1) out[k1]=old[k1];
-  }
-  return _writeClients(out);
-}
 var _activeKey=null;   // store key of the open client; activeProfileName is its current name
 // The open client's record, found by key so a rename can't point it at someone else.
 // The key and the name always change together (navDetail, a store write, a rename). If code set only the
@@ -6888,14 +6871,15 @@ function curClient(){
   _syncActiveKey();
   // By key from every client: a twin hidden from the name view is still found.
   if(_activeKey){ var c=getClients(); if(c[_activeKey])return c[_activeKey]; }
-  return getProfiles()[activeProfileName]||null;
+  var k=_clientKeyFor(activeProfileName); return k?getClients()[k]:null;
 }
 // A client reference is a store key (c25, n…) or, from older callers, a name. These resolve one, so code
 // that holds a key keeps the same person through a rename or a namesake.
 function _recOf(ref){
   if(ref==null||ref==='')return null;
   var c=getClients(); if(Object.prototype.hasOwnProperty.call(c,ref))return c[ref];
-  return getProfiles()[ref]||null;
+  // A name: only the one client with it.
+  var k=_clientKeyFor(ref); return k?c[k]:null;
 }
 function _nameOfRef(ref){
   if(ref==null||ref==='')return null;
@@ -6932,13 +6916,13 @@ function _clientRef(name){ if(name!=null&&Object.prototype.hasOwnProperty.call(g
 function _nameNow(ref){
   if(ref==null)return null;
   if(Object.prototype.hasOwnProperty.call(getClients(),ref))return clientNameOf(ref);
-  return getProfiles()[ref]?ref:null;
+  return _nameHeld(ref)?ref:null;
 }
 // Makes `name` the open client, key included, for code that opens the invoice page directly.
-// A store key opens that exact client; a name (older callers) opens the client listed under it.
+// A store key opens that exact client; a name (older callers) opens the one client with it.
 function _setActiveClient(name){
   if(name!=null&&Object.prototype.hasOwnProperty.call(getClients(),name)){ _activeKey=name; activeProfileName=clientNameOf(name); return; }
-  activeProfileName=name; var r=getProfiles()[name]; _activeKey=(r&&r._key)||null; }
+  activeProfileName=name; _activeKey=_clientKeyFor(name); }
 // Opens a client by store key (or, for older callers, by name).
 function openClient(ref,tab){
   if(!_recOf(ref)){ if(typeof showToast==='function')showToast('That client is no longer in the list.',3000); return; }
@@ -9710,7 +9694,7 @@ function clearPHIFromStorage() {
   // _clientSyncedMem holds the dirty-tracking signatures, which embed SSN — wipe it too.
   _ssnMem = Object.create(null);
   _clientSyncedMem = Object.create(null);
-  _profilesCache = null;   // the profiles store was just wiped — drop the read cache too
+  _clientCacheOk = null;   // the client store was just wiped — drop the read cache too
   _authGen++;   // loads still in flight must not write their answers back
   if (typeof _cgSsnMem !== 'undefined') _cgSsnMem = Object.create(null);
   // PHI also sits in the OPEN FORM. Wiping storage while an SSN / MiLogin password / client detail
@@ -9858,11 +9842,9 @@ function loadProfilesAPI() {
     })
     .then(function (clients) {
       if (!Array.isArray(clients)) throw new Error('Bulk fetch returned non-array');
-      var idMap = getIdMap();
       var profiles = {};   // by c<id>, so two clients with one name are two entries
       clients.forEach(function (c) {
         var name = c.client_name, pk = 'c' + c.id;
-        idMap[name] = c.id;
         // Dedupe invoices by billing_period — keep the newest, schedule old duplicates for DB delete
         var invs = (c.invoices || []).slice().sort(function (a, b) {
           return new Date(b.saved_at || 0) - new Date(a.saved_at || 0);
@@ -9933,10 +9915,9 @@ function loadProfilesAPI() {
       // clients; unsynced changes are kept; deletes still propagate.
       var _renames = {};
       var _loc = getClients(), _ln = {}; for (var _k in _loc) _ln[_k] = clientNameOf(_k);
+      var _before = { key: _activeKey, name: activeProfileName };
       saveClients(_mergeClientsLoad(profiles, _loc, _renames, _ln));
-      Object.keys(_renames).forEach(function (o) { if (idMap[o] === idMap[_renames[o]]) delete idMap[o]; });
-      _store.setItem('lhca_id_map', JSON.stringify(idMap));
-      _followRenames(_renames);
+      _followRenames(_renames, _before);
       _relabelTasksById();
       _profilesLoadOk++;
       hideDbError(); // fresh data arrived — clear any stale connection-error banner
@@ -9967,17 +9948,21 @@ function _reloadWhenSaved(){
 }
 // Someone else renamed a client: memory keyed by the old name, its tasks' labels and the open page
 // follow the new name. Nothing is saved: the server already has it.
-function _followRenames(renames){
+// before: the open client's key and name from just before the load's store write.
+function _followRenames(renames, before){
   if(!Object.keys(renames||{}).length) return;
   var td=getTodos(), moved=false;
   // Tasks with an id are relabelled by id. A name-only task moves only if no client still has the old name.
-  td.forEach(function(t){ if(t && renames[t.client] && !(t.recordType==='client'&&/^\d+$/.test(String(t.recordId||''))) && !_clientKeyFor(t.client)){ t.client=renames[t.client]; moved=true; } });
+  td.forEach(function(t){ if(t && renames[t.client] && !(t.recordType==='client'&&/^\d+$/.test(String(t.recordId||''))) && !_nameHeld(t.client)){ t.client=renames[t.client]; moved=true; } });
   if(moved) saveTodos(td);
-  // The save already moved the page by key; without a key yet, move it here.
+  // The open client follows its key: the store write already gave the page its new name, so here it is
+  // only reported. Moving it by name would jump to a namesake renamed elsewhere. A page with no key yet
+  // moves by name, and only once no client has the old name.
   var was=null;
-  if(typeof activeProfileName!=='undefined' && activeProfileName){
-    if(renames[activeProfileName]){ was=activeProfileName; activeProfileName=renames[was]; }
-    else for(var o in renames){ if(renames[o]===activeProfileName) was=o; }
+  if(before&&before.key){
+    if(_activeKey===before.key&&before.name&&activeProfileName!==before.name) was=before.name;
+  } else if(typeof activeProfileName!=='undefined' && activeProfileName && renames[activeProfileName] && !_nameHeld(activeProfileName)){
+    was=activeProfileName; activeProfileName=renames[was]; _activeKey=_clientKeyFor(activeProfileName);
   }
   if(was){
     var dn=document.getElementById('detailName');
@@ -10045,7 +10030,6 @@ function saveProfileSP(name, data, quiet) {
     };
     return _createInFlight[_ref].then(_after, _after);
   }
-  var idMap = getIdMap();
   var dbId = data._dbId || _clientIdFor(_ref);
   var body = _clientBody(name, data, dbId);
   // S8: only send ssn when it's in memory, so a save before it loads keeps the stored encrypted value.
@@ -10157,8 +10141,6 @@ function saveProfileSP(name, data, quiet) {
         if (!dbId && result.id) {
           // Re-read the map rather than writing back the call-time snapshot: a restore saves every client in one
           // pass, and each resolver would clobber its siblings' ids.
-          var idMap2 = getIdMap();
-          if (!(data._key && _namesakes(data._key))) { idMap2[name] = result.id; _store.setItem('lhca_id_map', JSON.stringify(idMap2)); }
           var p = _recOf(_ref); if (p) { p._dbId = result.id; saveClients(getClients()); }
         }
         // Refresh the concurrency token so the NEXT save carries the current one (both in
@@ -10261,7 +10243,6 @@ function _askAboutDeletedClient(name){
 // name: the client's key (or a name from older callers); only that client is dropped.
 function _dropDeletedClient(name){
   var rec=_recOf(name), key=rec&&rec._key, nm=_nameOfRef(name), wasOpen=!!rec&&_isCurClient(key||name);
-  var m=getIdMap(); if(m[nm]!=null&&(!rec||!rec._dbId||String(m[nm])===String(rec._dbId))){ delete m[nm]; _store.setItem('lhca_id_map',JSON.stringify(m)); }
   if(key){ var c=getClients(); delete c[key]; saveClients(c); }
   if(wasOpen&&typeof navHome==='function'){ activeProfileName=null; _activeKey=null; navHome(); }
 }
@@ -10388,25 +10369,6 @@ function _mergeClientsLoad(server, local, renames, localNames){
   // copy has none.
   for(k in out){ if(out[k]&&local[k]&&local[k].tasks&&!out[k].tasks) out[k].tasks=local[k].tasks; }
   return out;
-}
-// The same merge for name-keyed copies (older callers and tests): names in, names out.
-function _mergeProfilesLoad(serverProfiles, localProfiles, renames){
-  var s={}, l={}, ln={}, n, i=0;
-  for(n in serverProfiles){ if(!_rosterHas(serverProfiles,n)||!serverProfiles[n])continue;
-    var sp=serverProfiles[n]; sp._name=n; s[sp._dbId!=null?'c'+sp._dbId:'s'+(i++)]=sp; }
-  for(n in localProfiles){ if(!_rosterHas(localProfiles,n)||!localProfiles[n])continue;
-    var lp=localProfiles[n], lk=lp._key||('l'+(i++)); l[lk]=lp; ln[lk]=n; }
-  // A server copy with no id (never from the real server) pairs with the local copy of that name.
-  var pre={};
-  for(var sk in s){ if(s[sk]._dbId!=null)continue;
-    for(var lk2 in l){ if(ln[lk2]===s[sk]._name){
-      pre[s[sk]._name]=_profileHasUnsyncedChanges(l[lk2])?l[lk2]:s[sk]; delete l[lk2]; break; } }
-    if(pre[s[sk]._name]) delete s[sk]; }
-  var out=_mergeClientsLoad(s,l,renames,ln), res={};
-  for(var pn in pre){ delete pre[pn]._name; res[pn]=pre[pn]; }
-  for(var k in out){ var r=out[k]; var nm2=r._name||r.clientName||k; delete r._name; res[nm2]=r; }
-  for(n in serverProfiles){ if(serverProfiles[n]) delete serverProfiles[n]._name; }
-  return res;
 }
 // DHS-1210 authorization JSON may arrive as a string (from SQL) or already-parsed object.
 function _parseAuth(v){
@@ -10698,7 +10660,6 @@ function deleteClientOnServer(ref) {
   var dbId = _clientIdFor(ref), name = _nameOfRef(ref);
   if (!dbId) return Promise.resolve({ ok: true, status: 200, data: null });   // never reached the server
   return apiRequest('DELETE', '/homecare-clients/' + encodeURIComponent(dbId)).then(function(r){
-    if (r.ok) { var m = getIdMap(); if (String(m[name]) === String(dbId)) { delete m[name]; _store.setItem('lhca_id_map', JSON.stringify(m)); } }
     return r;
   });
 }
@@ -14198,7 +14159,7 @@ function _createFirstInvoice(store,prof,a,period,pro,ref){
     savedAt:new Date().toLocaleString(), status:'draft', invoiceNote:'', data:built.data };
   if(!prof.invoices)prof.invoices=[];
   prof.invoices.unshift(inv);
-  if(ref)saveClients(getClients()); else saveProfilesLS(store);
+  saveClients(getClients());   // prof is the stored record itself
   saveProfileSP(_nm, prof);
   if(typeof logActivity==='function')logActivity('invoice','First invoice created from DHS-1210 for '+_nm+' ('+period+')');
   var msg='✓ Draft invoice created for '+period+' from the authorization.'+

@@ -31,7 +31,7 @@ test('a 404 re-create adopts an existing row instead of duplicating the client',
   await new Promise((r) => setTimeout(r, 10));
   const posts = calls.filter((c) => c.startsWith('POST'));
   assert.strictEqual(posts.length, 1, 'only the original save should POST — the re-create must adopt: ' + calls.join(' | '));
-  assert.strictEqual(JSON.parse(w._store.getItem('lhca_id_map'))['Jane Doe'], 77,
+  assert.strictEqual(w.getIdMap()['Jane Doe'], 77,
     'the client must now point at the row that actually exists');
 });
 
