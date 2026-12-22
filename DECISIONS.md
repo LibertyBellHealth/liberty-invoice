@@ -416,3 +416,11 @@ Release 7.15, 2026-12. Two Home Care clients may share a name. The database's un
 shows the existing clients (Medicaid ID, birth date, city) and asks whether this is a different person,
 because a repeat name is more often the same person entered twice. Everything else already identifies
 clients by key and id (Releases 7.8–7.14).
+
+## caseworker-by-id
+
+2026-12. A client's caseworker is found by the linked id (`_clientCaseworker`). The stored name is used
+only for an older client with no working link, and only when exactly one caseworker has that name; two
+caseworkers may share a name. The old `id===X || name===Y` search could return an earlier caseworker
+whose name matched over the linked one. `migrate-link-caseworkers.sql` (backend) links name-only clients
+whose name matches one caseworker and lists the rest for a person to pick.

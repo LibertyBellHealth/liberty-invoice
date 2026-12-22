@@ -1515,7 +1515,7 @@ function renderOverviewPane(){
   var draft=invoices.filter(function(i){return !i.status||i.status==='draft';}).length;
   var _lastNote=_notesFor(_curRef())[0];
   var notesPreview=_lastNote?_lastNote.body.slice(0,200):(prof.clientNotes?prof.clientNotes.slice(0,200):'No notes yet.');
-  var cwRec=getCaseworkers().find(function(c){return c.id===prof.caseworkerId||c.name===prof.worker;})||null;
+  var cwRec=_clientCaseworker(prof);
   var cwName=cwRec?cwRec.name:(prof.worker||'');
   var addrStr=(prof.street||'')+( prof.city?', '+prof.city:'')+(prof.state?' '+prof.state:'')+(prof.zip?' '+prof.zip:'');
   var clientTasks=getTodos().filter(function(t){return _taskIsFor(t,_curRef())&&!t.done;});
@@ -1827,7 +1827,7 @@ function renderInfoPane(){
   // Caseworker — full width. Open resolves by id OR by matching name, so a caseworker stored as a
   // plain name (legacy data with no caseworkerId) still gets an Open button.
   var cwName=prof.worker||'';
-  var cwRecOpen=getCaseworkers().find(function(c){return c.id===prof.caseworkerId || (cwName && (c.name||'').toLowerCase()===cwName.toLowerCase());});
+  var cwRecOpen=_clientCaseworker(prof);
   var cwOpenId=cwRecOpen?cwRecOpen.id:'';
   var dCw=document.createElement('div');dCw.className='info-field full';
   dCw.innerHTML='<label for="ei-worker-search">Caseworker</label>'+
@@ -3079,13 +3079,15 @@ function _dhsMatchCaseworker(res, cws){
   }
   var f=_dhsCwNameKey(res&&res.aswName);
   if(!f)return null;
-  return cws.find(function(c){
+  var hits=cws.filter(function(c){
     var r=_dhsCwNameKey(c.name); if(!r||r.last!==f.last)return false;
     // "J Smith" matches "Jane Smith"; "Jane" also matches "J".
     return r.first===f.first ||
            (f.first.length===1 && r.first.charAt(0)===f.first) ||
            (r.first.length===1 && f.first.charAt(0)===r.first);
-  })||null;
+  });
+  // By name only when one caseworker fits; two would be a guess between people.
+  return hits.length===1?hits[0]:null;
 }
 // #5: fields the form suggests updating, only when its value DIFFERS from what's stored; never blanks a
 // field. The client NAME is excluded: renaming changes the record key.
@@ -3133,8 +3135,8 @@ function showDhsReview(file,res,target){
   }
   // #5: the caseworker to potentially update is the client's current one (by id or name), or the
   // email-matched one — NOT just the email match (a differing email wouldn't match at all).
-  var cwForUpdate=cws.find(function(c){return c.id===prof.caseworkerId;}) || match ||
-    (res.aswName?cws.find(function(c){return (c.name||'').toLowerCase()===String(res.aswName).toLowerCase();}):null);
+  var cwForUpdate=(prof.caseworkerId?cws.find(function(c){return String(c.id)===String(prof.caseworkerId);}):null) || match ||
+    _cwByUniqueName(res.aswName,cws);
   var updates=_dhsSuggestedUpdates(res, prof, cwForUpdate);
   var updatesSection='';
   if(updates.length){
@@ -3784,8 +3786,7 @@ function emailDocToCaseworker(index){
   var prof=curClient()||{};
   var clientName=prof.clientName||activeProfileName||'the client';
   var cws=getCaseworkers();
-  var cw=(prof.caseworkerId?cws.find(function(c){return c.id===prof.caseworkerId;}):null) ||
-         (prof.worker?cws.find(function(c){return (c.name||'').trim().toLowerCase()===String(prof.worker).trim().toLowerCase();}):null);
+  var cw=_clientCaseworker(prof,cws);
   var cwEmail=cw?(cw.email||''):'';
   if(!cwEmail){
     showAlert('No email on file for '+clientName+'’s caseworker'+(cw&&cw.name?(' ('+cw.name+')'):'')+'.\n\nAdd it on the Caseworkers page (or assign a caseworker to this client), then try again.');
@@ -7488,7 +7489,7 @@ function exportClientsXLSX(){
   var clientsRows=Object.keys(profiles).sort(_byClientName).map(function(key){
     var p=profiles[key], name=clientNameOf(key)||'';
     var cg=caregivers[p.caregiverId]||{};
-    var cw=caseworkers.find(function(c){return c.id===p.caseworkerId||c.name===p.worker;})||{};
+    var cw=_clientCaseworker(p,caseworkers)||{};
     return {
       'Client Name':name,
       'First Name':p.firstName||'','Last Name':p.lastName||'','Middle':p.middleName||'','Nickname':p.nickname||'',
@@ -7853,7 +7854,7 @@ function loadProfileIntoForm(prof){
   document.getElementById('clientName').value=prof.clientName||'';document.getElementById('clientName2').value=prof.clientName||'';
   document.getElementById('medicaidId').value=prof.medicaidId||'';
   // Bill To: use caseworker's county code (e.g. "50-MACOMB"); fall back to county name
-  var cwRec=getCaseworkers().find(function(c){return c.id===prof.caseworkerId||c.name===prof.worker;})||{};
+  var cwRec=_clientCaseworker(prof)||{};
   document.getElementById('billTo').value=(cwRec.agency||cwRec.county||'');
   document.getElementById('worker').value=prof.worker||'';document.getElementById('worker2').value=prof.worker||'';
   // Invoice bills at the client's own rate (set from their DHS-1210 authorization or manually),
@@ -7902,7 +7903,7 @@ function applyFullInvoice(data){
     ? data.hourlyRate : clientInvoiceRate(profCur);
   // Bill To: the value SAVED on the invoice wins, like hourlyRate and the PDF/email path, so reassigning a
   // caseworker never rewrites historic invoices. The live caseworker is only a fallback.
-  var cwApply=getCaseworkers().find(function(c){return c.id===profCur.caseworkerId||c.name===(data.worker||profCur.worker);})||{};
+  var cwApply=_clientCaseworker(profCur,null,data.worker||profCur.worker)||{};
   document.getElementById('billTo').value=(data.billTo||cwApply.agency||cwApply.county||'');
   document.getElementById('clientName2').value=data.clientName||'';document.getElementById('worker2').value=data.worker||'';document.getElementById('billingPeriod2').value=data.billingPeriod||'';
   var bp=data.billingPeriod||'',p=bp.split('/');rebuild(p.length===2&&p[1].length===4?daysIn(p[0],p[1]):31);
@@ -8841,10 +8842,10 @@ async function loadInvoiceForCapture(clientName,inv,period){
   // Prefer what the invoice was SAVED with, falling back to the live record, so a reprint never rewrites
   // Bill To or Attention on a historic invoice.
   var _d=(inv&&inv.data)||{};
-  var cwRecCapture=getCaseworkers().find(function(c){return c.id===prof.caseworkerId||c.name===prof.worker;})||{};
+  var cwRecCapture=_clientCaseworker(prof)||{};
   document.getElementById('billTo').value=(_d.billTo||cwRecCapture.agency||cwRecCapture.county||'');
-  document.getElementById('worker').value=(_d.worker||prof.worker||'');
-  document.getElementById('worker2').value=(_d.worker||prof.worker||'');
+  document.getElementById('worker').value=(_d.worker||prof.worker||cwRecCapture.name||'');
+  document.getElementById('worker2').value=(_d.worker||prof.worker||cwRecCapture.name||'');
   if(_d.medicaidId)document.getElementById('medicaidId').value=_d.medicaidId;
   // An invoice certifies the dates it was SIGNED on. Forcing today() meant reprinting a March
   // invoice in August produced a certified form dated August.
@@ -9089,7 +9090,7 @@ async function sendEmail(){
   if(recName&&bp){
     var profSE=_recOf(ref)||{};
     var invSE=(profSE.invoices||[]).find(function(i){return i.billingPeriod===bp;});
-    var cwRecSE=getCaseworkers().find(function(c){return c.id===profSE.caseworkerId||c.name===profSE.worker;})||{};
+    var cwRecSE=_clientCaseworker(profSE)||{};
     // Validate what will be SENT: the live form the PDF is built from, not the stored invoice. Status is
     // forced to 'draft' because validateInvoiceForSend skips submitted/paid, and a re-send must be checked.
     var _liveSE={ billingPeriod:bp, status:'draft', data:captureFullInvoice() };
@@ -9116,7 +9117,7 @@ async function sendEmail(){
   // If no email cached, try to look up from caseworker record
   if(!ae&&forClient){
     var prof2=_recOf(ref)||{};
-    var cwRec2=getCaseworkers().find(function(c){return c.id===prof2.caseworkerId||c.name===prof2.worker;})||{};
+    var cwRec2=_clientCaseworker(prof2)||{};
     ae=cwRec2.email||'';
     if(ae){var ef=document.getElementById('activeAgentEmail');if(ef)ef.value=ae;}
   }
@@ -11097,6 +11098,24 @@ function deleteTaskAPI(dbId, version) {
 
 //  CASEWORKERS
 // Source of truth is Azure SQL via /api/caseworkers; localStorage is only a UI cache refilled on sign-in.
+// The client's caseworker: by the linked id. By name only when the client has no working id link
+// (older records), and only when exactly one caseworker has that name.
+function _cwNameKey(n){ return String(n||'').replace(/\s+/g,' ').trim().toLowerCase(); }
+function _cwByUniqueName(name,cws){
+  var k=_cwNameKey(name); if(!k)return null;
+  var hits=(cws||[]).filter(function(c){ return c&&_cwNameKey(c.name)===k; });
+  return hits.length===1?hits[0]:null;
+}
+function _clientCaseworker(prof,cws,nameOverride){
+  cws=cws||getCaseworkers()||[];
+  if(prof&&prof.caseworkerId!=null&&prof.caseworkerId!==''){
+    var byId=cws.find(function(c){ return c&&String(c.id)===String(prof.caseworkerId); });
+    if(byId)return byId;
+  }
+  return _cwByUniqueName(nameOverride||(prof&&prof.worker),cws);
+}
+// Is cw this client's caseworker (by the same rule)?
+function _isClientsCaseworker(prof,cw,cws){ var c=_clientCaseworker(prof,cws); return !!(c&&cw&&String(c.id)===String(cw.id)); }
 function getCaseworkers(){try{return JSON.parse(_store.getItem('lhca_caseworkers')||'[]');}catch(e){return[];}}
 function saveCaseworkersLS(arr){_store.setItem('lhca_caseworkers',JSON.stringify(arr));}
 function loadCaseworkersAPI(){
@@ -12014,7 +12033,7 @@ var _cwPageSize=25;
 function sortCwBy(key){if(_cwSort.key===key)_cwSort.dir=_cwSort.dir==='asc'?'desc':'asc';else{_cwSort.key=key;_cwSort.dir='asc';}renderCaseworkerList();}
 function _cwSortCompare(a,b,profiles,sups){
   var key=_cwSort.key,dir=_cwSort.dir==='asc'?1:-1;
-  function clientCount(cw){return Object.keys(profiles).filter(function(k){return (profiles[k].caseworkerId===cw.id||profiles[k].worker===cw.name) && (profiles[k].clientStatus||'active')==='active';}).length;}
+  function clientCount(cw){return Object.keys(profiles).filter(function(k){return _isClientsCaseworker(profiles[k],cw) && (profiles[k].clientStatus||'active')==='active';}).length;}
   function val(k,c){
     if(k==='name')return (c.name||'').toLowerCase();
     if(k==='phone')return (c.phone||'').toLowerCase();
@@ -12084,7 +12103,7 @@ function renderCaseworkerList(){
   if(!filtered.length){if(empty)empty.style.display='block';return;}
   if(empty)empty.style.display='none';
   visible.forEach(function(cw){
-    var clientCount=Object.keys(profiles).filter(function(k){return (profiles[k].caseworkerId===cw.id||profiles[k].worker===cw.name) && (profiles[k].clientStatus||'active')==='active';}).length;
+    var clientCount=Object.keys(profiles).filter(function(k){return _isClientsCaseworker(profiles[k],cw) && (profiles[k].clientStatus||'active')==='active';}).length;
     var hrefCw=buildCaseworkerUrl(cw.id);
     var supName=cw.supervisor_id && sups[cw.supervisor_id] ? sups[cw.supervisor_id].name : '';
     var tr=document.createElement('tr');
@@ -12207,7 +12226,7 @@ function renderCwOverviewPane(){
   var pane=document.getElementById('cwpane-overview');
   if(!cw||!pane)return;
   var profiles=getClients();   // every client by key: a same-name pair counts as two
-  var assignedNames=Object.keys(profiles).filter(function(k){return profiles[k].worker===cw.name||profiles[k].caseworkerId===cw.id;}).sort(_byClientName);
+  var assignedNames=Object.keys(profiles).filter(function(k){return _isClientsCaseworker(profiles[k],cw);}).sort(_byClientName);
   var addrParts=[cw.street,cw.city?(cw.city+(cw.state?' '+cw.state:'')+(cw.zip?' '+cw.zip:'')):''].filter(Boolean);
   var addrStr=addrParts.join(', ');
   var clientListHtml='';
@@ -12343,7 +12362,7 @@ function renderCwClientsPane(){
   var c=document.getElementById('cwClientsContent');
   if(!c||!cw)return;
   var profiles=getClients();   // every client by key: a same-name pair counts as two
-  var assigned=Object.keys(profiles).filter(function(k){return profiles[k].worker===cw.name||profiles[k].caseworkerId===cw.id;});
+  var assigned=Object.keys(profiles).filter(function(k){return _isClientsCaseworker(profiles[k],cw);});
   if(!assigned.length){c.innerHTML='<div class="empty-state"><h3>No clients assigned</h3><p style="font-size:13px;">Assign this caseworker from a client\'s Profile tab.</p></div>';return;}
   c.innerHTML='';
   assigned.forEach(function(key){
@@ -12793,7 +12812,7 @@ function _buildFormDataDict(clientName){
   // clientName: a store key or a name; the form prints the client's current name.
   var prof=clientName?(_recOf(clientName)||{}):{};
   if(clientName)clientName=_nameNow(_clientRef(clientName))||clientName;
-  var cw=getCaseworkers().find(function(c){return (c.name||'').toLowerCase()===(prof.worker||'').toLowerCase();})||{};
+  var cw=_clientCaseworker(prof)||{};
   var cgs=getCaregivers();
   var assignedCg=(prof.caregiverId&&cgs[prof.caregiverId])||{};
   var td=today();
@@ -14131,9 +14150,7 @@ function _dhsBuildFirstInvoice(res, prof, period){
   var rate=stateRate();  // invoices always bill the flat state rate ($27), not the form's printed rate
   // Freeze Bill To, like the rate and the caseworker name: an invoice states who was billed, it is
   // not recomputed later. see DECISIONS.md#invoice-immutability
-  var _cwBill=(typeof getCaseworkers==='function'?getCaseworkers():[]).find(function(c){
-    return c&&(c.id===(prof&&prof.caseworkerId)||c.name===(prof&&prof.worker));
-  })||{};
+  var _cwBill=_clientCaseworker(prof||{})||{};
   var billTo=_cwBill.agency||_cwBill.county||'';
   var T=today();
   return {
@@ -14515,9 +14532,7 @@ async function _refreshBillingData(){
   return _profilesLoadOk>p0 && _cwLoadOk>c0;
 }
 function _billingCaseworker(prof,cws){
-  var raw=((prof&&prof.worker)||'').trim();
-  return cws.find(function(c){return c.id&&prof.caseworkerId&&String(c.id)===String(prof.caseworkerId);})||
-         cws.find(function(c){return raw&&(c.name||'').trim().toLowerCase()===raw.toLowerCase();})||null;
+  return _clientCaseworker(prof||{},cws);
 }
 // Why this client can no longer go in this email, or '' when it still can.
 function _billingRecheck(prof,name,period,email,cws){
@@ -14825,9 +14840,7 @@ function _asstFindClient(args){
     var p=profs[key]; var hay=String(clientNameOf(key)||'').toLowerCase();
     if(toks.length && !toks.every(function(t){return hay.indexOf(t)>=0;})) return;
     var cg=(p.caregiverId&&cgs[p.caregiverId])?cgs[p.caregiverId]:null;
-    var cw=null;
-    if(p.caseworkerId)cw=cws.find(function(c){return c.id===p.caseworkerId;});
-    if(!cw&&p.worker)cw=cws.find(function(c){return (c.name||'').toLowerCase()===(p.worker||'').toLowerCase();});
+    var cw=_clientCaseworker(p,cws);
     // clientStatusLabel, not the raw value: 'inactive' is DISPLAYED as "In Progress", so the raw
     // string told the owner five mid-onboarding clients had been dropped.
     out.push({ client_name:_asstLabel(key), status:clientStatusLabel(p.clientStatus||'active'),
@@ -14998,9 +15011,7 @@ function _asstOpenEmail(args){
     if(!_known) recipLabel='\u26a0 '+recipient+' — NOT the caregiver or caseworker on file';
   }
   else if(/case|worker|coordinator/i.test(recipient)){
-    var cw=null;
-    if(p.caseworkerId)cw=cws.find(function(c){return c.id===p.caseworkerId;});
-    if(!cw&&p.worker)cw=cws.find(function(c){return (c.name||'').toLowerCase()===(p.worker||'').toLowerCase();});
+    var cw=_clientCaseworker(p,cws);
     toEmail=cw?(cw.email||''):''; recipLabel='caseworker'+(cw&&cw.name?(' '+cw.name):'');
     if(!toEmail)return Promise.resolve({error:'No email on file for '+key+'’s caseworker'+(cw&&cw.name?(' ('+cw.name+')'):'')+'. Add it on the client, then try again.'});
   } else {
@@ -15118,7 +15129,7 @@ function _asstFindCaseworker(args){
   cws.forEach(function(cw){
     var nm=(cw.name||'').trim();
     if(toks.length && !toks.every(function(t){return nm.toLowerCase().indexOf(t)>=0;})) return;
-    var clients=Object.keys(profs).filter(function(k){return profs[k].caseworkerId===cw.id||(cw.name&&profs[k].worker===cw.name);})
+    var clients=Object.keys(profs).filter(function(k){return _isClientsCaseworker(profs[k],cw,cws);})
       .map(function(k){return {name:_asstLabel(k), status:(profs[k].clientStatus||'active'), program:(profs[k].program==='carrier'?'carrier':'champs')};});
     out.push({ caseworker_name:nm, org:cw.org||'', agency:cw.agency||'', email:cw.email||'', phone:cw.phone||'',
       client_count:clients.length, clients:clients });
