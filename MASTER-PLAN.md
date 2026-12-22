@@ -163,7 +163,7 @@ migration is verified; it is a temporary limit, not a business rule.
     that carries only a name goes to a client only while one client has that name. The assistant sees
     namesakes labelled with their Medicaid ID and refuses to act on a shared name until told which one
     (no backend change). Deleting a caregiver or caseworker detaches every client, namesakes too.
-  - 7.14 retire the name view and the name→id map; end-to-end identical-name tests across every
+  - 7.14 ✅ LIVE 2026-12-21 (invoice#229) retire the name view and the name→id map; end-to-end identical-name tests across every
     area (block bypassed only in tests and dev); independent review. Built: the app has no
     name-keyed view (getProfiles/saveProfilesLS) and no name→id map. A name finds a client only when one
     client has it; ids live on the records, and an older browser's map is folded into them once and
@@ -180,7 +180,10 @@ migration is verified; it is a temporary limit, not a business rule.
     with no id; plus labels, automatic-task keys, activity-feed links and the monthly email list.
     Left: caseworkers are still matched by name on invoices/state forms (two caseworkers with one name).
   - 7.15 lift the block: migration drops UX_HC_Name, front and back checks removed. Owner approves
-    and runs the migration.
+    and runs the migration. Built: `migrate-release7-15.sql` (backend) swaps the unique index for a plain
+    one (dev done); no backend deploy. Creating a client, or renaming one, onto a name in use now asks
+    "a different person?" and lists the existing clients' Medicaid ID, birth date and city; the intake's
+    Review step still flags possible duplicates. Order: migration on prod, then merge the frontend.
 - 7.8 remove the duplicate-name block, after the migration is verified.
 - Later, after stability: multiple caregivers and coverage history.
 

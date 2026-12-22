@@ -2300,7 +2300,8 @@ function _syncCarrierAuthEndTask(clientRef, carrier, endYmd){
   }
   if(typeof updateTaskBadge==='function')updateTaskBadge();
 }
-function saveClientInfo(){
+function saveClientInfo(opts){
+  opts=opts||{};
   if(!activeProfileName)return;
   if(!ffCheck('ei-'))return;
   // The open client by key: the record on screen, whatever its name is now.
@@ -2321,14 +2322,16 @@ function saveClientInfo(){
   // Name left as it opened: keep the current one (someone else may have renamed the client meanwhile).
   var _nameTouched=['ei-first','ei-middle','ei-last'].some(function(id){return _touched(document.getElementById(id));});
   if(!_nameTouched){ newName=activeProfileName; first=rec.firstName||first; middle=rec.middleName||''; last=rec.lastName||last; }
-  // Clients are keyed by name here, so renaming onto a name in use would replace the other client.
-  var _all=getClients(), _taken=null;
-  if(newName!==activeProfileName) Object.keys(_all).some(function(k){
-    var n=clientNameOf(k); if(_all[k]!==rec&&n&&n.trim().toLowerCase()===newName.trim().toLowerCase()){ _taken=n; return true; } return false; });
-  if(_taken){
-    showAlert('Another client is already named “'+_taken+'”. Two clients can’t share a name yet, so nothing was saved.\n\n'+
-      'Add a middle initial or a suffix to the name, then save again.',{title:'Name already in use'});
-    return;
+  // Two clients may share a name (Release 7.15), but renaming onto one in use is checked with the user
+  // first: it is more often the same person entered twice than a second person.
+  if(newName!==activeProfileName&&!opts.sameNameOk){
+    var _same=_sameNameKeys(newName,ref);
+    if(_same.length){
+      showConfirm(_sameNameMessage(newName,_same)+'\n\nSave “'+newName+'” as a different person?',
+        function(){ if(stillOn('client',ref))saveClientInfo({sameNameOk:true}); },
+        {title:'Same name as another client',okText:'Save anyway'});
+      return;
+    }
   }
   var T=function(id){return _touched(document.getElementById(id));};
   if(_nameTouched){ rec.firstName=first;rec.middleName=middle;rec.lastName=last; }
@@ -4250,7 +4253,21 @@ function eiProgramToggle(){
   if(cw)cw.style.display=show?'':'none';
   if(mw)mw.style.display=show?'':'none';
 }
-function createClient(){
+// Clients other than exceptKey whose name matches (ignoring case and spacing, as the old rule did).
+function _sameNameKeys(name,exceptKey){
+  var nm=String(name||'').replace(/\s+/g,' ').trim().toLowerCase(), c=getClients();
+  return Object.keys(c).filter(function(k){ return k!==exceptKey&&String(clientNameOf(k)||'').replace(/\s+/g,' ').trim().toLowerCase()===nm; });
+}
+function _sameNameMessage(name,keys){
+  var c=getClients();
+  return 'Already in the CRM with the name “'+name+'”:\n\n'+keys.map(function(k){
+    var r=c[k]||{}, parts=[];
+    if(r.medicaidId)parts.push('Medicaid '+r.medicaidId); if(r.dob)parts.push('born '+r.dob); if(r.city)parts.push(r.city);
+    return '• '+clientNameOf(k)+(parts.length?' — '+parts.join(' · '):' (no Medicaid ID, date of birth or city on file)');
+  }).join('\n')+'\n\nIf this is the same person, open their record instead.';
+}
+function createClient(opts){
+  opts=opts||{};
   if(!ffCheck('nc-'))return;
   var first=(document.getElementById('nc-first').value||'').trim();
   var middle=(document.getElementById('nc-middle').value||'').trim();
@@ -4265,12 +4282,12 @@ function createClient(){
   // The "must import a DHS-1210 to go Active" rule is CHAMPS-only — carrier clients don't use that form.
   if(ncStatus==='active' && ncProgram!=='carrier'){showAlert('A new client can’t start as Active — a DHS-1210 authorization is required first.\n\nCreate them as “In Progress”, then import the DHS-1210 on their Authorization tab to activate them.');return;}
   var name=(first+' '+last).trim();
-  // The duplicate-name block (until Release 7.15): no second client with this name.
-  var _same=Object.keys(getClients()).map(clientNameOf).find(function(k){return String(k||'').trim().toLowerCase()===name.toLowerCase();});
-  if(_same){
-    showAlert('A client named “'+_same+'” already exists, so nothing was created.\n\n'+
-      'If this is the same person, open their record instead. If it is someone else, add a middle initial or a suffix to the name.',
-      {title:'Client already exists'});
+  // Two clients may share a name (Release 7.15); the user confirms it is a different person.
+  var _same=opts.sameNameOk?[]:_sameNameKeys(name);
+  if(_same.length){
+    showConfirm(_sameNameMessage(name,_same)+'\n\nCreate “'+name+'” as a different person?',
+      function(){ createClient({sameNameOk:true}); },
+      {title:'Same name as another client',okText:'Create anyway'});
     return;
   }
   _doCreateClient(name,first,middle,last,nickname);
@@ -4331,11 +4348,7 @@ function _icStepError(n){
   var root=document.querySelector('.ic-step[data-step="'+n+'"]');
   if(root&&!ffCheck('nc-',root))return 'fix';
   if(n===1&&(!v('nc-first')||!v('nc-last')))return 'First Name and Last Name are required.';
-  if(n===1){
-    var _nm=(v('nc-first')+' '+v('nc-last')).toLowerCase();
-    var _taken=Object.keys(getClients()).map(clientNameOf).find(function(k){return String(k||'').trim().toLowerCase()===_nm;});
-    if(_taken)return 'A client named “'+_taken+'” already exists.\n\nIf this is the same person, open their record instead. If it is someone else, add a suffix (Jr., Sr., II) to the last name.';
-  }
+  // A name already in use is shown on the Review step and confirmed on Create (Release 7.15), not blocked here.
   if(n===2&&!v('nc-program'))return 'Please choose a Program — MDHHS (CHAMPS) or Carrier (Managed Care) — for this client.';
   if(n===3&&v('nc-status')==='active'){
     if(v('nc-program')!=='carrier')return 'A new MDHHS client starts as “In Progress”. Import the DHS-1210 to make them Active.';

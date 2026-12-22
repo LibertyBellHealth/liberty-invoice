@@ -200,15 +200,16 @@ test('deleting either twin deletes that one, by its own id', async () => {
   }
 });
 
-test('renaming onto a name another client has is refused, even a hidden twin\'s', () => {
+test('renaming onto a name another client has asks first, even a hidden twin\'s (7.15)', () => {
   const { w, s } = app(); seedTwins(w); open(w, 'c9');
   w.document.body.insertAdjacentHTML('beforeend',
     '<div id="infoGrid"></div><div id="detailName"></div><div id="detailMeta"></div><button id="saveInfoBtn"></button>');
   w.renderInfoPane();
   const set = (id, v) => { const el = w.document.getElementById(id); el.value = v; el.dispatchEvent(new w.Event('input', { bubbles: true })); };
   set('ei-first', 'jane'); set('ei-last', 'doe');
-  w.saveClientInfo();
-  assert.match(s.alerts.join(' '), /already named/);
+  let ask = null; const prev = w.showConfirm; w.showConfirm = (m, ok) => { ask = { m: String(m), ok }; };
+  try { w.saveClientInfo(); } finally { w.showConfirm = prev; }
+  assert.strictEqual((ask.m.match(/^• /gm) || []).length, 2, 'both namesakes listed: ' + ask.m);
   assert.strictEqual(raw(w).c9._name, 'Bo Ray');
   assert.strictEqual(s.saves.length, 0);
 });

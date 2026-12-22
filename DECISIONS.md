@@ -408,3 +408,11 @@ used to move the page. Tests that set clients up by name use helpers in tests/ha
 A page that has a key is never moved to another client by name: if its client is deleted elsewhere the
 page closes. Invoice PDFs are made one at a time (`_captureInvoiceFor`), since every capture fills the
 same form. A task linked by id keeps that id even when the client is not loaded here.
+
+## same-name-clients
+
+Release 7.15, 2026-12. Two Home Care clients may share a name. The database's unique name index is gone
+(a plain index replaces it), and the app no longer refuses a name in use: creating or renaming onto one
+shows the existing clients (Medicaid ID, birth date, city) and asks whether this is a different person,
+because a repeat name is more often the same person entered twice. Everything else already identifies
+clients by key and id (Releases 7.8–7.14).
