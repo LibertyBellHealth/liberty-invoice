@@ -395,3 +395,16 @@ client name. One is given to a client only while no other client has that name (
 shown on its page, matched as its renewal, moved by a rename. Otherwise it stays as it is, visible in
 the task list, linked to no one, so nothing about one person is shown or acted on as another's. The
 assistant labels namesakes "Name (Medicaid ID n)" and acts on a shared name only with that label.
+
+## name-view-retired
+
+Release 7.14, 2026-12. The app no longer keeps a name-keyed view of clients or a name→id map. Every
+client is read by store key (`getClients`), and its id is the record's `_dbId`. Where a name is all
+there is (an older caller, a link, a label), it finds a client only when exactly one client has that
+name (`_clientKeyFor`); with two, it finds none, and the action stops rather than guess. `lhca_id_map`
+from an older version is folded into the records once (a name one client has, no id yet, id not taken)
+and deleted. The open client follows its key through a reload; a rename elsewhere is reported, never
+used to move the page. Tests that set clients up by name use helpers in tests/harness.js.
+A page that has a key is never moved to another client by name: if its client is deleted elsewhere the
+page closes. Invoice PDFs are made one at a time (`_captureInvoiceFor`), since every capture fills the
+same form. A task linked by id keeps that id even when the client is not loaded here.

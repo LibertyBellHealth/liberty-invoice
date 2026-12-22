@@ -206,3 +206,132 @@ test('a new client whose name another client already has is opened and saved as 
   const nk = Object.keys(w.getClients()).find((k) => w.getClients()[k].medicaidId === '4444');
   eq([saved, opened, w.clientNameOf(nk), w.getClients().c9.medicaidId], [['Bo Ray:4444'], nk, 'Bo Ray', '3333']);
 });
+
+// ── Review fixes ───────────────────────────────────────────────────────────────────────────────
+test('the open client deleted elsewhere: the page closes and never turns into the namesake', async () => {
+  const w = fresh(); const db = server(w);
+  const toasts = []; stub(w, 'showToast', (m) => toasts.push(String(m)));
+  let home = 0; stub(w, 'navHome', () => { home++; });
+  await load(w);
+  w._setActiveClient('c7');
+  delete db.clients[7];
+  await load(w);
+  eq([w.curClient(), w.eval('_activeKey'), w.eval('activeProfileName'), home], [null, null, null, 1]);
+  assert.ok(toasts.some((m) => /deleted by someone else/.test(m)));
+  // Even if the name were left set, a page with a key is never handed to the namesake.
+  w.eval("activeProfileName='Jane Doe'; _activeKey='c7';");
+  eq([w.curClient(), w._curRef()], [null, 'c7']);
+});
+
+test('restoring a deleted client never takes over another person\'s row with the same name', async () => {
+  const w = fresh();
+  store(w, { c5: { _name: 'John Smith', clientName: 'John Smith', _dbId: 5, medicaidId: '1111', dob: '1950-01-01',
+    invoices: [{ billingPeriod: '11/2026', status: 'draft', savedAt: 'x', data: {} }] } });
+  const invPosts = [];
+  stub(w, '_askAboutDeletedClient', () => Promise.resolve(true));
+  const posts = [];
+  stub(w, 'fetch', (url, o) => {
+    const m = (o && o.method) || 'GET';
+    if (m === 'POST' && /\/invoices$/.test(url)) { invPosts.push(JSON.parse(o.body).homecare_client_id); return Promise.resolve(res({ id: 600, row_version: 'r' })); }
+    if (m === 'POST') { const b = JSON.parse(o.body); posts.push(b.id || 'new');
+      return Promise.resolve(b.id ? res({}, 404) : res({ id: 12, row_version: 'r' })); }
+    return Promise.resolve(res([{ id: 9, client_name: 'John Smith', medicaid_id: '9999', dob: '1980-05-05', row_version_hex: 'x' }]));
+  });
+  await Promise.resolve(w.saveProfileSP('John Smith', w.getClients().c5, true)).catch(() => {});
+  await tick(30);
+  eq([posts, w.getClients().c5._dbId, invPosts], [[5, 'new'], 12, [12]]);
+});
+
+test('invoice captures run one at a time, so one cannot capture the invoice another put in the form', async () => {
+  const w = fresh();
+  const log = [];
+  let form = null;
+  stub(w, 'loadInvoiceForCapture', async (ref) => { form = ref; log.push('load ' + ref); await tick(20); });
+  stub(w, 'captureInvoicePDF', async () => { log.push('capture ' + form); return form; });
+  const [a, b] = await Promise.all([w._captureInvoiceFor('c7', {}, '11/2026'), w._captureInvoiceFor('c8', {}, '11/2026')]);
+  eq([a, b, log], ['c7', 'c8', ['load c7', 'capture c7', 'load c8', 'capture c8']]);
+});
+
+test('Email Worker sends nothing if the invoice on screen changed while it was saving', async () => {
+  const w = fresh(); store(w, twins());
+  ['clientName', 'billingPeriod', 'activeAgentEmail', 'worker'].forEach((id) => {
+    if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
+  });
+  w.document.getElementById('clientName').value = 'Jane Doe';
+  w.document.getElementById('billingPeriod').value = '11/2026';
+  w.document.getElementById('activeAgentEmail').value = 'cw@example.com';
+  w.getClients().c7.clientStatus = 'active'; w.saveClients(w.getClients());
+  w._setActiveClient('c7');
+  let screen = { svcHH: '10' };
+  stub(w, 'captureFullInvoice', () => JSON.parse(JSON.stringify(screen)));
+  stub(w, 'validateInvoiceForSend', () => []);
+  let pdfs = 0; stub(w, 'captureInvoicePDF', async () => { pdfs++; return 'B64'; });
+  let mails = 0; stub(w, 'sendMailGraph', async () => { mails++; return { ok: true }; });
+  const alerts = []; stub(w, 'showAlert', (m) => alerts.push(String(m)));
+  w.eval("spToken='t'");
+  stub(w, 'saveProfileSP', async () => { screen = { svcHH: '99' }; const c = w.getClients(); c.c7.invoices.forEach((i) => { i.dbId = 1; }); w.saveClients(c); });
+  await w.sendEmail().catch(() => {});
+  w.eval("spToken=null");
+  eq([pdfs, mails], [0, 0]);
+  assert.ok(alerts.some((m) => /changed while it was being saved/.test(m)), alerts.join(' | '));
+});
+
+test('a task linked to a client not loaded here keeps its id: never relinked to the namesake', () => {
+  const w = fresh(); store(w, { c3: { _name: 'Mary Jones', clientName: 'Mary Jones', _dbId: 3 } });
+  const t = { id: 't', text: 'x', client: 'Mary Jones', recordType: 'client', recordId: '12' };
+  eq([w._linkTaskClient(t), t.recordId, w._taskKey(t)], [false, '12', null]);
+  // The edit modal keeps that link when another field is changed.
+  eq(w._taskClientFields('#12#Mary Jones'), { client: 'Mary Jones', recordType: 'client', recordId: '12' });
+});
+
+test('the edit modal does not preselect a namesake for a task linked to an absent id', () => {
+  const w = fresh(); store(w, { c3: { _name: 'Mary Jones', clientName: 'Mary Jones', _dbId: 3 } });
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+  if (!w.document.getElementById('taskEditModal')) {
+    const a = html.indexOf('<div class="modal-overlay" id="taskEditModal"'); const b = html.indexOf('id="promptModal"', a);
+    w.document.body.insertAdjacentHTML('beforeend', html.slice(a, html.lastIndexOf('<div', b)));
+  }
+  w.saveTodos([{ id: 't9', text: 'Call', client: 'Mary Jones', recordType: 'client', recordId: '12' }]);
+  w.editTodoTask('t9');
+  const sel = w.document.getElementById('taskEditClient') || w.document.querySelector('#taskEditModal select');
+  const v = [...sel.querySelectorAll('select option, option')].find((o) => o.selected);
+  assert.strictEqual(v && v.value, '#12#Mary Jones');
+});
+
+test('a DHS-1210 import goes to the client open when it started, not when the read finished', async () => {
+  const w = fresh(); store(w, twins());
+  w._setActiveClient('c7');
+  let finish; stub(w, 'readDHS1210File', () => new Promise((r) => { finish = r; }));
+  let shown = null; stub(w, 'showDhsReview', (f, res, target) => { shown = target; });
+  w.handleDhsImport({ files: [{ name: 'a.pdf', type: 'application/pdf' }] });
+  w._setActiveClient('c8');
+  finish({}); await tick(5);
+  assert.strictEqual(shown, 'c7');
+});
+
+test('the history tab never searches the server by name for a client with no id', () => {
+  const w = fresh(); store(w, { nA: { _name: 'John Smith', clientName: 'John Smith' } });
+  if (!w.document.getElementById('dpane-audit')) w.document.body.insertAdjacentHTML('beforeend', '<div id="dpane-audit"></div>');
+  w._setActiveClient('nA'); w.eval("spToken='t'");
+  let called = 0; stub(w, 'fetch', () => { called++; return Promise.resolve(res([])); });
+  w.renderAuditPane(); w.eval('spToken=null');
+  assert.strictEqual(called, 0);
+});
+
+test('automatic tasks for two same-name clients with no id yet are kept apart', () => {
+  const w = fresh();
+  const cl = { nA: { _name: 'Al Bo', clientName: 'Al Bo', clientStatus: 'active' }, nB: { _name: 'Al Bo', clientName: 'Al Bo', clientStatus: 'active' } };
+  store(w, cl);
+  const plan = w.autoTaskPlan(w.getClients(), {}, [], [], '2026-12-21');
+  const keys = plan.create.map((t) => t.sourceKey).filter((k) => /^noauth:/.test(k)).sort();
+  eq(keys, ['noauth:nA', 'noauth:nB']);
+});
+
+test('the activity feed links only a whole client name', () => {
+  const w = fresh(); store(w, { c1: { _name: 'Ann Lee', clientName: 'Ann Lee', _dbId: 1 } });
+  w._store.setItem('lhca_activity', JSON.stringify([{ type: 'invoice', text: 'Invoice saved for Ann Leeds', ts: 'x' },
+    { type: 'invoice', text: 'Invoice saved for Ann Lee', ts: 'x' }]));
+  w.renderActivityFeed();
+  const items = [...w.document.querySelectorAll('#activityList .af-item')];
+  eq(items.map((i) => i.textContent.includes('→')), [false, true]);
+});

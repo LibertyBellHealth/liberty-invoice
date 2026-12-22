@@ -12,7 +12,7 @@ const { loadApp, resetStorage } = require('./harness');
 function seed404(w) {
   resetStorage(w);
   w._askAboutDeletedClient = () => Promise.resolve(true);
-  w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 11, invoices: [] } });
+  w.saveProfilesLS({ 'Jane Doe': { clientName: 'Jane Doe', _dbId: 11, medicaidId: '5150', dob: '1950-02-03', invoices: [] } });
   w._store.setItem('lhca_id_map', JSON.stringify({ 'Jane Doe': 11 }));
 }
 
@@ -25,7 +25,7 @@ test('a 404 re-create adopts an existing row instead of duplicating the client',
     if (method === 'POST') return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
     // the lookup: the earlier create DID land, under a new id
     return Promise.resolve({ ok: true, status: 200,
-      json: () => Promise.resolve([{ id: 77, client_name: 'Jane Doe', row_version_hex: 'BEEF' }]) });
+      json: () => Promise.resolve([{ id: 77, client_name: 'Jane Doe', medicaid_id: '5150', dob: '1950-02-03T00:00:00', row_version_hex: 'BEEF' }]) });
   };
   await Promise.resolve(w.saveProfileSP('Jane Doe', w.getProfiles()['Jane Doe'], true)).catch(() => {});
   await new Promise((r) => setTimeout(r, 10));

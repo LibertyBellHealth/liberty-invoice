@@ -155,7 +155,7 @@ migration is verified; it is a temporary limit, not a business rule.
     file name), preview and state forms (picker shows the Medicaid ID for namesakes). The save path
     writes row versions, ids and unsaved marks back by key; a deleted client is restored only onto a
     server row no other client holds.
-  - 7.13 tasks, documents, assistant, workflows, backup export/import. Built: backups and JSON
+  - 7.13 ✅ LIVE 2026-12-21 (invoice#228) tasks, documents, assistant, workflows, backup export/import. Built: backups and JSON
     exports key clients by store key with the name inside (`_clientsKeyedBy:'store'`), so a same-name
     pair is two clients in the file, each with its own SSN and notes. Restore reads both formats, sends
     each client by its own name and id, and says when an older name-keyed file can hold only one of a
@@ -164,7 +164,21 @@ migration is verified; it is a temporary limit, not a business rule.
     namesakes labelled with their Medicaid ID and refuses to act on a shared name until told which one
     (no backend change). Deleting a caregiver or caseworker detaches every client, namesakes too.
   - 7.14 retire the name view and the name→id map; end-to-end identical-name tests across every
-    area (block bypassed only in tests and dev); independent review.
+    area (block bypassed only in tests and dev); independent review. Built: the app has no
+    name-keyed view (getProfiles/saveProfilesLS) and no name→id map. A name finds a client only when one
+    client has it; ids live on the records, and an older browser's map is folded into them once and
+    removed. New clients are created under their own key. A reload after a rename elsewhere keeps the
+    open client by key (before, renaming one of two same-name clients moved the other's open page to
+    it). Old tests get the name helpers from tests/harness.js, never the app. End-to-end tests load two
+    same-name clients from a simulated server through rename, edit, invoice, task, backup and restore.
+    Independent review (fresh agent, code only) found 12; all fixed with tests: the open page turned into
+    a namesake when its client was deleted elsewhere (now it closes); "Restore" of a deleted client
+    adopted any row with the same name (now needs name + Medicaid ID + birth date); invoice PDFs from an
+    export and a send could capture each other's form (one capture at a time; Email Worker stops if the
+    form changed); tasks linked to a client not loaded here were relinked by name; a DHS-1210 import
+    bound to whoever was open when the read finished; History searched the server by name for a client
+    with no id; plus labels, automatic-task keys, activity-feed links and the monthly email list.
+    Left: caseworkers are still matched by name on invoices/state forms (two caseworkers with one name).
   - 7.15 lift the block: migration drops UX_HC_Name, front and back checks removed. Owner approves
     and runs the migration.
 - 7.8 remove the duplicate-name block, after the migration is verified.

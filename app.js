@@ -2045,7 +2045,7 @@ function _clearAuth(){
 // matched by client name and wording once, then given the key.
 var _RENEW_TEXT={dhs:/^DHS-1210 reassessment/,carrier:/^Carrier authorization ends /};
 function _renewKeys(kind,clientRef){
-  var prof=_recOf(clientRef), clientName=_nameOfRef(clientRef), cid=_autoClientKey(clientName,prof);
+  var prof=_recOf(clientRef), clientName=_nameOfRef(clientRef), cid=_autoClientKey(clientName,prof,_nameIsUnique(clientName)?null:clientRef);
   return {key:'renew-'+kind+':'+cid, alt:'renew-'+kind+':'+clientName, cid:cid};
 }
 function _findRenewalTask(todos,kind,clientRef,open){
@@ -2639,8 +2639,7 @@ async function downloadInvoice(idx){
   invPage.style.position='fixed';invPage.style.left='-9999px';invPage.style.top='0';invPage.style.zIndex='-1';
   invPage.classList.add('active');
   try{
-    await loadInvoiceForCapture(ref,inv,period);
-    var base64=await captureInvoicePDF();
+    var base64=await _captureInvoiceFor(ref,inv,period);
     var bin=atob(base64);
     var bytes=new Uint8Array(bin.length);
     for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
@@ -3034,8 +3033,11 @@ function importDHS1210(){
   var inp=document.getElementById('dhsImportFile'); if(!inp)return;
   inp.value=''; inp.click();
 }
-function handleDhsImport(input){
+function handleDhsImport(input,ref){
   var file=input&&input.files&&input.files[0]; if(!file)return;
+  // The client this form is for, taken now: reading a scan takes seconds and the open client can change.
+  var target=ref||_curRef();
+  if(!target){showAlert('Open the client first, then import the form.');return;}
   var isPdf=/\.pdf$/i.test(file.name)||file.type==='application/pdf';
   var isImg=/\.(jpe?g|png|tiff?|bmp|heic|webp)$/i.test(file.name)||/^image\//.test(file.type);
   if(!isPdf&&!isImg){showAlert('Please choose the DHS-1210 / MDHHS-6064 PDF, or a photo/scan of it.');return;}
@@ -3045,7 +3047,7 @@ function handleDhsImport(input){
                 :_dhsOcrFile(file).then(parseDHS1210).then(function(r){r.viaOcr=true;return r;});
   work.then(function(res){
     if(status)status.textContent='';
-    showDhsReview(file,res);
+    showDhsReview(file,res,target);
   }).catch(function(e){
     if(status)status.textContent='';
     showAlert('Could not read that file: '+((e&&e.message)||e));
@@ -3106,11 +3108,11 @@ function _dhsSuggestedUpdates(res, prof, cw){
   // ($27) — so the DHS provider rate is no longer pushed into it (that mismatch was confusing).
   return out;
 }
-function showDhsReview(file,res){
+function showDhsReview(file,res,target){
   var ex=document.getElementById('dhsReviewModal'); if(ex)ex.remove();
   // Capture the client this review is for: a background sync or a click elsewhere can change
   // activeProfileName while the modal is open.
-  var targetName=_curRef();
+  var targetName=target||_curRef();
   var prof=_recOf(targetName)||{};
   var cws=getCaseworkers();
   var match=_dhsMatchCaseworker(res, cws);
@@ -3185,7 +3187,7 @@ function showDhsReview(file,res){
     updatesSection+
     // #6: a DHS-1210 makes you the client's agency → offer to set them Active with a start date.
     '<div style="border-top:1px solid #E8E8E8;margin-top:12px;padding-top:10px;">'+
-      '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;"><input type="checkbox" id="dhs-set-active" '+((prof.clientStatus||'active')!=='active'?'checked':'')+' style="margin-top:3px;"><span>Set <b>'+esc(targetName)+'</b> to <b>Active</b> — this DHS-1210 officially makes you their agency</span></label>'+
+      '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;"><input type="checkbox" id="dhs-set-active" '+((prof.clientStatus||'active')!=='active'?'checked':'')+' style="margin-top:3px;"><span>Set <b>'+esc(_formClientLabel(targetName)||_nameOfRef(targetName))+'</b> to <b>Active</b> — this DHS-1210 officially makes you their agency</span></label>'+
       '<div style="display:flex;align-items:center;gap:8px;margin-top:8px;padding-left:24px;flex-wrap:wrap;">'+
         '<label for="dhs-start-date" style="font-size:12px;color:#5B5B5B;">Service start date</label>'+
         '<input type="date" id="dhs-start-date" value="'+esc(_firstOfEffectiveMonth(res.effectiveDate))+'" style="padding:5px 8px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;">'+
@@ -3194,7 +3196,7 @@ function showDhsReview(file,res){
     '</div>'+
     '<div class="modal-row" style="justify-content:flex-end;gap:8px;margin-top:14px;">'+
       '<button class="btn btn-secondary" onclick="document.getElementById(\'dhsReviewModal\').remove()">Cancel</button>'+
-      '<button class="btn btn-primary" id="dhs-confirm-btn">Save to '+esc(_nameOfRef(targetName))+'</button>'+
+      '<button class="btn btn-primary" id="dhs-confirm-btn">Save to '+esc(_formClientLabel(targetName)||_nameOfRef(targetName))+'</button>'+
     '</div>'+
   '</div>';
   document.body.appendChild(ov);
@@ -3964,7 +3966,7 @@ function _showCardReview(fields,conf,targetName){
   }).join('');
   var ov=document.createElement('div');ov.className='modal-overlay open';ov.id='cardReviewModal';
   ov.innerHTML='<div class="modal-box" style="max-width:480px;">'+
-    '<h3>Apply card details to '+esc(targetName||'client')+'?</h3>'+
+    '<h3>Apply card details to '+esc((targetName&&(_formClientLabel(targetName)||_nameOfRef(targetName)))||'client')+'?</h3>'+
     '<p style="font-size:12px;color:#5B5B5B;margin-top:-4px;">Blanks are filled, matches are confirmed, and differences are yours to choose. Nothing changes until you click Apply.</p>'+
     '<div style="max-height:340px;overflow:auto;">'+bodyHtml+'</div>'+
     '<div class="modal-row"><button class="btn btn-primary" id="card-apply">Apply</button><button class="btn btn-secondary" id="card-cancel">Cancel</button></div>'+
@@ -4310,7 +4312,7 @@ function _doCreateClient(name,first,middle,last,nickname){
   if(authPick==='manual'){navDetail(key,'auth');renderAuthPane(true);}
   else if(authPick==='import'&&authFile&&!isCarrierClient(rec)){
     navDetail(key,'auth');
-    if(_dhsReady())handleDhsImport({files:[authFile]});
+    if(_dhsReady())handleDhsImport({files:[authFile]},key);
     else showAlert('The PDF reader is still loading. Use “Import DHS-1210” on this tab in a moment.');
   }
   else navDetail(key);
@@ -5586,7 +5588,7 @@ function _maskClientSsn(prof){
 function stillOn(kind, id){
   try{
     var current='';
-    if(kind==='client'){         if(_activeKey&&String(id)===_activeKey)return true;
+    if(kind==='client'){         _syncActiveKey(); if(_activeKey&&String(id)===_activeKey)return true;
                                  current=activeProfileName||''; }
     else if(kind==='caregiver'){ var el=document.getElementById('cg-editing-id');
                                  current=(el&&el.value)||activeCgId||''; }
@@ -5953,8 +5955,11 @@ function renderActivityFeed(){
     // Try to extract client name from activity text for navigation
     // The text names the client; link only a name a single client has, never a guess between namesakes.
     var clientLink='', all=getClients(), seen={};
-    Object.keys(all).forEach(function(k){ var n=clientNameOf(k); if(n&&e.text.indexOf(n)!==-1)(seen[n]=seen[n]||[]).push(k); });
-    Object.keys(seen).some(function(n){ if(seen[n].length===1){clientLink=seen[n][0];return true;} return false; });
+    // Whole names only ("Ann Lee" is not in "Joann Lee"); the longest one wins.
+    var _hasName=function(t,n){ var i=t.indexOf(n); while(i!==-1){ var a=t.charAt(i-1), z=t.charAt(i+n.length);
+      if(!/[A-Za-z0-9]/.test(a)&&!/[A-Za-z0-9]/.test(z))return true; i=t.indexOf(n,i+1); } return false; };
+    Object.keys(all).forEach(function(k){ var n=clientNameOf(k); if(n&&_hasName(e.text,n))(seen[n]=seen[n]||[]).push(k); });
+    Object.keys(seen).sort(function(x,y){return y.length-x.length;}).some(function(n){ if(seen[n].length===1){clientLink=seen[n][0];return true;} return false; });
     var clickable=clientLink&&(e.type==='invoice'||e.type==='edit'||e.type==='status'||e.type==='client');
     item.style.cssText=clickable?'cursor:pointer;':'';
     item.innerHTML='<span class="af-icon">'+(icons[e.type]||'')+'</span>'+
@@ -6031,8 +6036,9 @@ function renderAuditPane(){
   if(!activeProfileName)return;
   var ref=_curRef();
   var pane=document.getElementById('dpane-audit');pane.innerHTML='';
-  // With no id yet, the server can only search by name; not for a name another client also has.
-  if(spToken&&(_clientIdFor(ref)||_nameIsUnique(ref))){
+  // Only by id: a client with no id yet has no server history, and its name could find someone else's
+  // (a deleted client of the same name).
+  if(spToken&&_clientIdFor(ref)){
     pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading audit history…</div>';
     fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:activeProfileName,client_id:_clientIdFor(_curRef())||undefined,limit:100})})
       .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
@@ -6120,10 +6126,12 @@ function showTaskEditModal(opts){
     // Every client by key, any status (tasks go to In Progress / onboarding clients too). Namesakes show
     // their Medicaid ID.
     var keys=Object.keys(getClients()).sort(_byClientName);
-    var selKey=opts.clientKey||((opts.client&&_nameIsUnique(opts.client))?_clientKeyFor(opts.client):null)||'';
+    // A task linked by id to a client not here keeps that link; its name must not pick a namesake.
+    var keepId=!opts.clientKey&&/^\d+$/.test(String(opts.recordId||''));
+    var selKey=opts.clientKey||((!keepId&&opts.client&&_nameIsUnique(opts.client))?_clientKeyFor(opts.client):null)||'';
     var optsHtml=keys.map(function(k){return '<option value="'+esc(k)+'"'+(k===selKey?' selected':'')+'>'+esc(_formClientLabel(k))+'</option>';});
     // Keep the task's own label when it matches no one client, or saving another field would unlink it.
-    if(opts.client&&!selKey)optsHtml.push('<option value="'+esc(opts.client)+'" selected>'+esc(opts.client)+'</option>');
+    if(opts.client&&!selKey)optsHtml.push('<option value="'+esc(keepId?'#'+opts.recordId+'#'+opts.client:opts.client)+'" selected>'+esc(opts.client)+'</option>');
     clientSel.innerHTML='<option value="">— No client —</option>'+optsHtml.join('');
   }
   var saveBtn=document.getElementById('taskEditSaveBtn');
@@ -6161,7 +6169,7 @@ function editTodoTask(id){
     name:t.text||'',
     due:t.due||'',
     note:t.note||'',
-    client:t.client||'', clientKey:_taskKey(t),
+    client:t.client||'', clientKey:_taskKey(t), recordId:t.recordType==='client'?t.recordId:'',
     category:t.category||'',assignee:t.assignee||'',priority:t.priority||'normal',status:t.status||'open',waitingOn:t.waitingOn||'',
     okText:'Save Changes',
     onSave:function(vals){
@@ -6180,7 +6188,7 @@ function addFollowUpTask(parentId){
     name:'',
     due:'',
     note:'',
-    client:parent.client||'',clientKey:_taskKey(parent),category:parent.category||'',assignee:parent.assignee||'',
+    client:parent.client||'',clientKey:_taskKey(parent),recordId:parent.recordType==='client'?parent.recordId:'',category:parent.category||'',assignee:parent.assignee||'',
     okText:'Add Follow-up',
     onSave:function(vals){
       var todos2=getTodos();
@@ -6326,7 +6334,7 @@ function _taskRow(t,today,filterClient){
       '<div class="tk-title">'+esc(t.text)+chips+'</div>'+
       (t.note?'<div class="tk-note">'+esc(t.note)+'</div>':'')+
       '<div class="tk-meta">'+
-        (!filterClient&&t.client?'<span class="todo-link" onclick="openClient(\''+escJsAttr((t.recordType==='client'&&t.recordId&&_clientKeyById(t.recordId))||t.client)+'\')">'+esc(t.client)+'</span>':'')+
+        (!filterClient&&t.client?(_taskKey(t)?'<span class="todo-link" onclick="openClient(\''+escJsAttr(_taskKey(t))+'\')">'+esc(t.client)+'</span>':'<span>'+esc(t.client)+'</span>'):'')+
         (t.done?(t.doneAt?'<span>Completed '+esc(t.doneAt)+'</span>':''):'<span>'+esc(_taskWho(t.assignee))+'</span>')+
       '</div>'+
     '</div>'+
@@ -6389,6 +6397,8 @@ function newTaskModal(){
 // A task's client fields from a client key (or a name), linked by id when the client has one.
 function _taskClientFields(ref){
   if(!ref)return {client:'',recordType:'',recordId:''};
+  var kept=/^#(\d+)#([\s\S]*)$/.exec(String(ref));   // the edit modal's "unchanged link" choice
+  if(kept)return {client:kept[2],recordType:'client',recordId:kept[1]};
   var n=_nameNow(ref); if(!n)return {client:String(ref)};   // a name no longer in the list: keep the label and link
   // A name two clients share says nothing about which one: keep it as a label, linked to neither.
   if(!Object.prototype.hasOwnProperty.call(getClients(),ref)&&!_nameIsUnique(ref))return {client:n,recordType:'',recordId:''};
@@ -6415,7 +6425,8 @@ function _taskFieldsFrom(vals){
 // expired carrier authorizations escalate their existing renewal task instead of adding another.
 // Each task has a stable key so it is never duplicated, and a task staff finished is not recreated.
 // Manual tasks are never touched.
-function _autoClientKey(name,prof){return String(prof&&prof._dbId!=null&&prof._dbId!==''?prof._dbId:name);}
+// The client's id; with none yet, its name, or its store key (alt) when another client has that name.
+function _autoClientKey(name,prof,alt){return String(prof&&prof._dbId!=null&&prof._dbId!==''?prof._dbId:(alt||name));}
 function autoTaskPlan(profiles,cgs,cws,todos,today){
   var plan={create:[],close:[],escalate:[],deescalate:[]}, cwIds={};
   (cws||[]).forEach(function(c){cwIds[c.id]=1;});
@@ -6426,7 +6437,7 @@ function autoTaskPlan(profiles,cgs,cws,todos,today){
   var nameOfK=function(k){ return (typeof clientNameOf==='function'&&clientNameOf(k))||k; }, cnt={};
   Object.keys(profiles||{}).forEach(function(k){ var n=nameOfK(k); cnt[n]=(cnt[n]||0)+1; });
   Object.keys(profiles||{}).forEach(function(pk){
-    var c=profiles[pk], name=nameOfK(pk), active=(c.clientStatus||'active')==='active', carrier=isCarrierClient(c), cid=_autoClientKey(name,c);
+    var c=profiles[pk], name=nameOfK(pk), active=(c.clientStatus||'active')==='active', carrier=isCarrierClient(c), cid=_autoClientKey(name,c,cnt[name]>1?pk:null);
     var rules=[
       {key:'nocg:'+cid,need:active&&haveCg&&!(c.caregiverId&&cgs[c.caregiverId]),known:haveCg,cat:'care-team',
         text:'Assign a caregiver',reason:'Active client with no caregiver assigned',fixed:'caregiver assigned or client no longer active'},
@@ -6859,18 +6870,19 @@ function saveClients(c){
 }
 var _activeKey=null;   // store key of the open client; activeProfileName is its current name
 // The open client's record, found by key so a rename can't point it at someone else.
-// The key and the name always change together (navDetail, a store write, a rename). If code set only the
-// name, the key is stale: take the key of that name.
+// The key and the name change together (navDetail, a store write). If code set only the name, the key is
+// stale: take the key of the one client with that name. A key whose client is gone (deleted elsewhere) is
+// never re-pointed: the page must not turn into a namesake.
 function _syncActiveKey(){
-  if(_activeKey&&activeProfileName&&clientNameOf(_activeKey)!==activeProfileName){
-    var k=_clientKeyFor(activeProfileName); if(k)_activeKey=k;
-  }
+  if(!activeProfileName)return;
+  if(_activeKey&&!getClients()[_activeKey])return;
+  if(!_activeKey||clientNameOf(_activeKey)!==activeProfileName){ var k=_clientKeyFor(activeProfileName); if(k)_activeKey=k; }
 }
 function curClient(){
   if(!activeProfileName)return null;
   _syncActiveKey();
   // By key from every client: a twin hidden from the name view is still found.
-  if(_activeKey){ var c=getClients(); if(c[_activeKey])return c[_activeKey]; }
+  if(_activeKey){ var c=getClients(); return c[_activeKey]||null; }
   var k=_clientKeyFor(activeProfileName); return k?getClients()[k]:null;
 }
 // A client reference is a store key (c25, n…) or, from older callers, a name. These resolve one, so code
@@ -7570,8 +7582,7 @@ async function _doExportClientsAsPDFFolders(clientsWithInvoices,profiles){
         var inv=invoices[j];
         if(btn)btn.textContent='Generating '+(++done)+' of '+totalInvoices+'…';
         try{
-          await loadInvoiceForCapture(key,inv,inv.billingPeriod||'');
-          var base64=await captureInvoicePDF();
+          var base64=await _captureInvoiceFor(key,inv,inv.billingPeriod||'');
           var bin=atob(base64);
           var bytes=new Uint8Array(bin.length);
           for(var k=0;k<bin.length;k++)bytes[k]=bin.charCodeAt(k);
@@ -8364,7 +8375,7 @@ async function printInvoiceAsPDF(){
   var oldText=btn?btn.textContent:'';
   if(btn){btn.disabled=true;btn.textContent='Generating…';}
   try{
-    var base64=await captureInvoicePDF();
+    var base64=await _withInvoiceForm(captureInvoicePDF);
     // Convert base64 to blob and download
     var bin=atob(base64);
     var bytes=new Uint8Array(bin.length);
@@ -8794,6 +8805,13 @@ async function _sendMailUploadSession(toEmail,subject,bodyHtml,attachments,onPro
 
 // ── Load invoice into page for capture ────────────────────────
 // clientName: a store key or a name; the invoice shows the client's current name.
+// The invoice form is one set of page elements. Each fill-then-capture runs alone, so a send can't capture
+// the invoice an export (or another send) put in the form while it waited.
+var _invoiceFormLock=Promise.resolve();
+function _withInvoiceForm(fn){ var run=_invoiceFormLock.then(fn,fn); _invoiceFormLock=run.catch(function(){}); return run; }
+function _captureInvoiceFor(ref,inv,period){
+  return _withInvoiceForm(async function(){ await loadInvoiceForCapture(ref,inv,period); return captureInvoicePDF(); });
+}
 async function loadInvoiceForCapture(clientName,inv,period){
   var prof=_recOf(clientName)||{}; clientName=_nameOfRef(clientName);
   var parts=(period||'').split('/');
@@ -9050,6 +9068,8 @@ async function sendEmail(){
   if(recName&&isCarrierClient(_recOf(ref))){showAlert('This is a managed-care (carrier) client — invoices are handled in the carrier’s software, so there is nothing to email here.');return;}
   if(recName&&!isInvoiceableStatus(_recOf(ref))){showAlert('“'+recName+'” is not an Active client, so this invoice should not be sent to MDHHS. Set the client Active first if service has started.',{title:'Not an invoiceable client'});return;}
   var bp=document.getElementById('billingPeriod').value.trim();
+  // What is on screen now is what gets sent; if the form changes before the PDF is made, nothing is sent.
+  var _formAtStart=JSON.stringify(captureFullInvoice());
   var ae=document.getElementById('activeAgentEmail').value.trim();
   var w=document.getElementById('worker').value.trim();
   // Validate before sending so we don't email blank/incomplete invoices
@@ -9129,7 +9149,15 @@ async function sendEmail(){
         }
       }
     }
-    var base64=await captureInvoicePDF();
+    var base64=await _withInvoiceForm(function(){
+      if((forClient&&!stillOn('client',ref))||JSON.stringify(captureFullInvoice())!==_formAtStart) return null;
+      return captureInvoicePDF();
+    });
+    if(!base64){
+      if(btn){btn.disabled=false;btn.textContent='✉ Email Worker';}
+      showAlert('The invoice on screen changed while it was being saved. Nothing has been sent.\n\nCheck the invoice, then send again.',{title:'Invoice changed'});
+      return;
+    }
     var fname=(cn||'Invoice').replace(/[^a-z0-9]/gi,'_')+'_'+(bp||'').replace('/','_')+'.pdf';
     var _mo=['January','February','March','April','May','June','July','August','September','October','November','December'];
     var _bpP=(bp||'').split('/');
@@ -9918,6 +9946,7 @@ function loadProfilesAPI() {
       var _before = { key: _activeKey, name: activeProfileName };
       saveClients(_mergeClientsLoad(profiles, _loc, _renames, _ln));
       _followRenames(_renames, _before);
+      _closeIfOpenGone(_before);
       _relabelTasksById();
       _profilesLoadOk++;
       hideDbError(); // fresh data arrived — clear any stale connection-error banner
@@ -9948,6 +9977,13 @@ function _reloadWhenSaved(){
 }
 // Someone else renamed a client: memory keyed by the old name, its tasks' labels and the open page
 // follow the new name. Nothing is saved: the server already has it.
+// The open client was deleted elsewhere: leave its page rather than keep acting on a record that is gone.
+function _closeIfOpenGone(before){
+  if(!before||!before.key||_activeKey!==before.key||getClients()[before.key])return;
+  activeProfileName=null; _activeKey=null;
+  if(typeof showToast==='function') showToast('“'+(before.name||'This client')+'” was deleted by someone else.',6000);
+  if(typeof navHome==='function') navHome();
+}
 // before: the open client's key and name from just before the load's store write.
 function _followRenames(renames, before){
   if(!Object.keys(renames||{}).length) return;
@@ -10091,8 +10127,11 @@ function saveProfileSP(name, data, quiet) {
             .then(function (rs) { return rs.ok ? rs.json() : []; })
             .catch(function () { return []; })    // lookup is best-effort: never block the re-create
             .then(function (list) {
-              // Only a row nobody else has: one server row with this name that no other client here holds.
-              var hits = (list || []).filter(function (c) { return c && (c.client_name || '') === name; });
+              // Only a row nobody else has, and that is this person: same name, Medicaid ID and date of birth,
+              // with at least one of those two on file. A name alone could be someone else created meanwhile.
+              var _mid = String(body.medicaid_id || ''), _dob = String(body.dob || '').slice(0, 10);
+              var hits = (_mid || _dob) ? (list || []).filter(function (c) { return c && (c.client_name || '') === name &&
+                String(c.medicaid_id || '') === _mid && String(c.dob || '').slice(0, 10) === _dob; }) : [];
               var hit = (hits.length === 1 && !_clientKeyById(hits[0].id)) ? hits[0] : null;
               if (hit && hit.id) return { ok: true, json: function () {
                 return Promise.resolve({ id: hit.id, row_version: hit.row_version_hex || null }); } };
@@ -10139,9 +10178,11 @@ function saveProfileSP(name, data, quiet) {
       })
       .then(function (result) {
         if (!dbId && result.id) {
-          // Re-read the map rather than writing back the call-time snapshot: a restore saves every client in one
-          // pass, and each resolver would clobber its siblings' ids.
+          // Re-read the record rather than writing back the call-time snapshot: a restore saves every client in
+          // one pass, and each resolver would clobber its siblings' ids. The snapshot gets the id too, so the
+          // invoice sync below posts to this row and not the deleted one.
           var p = _recOf(_ref); if (p) { p._dbId = result.id; saveClients(getClients()); }
+          data._dbId = result.id;
         }
         // Refresh the concurrency token so the NEXT save carries the current one (both in
         // memory and in the stored profile), otherwise the next edit would falsely 409.
@@ -10907,6 +10948,8 @@ function _linkTaskClient(t){
   // a label. Linking by name is for tasks that have no id yet.
   var linked=(t.recordType==='client'&&t.recordId)?_clientNameById(t.recordId):null;
   if(linked){ t.client=linked; }
+  // Linked by id to a client not here (not loaded yet, or deleted): never relink it to whoever has the name.
+  else if(t.recordType==='client'&&/^\d+$/.test(String(t.recordId||''))){ /* keep */ }
   else if(!t.client){ t.recordType=''; t.recordId=''; }
   else{
     var id=_clientIdFor(t.client);
@@ -13231,8 +13274,7 @@ async function previewClientInvoice(clientName,period){
   invPage.style.position='fixed';invPage.style.left='-9999px';invPage.style.top='0';invPage.style.zIndex='-1';
   invPage.classList.add('active');
   try{
-    await loadInvoiceForCapture(ref,inv,period);
-    var base64=await captureInvoicePDF();
+    var base64=await _captureInvoiceFor(ref,inv,period);
     var bin=atob(base64);
     var bytes=new Uint8Array(bin.length);
     for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
@@ -14540,8 +14582,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
       continue;
     }
     try{
-      await loadInvoiceForCapture(_pk(c),inv,period);
-      var base64=await captureInvoicePDF();
+      var base64=await _captureInvoiceFor(_pk(c),inv,period);
       var fname=c.name.replace(/[^a-z0-9]/gi,'_')+(_namesakes(_pk(c))?'_'+String(prof.medicaidId||_pk(c)).replace(/[^a-z0-9]/gi,''):'')+'_'+period.replace('/','_')+'.pdf';
       attachments.push({name:fname,base64:base64,clientName:c.name,clientKey:_pk(c)});
     }catch(e){console.error('PDF capture failed',e);_pdfFailed.push(c.name+' ('+(e&&e.message||'PDF failed')+')');}
@@ -14590,7 +14631,8 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
   // Subject is exactly "INVOICE" (agency direction — caseworkers file/match on that word). The
   // month/year and the client list live in the email body, not the subject.
   var subj='INVOICE';
-  var _list='<ul>'+attachments.map(function(a){return '<li>'+esc(a.clientName)+'</li>';}).join('')+'</ul>';
+  // Two clients with one name are told apart the way their file names are: by Medicaid ID.
+  var _list='<ul>'+attachments.map(function(a){return '<li>'+esc(a.clientKey?_formClientLabel(a.clientKey)||a.clientName:a.clientName)+'</li>';}).join('')+'</ul>';
   var multi=attachments.length>1;
   var _seed=(email||'')+'|'+(period||'');
   var _apprec=_apprecLine(_seed,multi);  // plural matches count: "these" (multi) / "this" (one)

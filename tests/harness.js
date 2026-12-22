@@ -121,6 +121,8 @@ function resetStorage(win) {
   win.localStorage.clear();
   win._store.clear();
   win._clientCacheOk = null;
+  // A wiped store is a fresh browser: no client is open.
+  try { win.eval('_activeKey = null;'); } catch (e) {}
   // loadApp() caches ONE window, so module-scope state survives between tests. The SSN overlays are
   // the dangerous ones: a value cached by an earlier test reappears through getProfiles/getCaregivers
   // and can make a later test pass for the wrong reason (this masked two vacuous tests).
