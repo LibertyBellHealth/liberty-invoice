@@ -190,9 +190,8 @@ function apiRequest(method, path, body, opts){
 }
 
 // ── Invoice sends: claim → send → record (ENGINEERING-RULES.md #13) ───────────
-// An email can't be unsent. The server records each attempt BEFORE Outlook is asked to send, and the
-// outcome after: sent, failed (safe to retry) or uncertain (never retried automatically; the owner checks
-// Outlook's Sent Items and settles it on the Billing page).
+// An email can't be unsent: the server records each attempt before Outlook sends and the outcome after
+// (sent, failed = safe to retry, uncertain = never auto-retried; settled on the Billing page).
 var SEND_STALE_MINUTES = 15;
 var SEND_RECORD_RETRY_MS = 1500;   // back-off between attempts to record an outcome   // matches the backend: a claim that never reported back is treated as uncertain
 function _newAttemptId(){
@@ -278,9 +277,8 @@ function formatRate(el){
   el.value=parts[0]+(parts.length>1 ? '.'+parts.slice(1).join('').slice(0,2) : '');
 }
 // ── Shared field behaviour (FF) ──────────────────────────────
-// One set of rules for phone, email, ZIP, money, date and name fields on every form. A field joins
-// by id in FF_FIELDS (or a data-ff attribute). Only a value the user typed is reformatted or can
-// block a save, so legacy values are never rewritten behind anyone's back.
+// One set of rules for phone, email, ZIP, money, date and name fields (FF_FIELDS or data-ff). Only a
+// value the user typed is reformatted or can block a save; legacy values are never rewritten.
 var FF_FIELDS={
   phone:['nc-phone','nc-hphone','ei-phone','ei-home-phone','cg-phone','cgi-phone','cw-phone','cwi-phone','cw-fax','cwi-fax','sup-phone','supd-phone','ag-phone','qc-phone'],
   email:['nc-cemail','ei-cemail','cg-email','cgi-email','qc-email'],
@@ -536,9 +534,8 @@ function bc(crumbs){
 }
 function navHome(){showPage('home');bc([{l:'Clients'}]);document.getElementById('topbarActions').innerHTML='';unsavedChanges=false;renderClientTable();updateStats();renderSidebarClients();if(typeof revalidate==='function')revalidate();}
 
-//  HASH ROUTER — lets records open in a new tab
-// #/client/<id>, #/caregiver/<id>, #/caseworker/<id>, #/forms, #/tasks, #/caregivers, #/caseworkers,
-// #/settings. Clients route by dbId so the patient NAME never lands in the URL (name only before a save).
+//  HASH ROUTER — #/client/<id>, #/caregiver/<id>, #/caseworker/<id>, #/forms, #/tasks, #/settings…
+// Clients route by dbId so the patient NAME never lands in the URL (name only before a save).
 // ref: a client's key (or, from older callers, its name).
 function buildClientUrl(name){
   var _p=_recOf(name), id=(_p&&_p._dbId)||_clientIdFor(name);
@@ -3309,10 +3306,8 @@ function _caregiverClientLabel(prof, fullName){
   return (first+(last?(' '+last.charAt(0).toUpperCase()+'.'):'')).trim() || String(fullName||'').trim();
 }
 // ── Caregiver task sheet: schedule slightly OVER the authorization ─────────────
-// Pad per-task times up to the next half hour with at least 15 min headroom (owner's rule, 2026-09-01:
-// "I never want to be under time"). CAREGIVER'S SHEET ONLY: invoices bill the exact approved total,
-// because billing over the authorization triggers a recoupment. see DECISIONS.md#billing-rounding
-// 80:36 -> 81:00 (+24) · 80:05 -> 80:30 (+25) · 80:55 -> 81:30 (+35)
+// Next half hour with ≥15 min headroom (owner's rule 2026-09-01). Sheet only: invoices bill the exact
+// approved total. see DECISIONS.md#billing-rounding · 80:36→81:00 · 80:05→80:30 · 80:55→81:30
 function _taskSheetTargetMin(authMin){
   if(!(authMin>0))return 0;
   return Math.ceil((authMin+15)/30)*30;
@@ -3687,10 +3682,9 @@ function _docEmailSubject(d, is4676, signed){
   return (signed?'Signed ':'')+label;
 }
 var _docEditCtx=null;
-// Emailing a client document to a CAREGIVER has two gates, both re-checked in the handler:
-//  • _DOC_EMAIL_BLOCKED never sends: ID cards and SSN-bearing HR forms (I-9/W-4, background checks).
-//  • _DOC_EMAIL_SAFE sends without a prompt. Anything else sends only after an explicit warning
-//    ("Other" is the default upload bucket, so blocking it would break the 4676 workflow).
+// Emailing a client document to a CAREGIVER (both re-checked in the handler): _DOC_EMAIL_BLOCKED never
+// sends (ID cards, SSN-bearing HR forms); _DOC_EMAIL_SAFE sends; anything else asks first ("Other" is
+// the default upload bucket, so blocking it would break the 4676 workflow).
 var _DOC_EMAIL_BLOCKED={SSN_Card:1,Drivers_License:1,Insurance_Card:1,Medicare_Card:1,Medicaid_Card:1,I9_W4:1,Background_Check:1};
 var _DOC_EMAIL_SAFE={Authorization:1,Certification:1};
 function renderDocGrid(list,docs,opts){
@@ -5532,11 +5526,9 @@ function _revealSecret(inp){ if(!inp)return; if(inp._maskTimeout){clearTimeout(i
 // Re-mask a few seconds after blur, not instantly, so the value can be pasted into another window.
 // Cancelled if the field regains focus.
 function _maskSecretSoon(inp,ms){ if(!inp)return; if(inp._maskTimeout)clearTimeout(inp._maskTimeout); inp._maskTimeout=setTimeout(function(){ if(inp&&inp.type==='text')inp.type='password'; if(inp)inp._maskTimeout=null; },ms||4000); }
-// MI Login password and SSN: fetch on FOCUS (never preloaded or cached), then reveal. The roster carries
-// only the SSN's last 4, so an unfetched field shows a placeholder; the read is audited server-side.
-// Empty on save is safe: the backend keeps the stored value.
-// A secret field holds either what reveal fetched (data-fetched) or what the user typed. Only a typed
-// value is saved, so opening a record and saving never re-sends its SSN or password.
+// MI Login password and SSN: fetched on focus (never preloaded; audited server-side), then revealed.
+// Only a value the user typed is saved, so opening a record and saving never re-sends either secret;
+// empty on save keeps the stored value.
 function _typedSecret(el){
   if(!el)return '';
   var v=String(el.value||'').trim(), f=String((el.dataset&&el.dataset.fetched)||'').trim();
@@ -5600,11 +5592,8 @@ function _maskClientSsn(prof){
   if(prof.ssn) prof.ssn=_maskSsnValue(prof.ssn);
   else if(prof.ssnLast4) prof.ssn='***-**-'+prof.ssnLast4;
 }
-// ── "Is this still the record on screen?" ──────────────────────────────────────────────────────
-// Capture the id before any async gap, then write through whenStillOn:
-//     var id = activeCgId;
-//     fetch(...).then(function(d){ whenStillOn('caregiver', id, function(){ ...write... }); });
-// see DECISIONS.md#current-record-across-async
+// ── "Is this still the record on screen?" ── capture the id before any async gap, then write through
+// whenStillOn('caregiver', id, fn). see DECISIONS.md#current-record-across-async
 function stillOn(kind, id){
   try{
     var current='';
@@ -5763,10 +5752,8 @@ function clearAllData(){
 
 //  EMAIL AUTOCOMPLETE
 
-//  ZIP LOOKUP
-// ZIP → city/state/county. Takes the first five digits (ZIP+4 is fine). Fills a field only when it is
-// empty or still holds the previous lookup's value; anything the user typed is offered, not replaced.
-// Latest request wins, and results are cached in memory (location only, nothing personal).
+//  ZIP LOOKUP — first five digits → city/state/county. Fills only empty fields or ones still holding
+// the previous lookup; typed values are offered, not replaced. Latest request wins; cached in memory.
 var _zipCache={}, _zipSeq={};
 function _zipFill(el,val){
   if(!el||!val)return;
@@ -6439,12 +6426,9 @@ function _taskFieldsFrom(vals){
     waitingOn:vals.status==='waiting'?(vals.waitingOn||''):''},_taskClientFields(vals.client));
 }
 
-// ── Automatic tasks ──────────────────────────────────────────
-// Rules (approved 2026-12-16): active client with no caregiver, no caseworker/coordinator, or no
-// authorization gets one task; it closes itself when the gap is fixed. Overdue MDHHS reassessments and
-// expired carrier authorizations escalate their existing renewal task instead of adding another.
-// Each task has a stable key so it is never duplicated, and a task staff finished is not recreated.
-// Manual tasks are never touched.
+// ── Automatic tasks (rules approved 2026-12-16) ── one task per gap on an active client (no caregiver,
+// caseworker or authorization), closed when fixed; overdue renewals escalate their existing task. Stable
+// keys: never duplicated, a finished task isn't recreated, manual tasks untouched.
 // The client's id; with none yet, its name, or its store key (alt) when another client has that name.
 function _autoClientKey(name,prof,alt){return String(prof&&prof._dbId!=null&&prof._dbId!==''?prof._dbId:(alt||name));}
 function autoTaskPlan(profiles,cgs,cws,todos,today){
@@ -6776,8 +6760,7 @@ function exportReportExcel(){
 }
 
 //  PROFILES (memory store + Azure SQL)
-// S8: SSN is kept in memory only, never in localStorage, and repopulated from the API on load.
-// The store write strips it (by key); the client caches overlay it. Saves send ssn only when present.
+// S8: SSN lives in memory only (by key), never in a store, and is refilled from the API on load.
 // Windows opened this session that display PHI, tracked so the idle/sign-out wipe can close them.
 var _phiWindows = [];
 // ALWAYS open a PHI document through here, never window.open, so sign-out and the idle timeout close it.
@@ -6788,11 +6771,9 @@ function _openPhiWindow(url, target){
   try { if (w) _phiWindows.push(w); } catch (e) {}
   return w;
 }
-// Clients are stored by a fixed key (Release 7.4): 'c<id>' once the server has the client, 'n<random>'
-// before that. The key never changes, so a rename touches only the name. Since Release 7.14 nothing reads
-// clients by name: a name finds a client only when one client has it. see DECISIONS.md#name-view-retired
-// _ssnMem and _clientSyncedMem are memory-only overlays, by the same key: the SSN and the signature that
-// embeds it never go into the store.
+// Clients are stored by a fixed key: 'c<id>' once on the server, 'n<random>' before. A rename touches
+// only the name; a name finds a client only when one client has it. see DECISIONS.md#name-view-retired
+// _ssnMem/_clientSyncedMem: memory-only overlays by key (the SSN never goes into the store).
 var _ssnMem = Object.create(null);
 var _clientSyncedMem = Object.create(null);
 var _clientCacheOk=null;   // collapses repeated reads within one synchronous pass; cleared on the next microtask
@@ -6905,10 +6886,8 @@ function saveClients(c){
   return _writeClients(out);
 }
 var _activeKey=null;   // store key of the open client; activeProfileName is its current name
-// The open client's record, found by key so a rename can't point it at someone else.
-// The key and the name change together (navDetail, a store write). If code set only the name, the key is
-// stale: take the key of the one client with that name. A key whose client is gone (deleted elsewhere) is
-// never re-pointed: the page must not turn into a namesake.
+// The open client's record, by key. If code set only the name, take the key of the one client with that
+// name; a key whose client was deleted elsewhere is never re-pointed (no turning into a namesake).
 function _syncActiveKey(){
   if(!activeProfileName)return;
   if(_activeKey&&!getClients()[_activeKey])return;
@@ -6996,10 +6975,8 @@ function _scheduleNoteSave(key, saveFn){
   _pendingNoteSaves[key]=entry;
 }
 function _flushPendingNoteSaves(){ Object.keys(_pendingNoteSaves).forEach(function(k){ var e=_pendingNoteSaves[k]; if(e) e.flush(); }); }
-// ── Password-protected FULL backups ──
-// A FULL backup carries real SSNs and MI Login passwords, so it is written only encrypted:
-// PBKDF2-SHA256 (600k rounds) → AES-256-GCM, all in the browser. The password never leaves this device and
-// is not stored anywhere; without it the file cannot be restored.
+// ── Password-protected FULL backups ── real SSNs and MI Login passwords, so encrypted in the browser:
+// PBKDF2-SHA256 (600k) → AES-256-GCM. The password is never sent or stored; without it, no restore.
 var _BACKUP_KDF_ITER=600000;
 function _b64(buf){var b=new Uint8Array(buf),s='';for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s);}
 function _unb64(str){var s=atob(str),b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i);return b;}
@@ -8301,9 +8278,8 @@ function _savedWhenDone(el,pr,idle){
     setTimeout(function(){ if(el.textContent==='Saved \u2713')el.textContent=idle; },1800);
   },function(){ el.textContent=idle; });
 }
-// ── Silent-save guards (D8/D10/D13) ──────────────────
-// Optimistic updates and quiet saves must never report success on a failed call. Both expect a promise
-// that rejects on non-2xx and raise the red toast with Retry on failure. Success stays quiet
+// ── Silent-save guards (D8/D10/D13) ── a quiet save never reports success on a failed call. Both take
+// a promise that rejects on non-2xx: failure raises the red toast with Retry; success stays quiet
 // (surfaceSaveFailure) or ticks "· Saved ✓" (flashQuietSave).
 function surfaceSaveFailure(promise,label,onRetry){
   // Fire-and-forget callers don't chain, so swallow after surfacing (retry is wired
@@ -8859,10 +8835,8 @@ async function _sendMailUploadSession(toEmail,subject,bodyHtml,attachments,onPro
   }catch(e){console.error('Graph upload-session error:',e);return {ok:false,err:e.message,uncertain:finalStep};}
 }
 
-// ── Load invoice into page for capture ────────────────────────
-// clientName: a store key or a name; the invoice shows the client's current name.
-// The invoice form is one set of page elements. Each fill-then-capture runs alone, so a send can't capture
-// the invoice an export (or another send) put in the form while it waited.
+// ── Load invoice into page for capture ──── clientName: a store key or a name (shows the current name).
+// The invoice form is shared, so each fill-then-capture runs alone: a send can't capture another's invoice.
 var _invoiceFormLock=Promise.resolve();
 function _withInvoiceForm(fn){ var run=_invoiceFormLock.then(fn,fn); _invoiceFormLock=run.catch(function(){}); return run; }
 function _captureInvoiceFor(ref,inv,period){
@@ -9060,10 +9034,9 @@ function logEmailSend(entry){
   return record;
 }
 
-// Resolves true once the server holds Submitted. This runs right after the invoice was emailed, so a
-// failed write must be visible, or it stays Draft and goes out twice.
-// Records the outcome on the server and copies the answer into the browser. If the recording itself fails,
-// a red notice offers Retry; until then the server shows the send as unconfirmed, never as unsent.
+// Records a send's outcome on the server and copies it into the browser; resolves true once the server
+// holds Submitted. A failed write shows a red Retry (else it stays Draft and goes out twice); meanwhile
+// the server shows the send as unconfirmed, never as unsent.
 async function recordSendOutcome(attemptId,outcome,result,names,period,to){
   var err=result&&!result.ok?String(result.err||result.status||'unknown'):'';
   var rows=await recordInvoiceSend(attemptId,outcome,err);
@@ -10065,11 +10038,8 @@ function _followRenames(renames, before){
 // Clients currently being RE-CREATED after a 404 (see saveProfileSP). Keyed by client name so two
 // concurrent saves can't each create a row and leave the client duplicated.
 var _rebornInFlight = {};
-// ── SAVE client profile to Azure SQL ────────────────────────
-// Returns a Promise with a save-status toast. On failure the caller's LS write is kept, and Retry
-// re-invokes this exact save.
-// Creates still waiting for their new id, by client name. A second save in that window would have
-// no id either, and would create a second row.
+// ── SAVE client profile to Azure SQL ── returns a Promise with a save-status toast; Retry re-runs it.
+// Creates still waiting for their new id, by client: a second save then would create a second row.
 var _createInFlight = {};
 function _clientBody(name, data, dbId) {
   return {
@@ -10416,15 +10386,11 @@ function _profileHasUnsyncedChanges(loc){
   }catch(e){ return true; }
   return false;
 }
-// Merge a loaded client store without reverting unsynced local work: server wins for clean synced
-// clients; unsynced edits and local-only adds (no _dbId) are kept; a synced client missing from the
-// server was deleted elsewhere and is dropped.
 // Name fields a rename changes. A copy here that still has its old name follows the server's new one.
 var _NAME_FIELDS = { client_name: 'clientName', first_name: 'firstName', middle_name: 'middleName', last_name: 'lastName' };
-// Merges a fresh server list into the local store, both keyed by store key; matching is by database id,
-// never by name, so two clients with one name stay two. `localNames` gives each local key's name. Server
-// wins for clean synced clients, unsynced local changes are kept, deletes propagate, and a client renamed
-// elsewhere keeps its local key and is reported in `renames` (old name -> new). see DECISIONS.md#load-by-id
+// Merges a fresh server list into the local store, matching by database id, never by name. Server wins
+// for clean synced clients; unsynced local changes are kept; deletes propagate; a rename elsewhere is
+// reported in `renames` (old → new). see DECISIONS.md#load-by-id
 function _mergeClientsLoad(server, local, renames, localNames){
   localNames=localNames||{};
   var out={}, srvById={}, claimed={}, k;
@@ -10536,10 +10502,8 @@ function _offerInvoiceConflict(ref, periods, clientDbId) {
           extraText: 'Use mine', onExtra: function () { resolve('mine'); }, cancelText: 'Decide later' });
     });
 }
-// Resolve a flagged invoice conflict: the ONLY way a local copy may overwrite a server row it wasn't
-// derived from, and a person chooses it.
-//   keep === 'mine'   -> adopt the server's version as the token, so the next save wins.
-//   keep === 'server' -> drop the local copy; the next load brings the server's back.
+// Resolve a flagged invoice conflict, the only way a local copy may overwrite a server row, chosen by a
+// person. keep 'mine': adopt the server's version so the next save wins. keep 'server': drop the local copy.
 function resolveInvoiceConflict(clientName, billingPeriod, keep) {
   var ref = _clientRef(clientName);   // a key or a name
   clientName = _nameNow(ref);
@@ -10686,13 +10650,9 @@ function syncNewInvoices(name, data) {
   });
 }
 
-// ── DELETE client from Azure SQL ─────────────────────────────
-// Deletes a client on the server and resolves the server's answer (apiRequest's shape). The caller removes
-// the local copy only on ok, so a refused delete never makes a client vanish until the next reload.
-// Resolves with the server's answer; rejects (with its message) when the client was not restored.
-// opts.id: the backup's id for this client, passed only for a backup of this database. opts.targetId:
-// the client the owner chose. A same-name client the server can't match by id comes back as
-// {sameName:[candidates]}, with nothing written.
+// Restores a client on the server; rejects (with its message) when it wasn't. opts.id: the backup's id
+// (only for a backup of this database); opts.targetId: the client the owner chose. A same-name client
+// the server can't match by id comes back as {sameName:[candidates]}, with nothing written.
 function restoreClientOnServer(name, rec, opts){
   rec=rec||{}; opts=opts||{};   // name: the client's name, never a file or store key
   var client=_clientBody(name, rec, opts.id||undefined);
@@ -10786,12 +10746,8 @@ function deleteInvoiceAPI(dbId, clientName, billingPeriod, onDeleted) {
   doDel();
 }
 
-// ── CAREGIVERS API ───────────────────────────────────────────
-// ── Roster load merge ────────────────────────────────────────────────────────
-// A loaded roster is authoritative for rows the server knows, but keeps a local-only row that is an
-// unsynced addition (no _rowVersion), so a row added during a cold load isn't wiped. A once-synced row
-// now absent was deleted elsewhere and is dropped. A row flagged `_unsaved` (failed save) keeps its
-// local copy.
+// ── Roster load merge ── the server is authoritative for rows it knows. Kept locally: an unsynced
+// addition (no _rowVersion) and a row whose save failed (_unsaved). A synced row now absent was deleted.
 function _rosterHas(o, k){ return Object.prototype.hasOwnProperty.call(o, k); }
 function _rosterKeepLocal(row){ return !!row && (!row._rowVersion || row._unsaved === true); }
 function _mergeRosterMap(serverMap, localMap){   // caregivers, supervisors (id-keyed objects)
@@ -10896,10 +10852,8 @@ function _trackRosterSave(p){
   Promise.resolve(p).then(function(){_savesInFlight--;_saveGen++;},function(){_savesInFlight--;_saveGen++;});
   return p;
 }
-// ── Roster saves (caregivers, caseworkers, supervisors): only the fields that changed ──
-// _base is the record as last read from or saved to the server, in the shape the save sends. With it a save
-// sends only what changed, so it can't put back a field someone else changed meanwhile; after a version
-// clash it re-sends on the current version when the other person changed none of the same fields.
+// ── Roster saves: only the fields that changed ── _base is the record as last read or saved. After a
+// version clash the save re-sends on the current version if the other person changed none of its fields.
 var _ROSTER_SECRET = { ssn: 1, milogin_password: 1 };   // sent only when typed; never compared
 function _rosterNorm(v){
   if (v === true) return '1'; if (v === false) return '0'; if (v == null) return '';
@@ -11194,10 +11148,9 @@ function deleteTaskAPI(dbId, version) {
   doDel();
 }
 
-//  CASEWORKERS
-// Source of truth is Azure SQL via /api/caseworkers; localStorage is only a UI cache refilled on sign-in.
-// The client's caseworker: by the linked id. By name only when the client has no working id link
-// (older records), and only when exactly one caseworker has that name.
+//  CASEWORKERS — Azure SQL is the source of truth; the local copy is a cache refilled on sign-in.
+// A client's caseworker is found by linked id; by name only without a working id link, and only when
+// exactly one caseworker has that name.
 function _cwNameKey(n){ return String(n||'').replace(/\s+/g,' ').trim().toLowerCase(); }
 function _cwByUniqueName(name,cws){
   var k=_cwNameKey(name); if(!k)return null;
@@ -12584,10 +12537,8 @@ function renderCwAuditPane(){
   }
 }
 
-//  DIALOG FOCUS
-// Every pop-up is a .modal-overlay with class "open". On open, focus moves into it; Tab and Shift+Tab stay
-// inside the topmost one; on close, focus goes back to whatever opened it. One observer covers the static
-// modals and the ones built on the fly.
+//  DIALOG FOCUS — every pop-up is a .modal-overlay.open. Focus moves in on open, Tab stays inside the
+// topmost, and returns to the opener on close. One observer covers static and built-on-the-fly modals.
 var _dlgStack=[];
 function _dlgOpenList(){
   return [].slice.call(document.querySelectorAll('.modal-overlay.open')).filter(function(m){return getComputedStyle(m).display!=='none';});
@@ -13203,13 +13154,9 @@ async function downloadStateFormPdf(keepFillable){
   }
 }
 
-//  STATE-FORM PDF OVERLAY
-// Loads the official PDF from /forms/ and overlays typed text at calibrated coordinates, so the output is
-// the state's exact layout. pdf-lib uses a bottom-left origin in points (Letter = 612 × 792).
-// STATE_FORM_OVERLAYS[type] = { file, fields: [{ inputId, page, x, y, size, maxWidth? }],
-//   signature?: { inputId, page, x, y, w, h } }
-// The MSA-4676 uses coordinate stamping; an AcroForm template (e.g. DHS-390) is filled by field name
-// instead (see STATE_FORM_FIELD_MAPS/CHECKS).
+//  STATE-FORM PDF OVERLAY — typed text stamped on the official PDF at calibrated points (pdf-lib,
+// bottom-left origin, Letter 612×792): STATE_FORM_OVERLAYS[type] = {file, fields:[{inputId,page,x,y,size,
+// maxWidth?}], signature?}. AcroForm templates (DHS-390) fill by field name: STATE_FORM_FIELD_MAPS/CHECKS.
 var STATE_FORM_OVERLAYS={
   dhs390:{
     file:'/forms/DHS-390.pdf',
@@ -13627,10 +13574,8 @@ function _previewMonthlyInvoicesRender(period,target,invoicedOnly){
   });
   target.innerHTML=html;
 }
-// ── MDHHS Billing page (owner only) ─────────────────────────────────────────────────────────────
-// One month-end workspace: Generate → Review → Send → Payments. It drives the same generate, send and
-// status functions as the old Monthly Emails modal, so every send keeps its safety checks.
-// No initializers: the router can call navBilling on load before this line runs.
+// ── MDHHS Billing page (owner only) ── Generate → Review → Send → Payments, on the same functions as
+// the old Monthly Emails modal, so every send keeps its checks. No initializers: navBilling may run first.
 var _billPeriod, _billTab, _billFetching, _billFetchedAt;
 function _billingPageOpen(){var pg=document.getElementById('page-billing');return !!(pg&&pg.classList.contains('active'));}
 function navBilling(){
