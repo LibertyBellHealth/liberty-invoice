@@ -367,3 +367,14 @@ carry the key to whatever the row opens. Names are looked up when shown (`client
 callers, a name. Where only free text names a client (the activity feed), a link is made only when
 one client has that name. Exported invoice-PDF folders add the Medicaid ID when two clients share a
 name, so neither overwrites the other.
+
+## billing-by-key
+
+Release 7.12, 2026-12. Invoices and billing carry the client's store key from the row or page that
+starts them to the save. `saveProfileSP` takes the key from the record (`data._key`) and writes its
+results (row version, id, sync marks, unsaved flag) back through `_recOf`, so a namesake never gets
+another client's. When a client's server row is gone, a row with the same name is adopted only if it
+is the only one and no other client already holds it; otherwise a new row is made. Dialogs remember
+the invoice itself (id, else period and save time), not its position in the list. Auto-generate undo
+records store the client's id and key; records from before keep working by name. Billing rows, send
+groups and form pickers list every client; namesakes are told apart by Medicaid ID.

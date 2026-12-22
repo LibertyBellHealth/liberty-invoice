@@ -51,7 +51,7 @@ test('Send All skips a client with no invoice instead of emailing a blank certif
   const realValidate = w.validateInvoiceForSend;
   w.validateInvoiceForSend = () => [];
   const captured = [];
-  w.loadInvoiceForCapture = async (name) => { captured.push(name); };
+  w.loadInvoiceForCapture = async (ref) => { captured.push(w._nameNow(ref)); };   // the send passes the key (7.12)
   w.captureInvoicePDF = async () => 'BASE64';
   w.closeMonthlyInvModal = () => {};
   w.claimInvoiceSend = async () => ({ ok: true, attemptId: 'a1' });

@@ -263,7 +263,7 @@ test('H8: a client already sent since the preview is left out', async () => {
 
 test('P3: a PDF that fails is named, left out, and not marked Submitted', async () => {
   const { w, s } = monthlyApp();
-  stub(w, 'loadInvoiceForCapture', async (n) => { if (n === 'Ben') throw new Error('the signature it was signed with has been deleted'); });
+  stub(w, 'loadInvoiceForCapture', async (n) => { if (w._nameNow(n) === 'Ben') throw new Error('the signature it was signed with has been deleted'); });
   await w._doMonthlyEmailSendInner('old@example.com', 'Casey', '08/2026', [{ name: 'Ann' }, { name: 'Ben' }], 0, [], []);
   assert.strictEqual(JSON.stringify(s.atts), '["Ann"]');
   assert.strictEqual(JSON.stringify(s.claimedIds), '[1]', 'only Ann is reserved and marked Submitted');

@@ -142,13 +142,19 @@ migration is verified; it is a temporary limit, not a business rule.
     hold the key across the wait (remove authorization, delete, archive, DHS-1210 and card imports,
     notes, history tab, document emails), and saves, audit entries, tasks and the SSN fetch go by
     that client's id. Invoice actions on the page stay for 7.12; workflows for 7.13.
-  - 7.11 lists: dashboard, search, reports, exports, caregiver/caseworker pages, sidebar. Built: every list walks all
+  - 7.11 ✅ LIVE 2026-12-21 (invoice#226) lists: dashboard, search, reports, exports, caregiver/caseworker pages, sidebar. Built: every list walks all
     clients by store key, so a same-name pair is two rows that each open, count, select and export
     as their own person: client table and bulk status/delete, dashboard cards and attention panel,
     search, birthdays, recently viewed, caregiver/caseworker/supervisor pages, activity feed, reports,
     roster spreadsheet, invoice-PDF folders (namesakes get their Medicaid ID). Opening a client
     (`openClient`/`navDetail`) now goes by key end to end.
-  - 7.12 invoices and billing: invoice page, history, auto-generate, monthly send, forms.
+  - 7.12 invoices and billing: invoice page, history, auto-generate, monthly send, forms. Built: every invoice action
+    goes by the client's key: save, overwrite, status, note, delete, Email Worker, first invoice from
+    the authorization, all-invoices list, Billing page tabs, auto-generate and its undo (by id, older
+    records by name), the monthly caseworker send (each namesake's own PDF, with the Medicaid ID in the
+    file name), preview and state forms (picker shows the Medicaid ID for namesakes). The save path
+    writes row versions, ids and unsaved marks back by key; a deleted client is restored only onto a
+    server row no other client holds.
   - 7.13 tasks, documents, assistant, workflows, backup export/import.
   - 7.14 retire the name view and the name→id map; end-to-end identical-name tests across every
     area (block bypassed only in tests and dev); independent review.
