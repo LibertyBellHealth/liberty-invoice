@@ -346,3 +346,15 @@ client (a day's slack for a client created in the browser before its first save)
 client's or a namesake's history off someone else's page; the rows stay in the log. Caregiver,
 caseworker and Health histories are unchanged. Home Care document rows now record the id, and the older
 ones were linked by the `[homecare:N]` id in their own text, never by name.
+
+## client-page-by-key
+
+Release 7.10, 2026-12. The client page works on a client reference: the store key (`c25`, `n…`), or a name
+from older callers. `_recOf(ref)` and `_nameOfRef(ref)` resolve one; `_curRef()` is the open client's,
+`_isCurClient(ref)` asks whether it is still open, `_saveClientRef(ref)` saves by key, and
+`_auditClientRef(ref, action)` logs with the client's id. `curClient()` looks the key up among all clients,
+so a twin hidden from the name view is found. If code sets only the name, `_syncActiveKey` takes that
+name's key, since the two always change together otherwise. The name→id map answers only for a name one
+client has. Anything that waits (a dialog, a scan, a fetch) captures the reference first and checks it
+afterwards; the no-stale-record-writes sweep now counts `curClient()` and `_curRef()` as reads of the
+open client.

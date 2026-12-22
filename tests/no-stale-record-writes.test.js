@@ -22,13 +22,11 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').split(
 
 // Reviewed and safe — each reads a global only in a way that cannot write to the wrong record.
 const ALLOWED = {
-  _clearAuth: 'captures forClient; the global read only decides whether to re-render',
-  _clearCarrierAuth: 'same shape as _clearAuth — captures forClient before the dialog',
   handleCgDocScan: 'same — the upload target is captured before the request',
   deleteCaseworker: 'the callback filters by the captured id, not by the global',
-  archiveClient: 'writes only to the captured name; the global is compared to it to decide whether to leave the page',
-  addClientNote: 'writes only to the captured client id; the global is compared to it to decide whether to clear the visible box',
 };
+// Release 7.10: _clearAuth, _clearCarrierAuth, archiveClient and addClientNote now hold the client's key
+// and check it with _isCurClient, so they no longer read the global after the gap at all.
 
 function offenders() {
   const fns = []; let cur = null, buf = [], start = 0;
@@ -37,7 +35,8 @@ function offenders() {
     if (m) { if (cur) fns.push([cur, start, buf.join('\n')]); cur = m[1]; buf = [line]; start = i + 1; }
     else if (cur !== null) { buf.push(line); if (line === '}') { fns.push([cur, start, buf.join('\n')]); cur = null; buf = []; } }
   });
-  const GLOBALS = /\bactive(ProfileName|CgId|CwId)\b/;
+  // curClient() and _curRef() read the same global, so they count too.
+  const GLOBALS = /\bactive(ProfileName|CgId|CwId)\b|\bcurClient\(\)|\b_curRef\(\)/;
   const WRITE = /save[A-Z][a-zA-Z]*LS\(|saveProfileSP\(|\.value\s*=|innerHTML\s*=/;
   const out = [];
   fns.forEach(([name, line, body]) => {

@@ -564,8 +564,8 @@ function routeFromHash(){
       // seg is an opaque dbId (all digits) → resolve back to the client name. A non-numeric
       // seg is a legacy #/client/<name> link (old bookmark / open tab) — use it as-is.
       if(/^\d+$/.test(seg)){
-        nm=null; var _pv=getProfiles();
-        for(var k in _pv){ if(_pv[k]&&String(_pv[k]._dbId)===seg){ nm=k; break; } }
+        nm=null; var _cv=getClients();
+        for(var ck in _cv){ if(_cv[ck]&&String(_cv[ck]._dbId)===seg){ openClient(ck,parts[2]||null); return; } }
         if(!nm){ var idMap=getIdMap()||{}; for(var k2 in idMap){ if(String(idMap[k2])===seg){ nm=k2; break; } } }
         if(!nm){ if(typeof navHome==='function')navHome(); return; }
       }
@@ -1504,19 +1504,19 @@ function _doSwitchTab(tab){
 
 function renderOverviewPane(){
   if(!activeProfileName)return;
-  var prof=getProfiles()[activeProfileName];
+  var prof=curClient(); if(!prof)return;
   var pane=document.getElementById('dpane-overview');
   var invoices=prof.invoices||[];
   var cgName='';if(prof.caregiverId){var cgs=getCaregivers();if(cgs[prof.caregiverId])cgName=cgs[prof.caregiverId].name;}
   var paid=invoices.filter(function(i){return i.status==='paid';}).length;
   var submitted=invoices.filter(function(i){return i.status==='submitted';}).length;
   var draft=invoices.filter(function(i){return !i.status||i.status==='draft';}).length;
-  var _lastNote=_notesFor(activeProfileName)[0];
+  var _lastNote=_notesFor(_curRef())[0];
   var notesPreview=_lastNote?_lastNote.body.slice(0,200):(prof.clientNotes?prof.clientNotes.slice(0,200):'No notes yet.');
   var cwRec=getCaseworkers().find(function(c){return c.id===prof.caseworkerId||c.name===prof.worker;})||null;
   var cwName=cwRec?cwRec.name:(prof.worker||'');
   var addrStr=(prof.street||'')+( prof.city?', '+prof.city:'')+(prof.state?' '+prof.state:'')+(prof.zip?' '+prof.zip:'');
-  var clientTasks=getTodos().filter(function(t){return _taskIsFor(t,activeProfileName)&&!t.done;});
+  var clientTasks=getTodos().filter(function(t){return _taskIsFor(t,_curRef())&&!t.done;});
   var tasksHtml='';
   if(clientTasks.length){
     tasksHtml=clientTasks.slice(0,4).map(function(t){
@@ -1594,7 +1594,7 @@ function renderOverviewPane(){
     '</div>'+
     '<div class="ov-card"><h4>Tasks <span style="font-size:10px;color:#5B5B5B;font-weight:normal;text-transform:none;letter-spacing:0;">('+clientTasks.length+' open)</span>'+
       '<div style="margin-left:auto;display:flex;gap:6px;">'+
-        '<button class="btn btn-secondary btn-sm" style="font-size:10px;" onclick="addTaskForClient(\''+escJsAttr(activeProfileName)+'\')">+ Add Task</button>'+
+        '<button class="btn btn-secondary btn-sm" style="font-size:10px;" onclick="addTaskForClient(\''+escJsAttr(_curRef())+'\')">+ Add Task</button>'+
         '<button class="btn btn-secondary btn-sm" style="font-size:10px;" onclick="openWorkflowModal()">Workflow</button>'+
       '</div></h4>'+
       tasksHtml+
@@ -1706,7 +1706,7 @@ function wireCopyableFields(c){
 }
 function renderInfoPane(){
   if(!activeProfileName)return;
-  var prof=getProfiles()[activeProfileName],g=document.getElementById('infoGrid');g.innerHTML='';
+  var prof=curClient(),g=document.getElementById('infoGrid');if(!prof)return;g.innerHTML='';
 
   // Derive first/last from stored fields or split activeProfileName as fallback
   var storedFirst=prof.firstName||'';
@@ -1779,7 +1779,7 @@ function renderInfoPane(){
   // Double-click copies the 9 digits with no dashes (#6).
   var dSsn=document.createElement('div');dSsn.className='info-field';
   dSsn.innerHTML='<label for="ei-ssn">Social Security # <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(double-click to copy, no dashes)</span></label>'+
-    '<input id="ei-ssn" type="password" autocomplete="off" maxlength="11" placeholder="'+(prof.ssnLast4&&!prof.ssn?('•••-••-'+esc(prof.ssnLast4)+' — click to show'):'XXX-XX-XXXX')+'" value="'+esc(prof.ssn||'')+'" oninput="formatSSN(this);unsavedChanges=true;" onfocus="_revealClientSsnField(this,\''+escJsAttr(activeProfileName||'')+'\')" onblur="_maskSecretSoon(this)" ondblclick="_copyField(this,\'digits\')" title="Double-click to copy without dashes">';
+    '<input id="ei-ssn" type="password" autocomplete="off" maxlength="11" placeholder="'+(prof.ssnLast4&&!prof.ssn?('•••-••-'+esc(prof.ssnLast4)+' — click to show'):'XXX-XX-XXXX')+'" value="'+esc(prof.ssn||'')+'" oninput="formatSSN(this);unsavedChanges=true;" onfocus="_revealClientSsnField(this,\''+escJsAttr(_curRef()||'')+'\')" onblur="_maskSecretSoon(this)" ondblclick="_copyField(this,\'digits\')" title="Double-click to copy without dashes">';
   g.appendChild(dSsn);
   mkField('ei-phone','Client Phone',prof.phone||'',false);
   mkField('ei-home-phone','Home Phone',prof.homePhone||'',false);
@@ -1919,7 +1919,7 @@ function _parseHM(v){ v=String(v||'').trim(); if(!v)return {hours:null,minutes:n
 function renderAuthPane(edit){
   if(!activeProfileName)return;
   var host=document.getElementById('authContent'); if(!host)return;
-  var prof=getProfiles()[activeProfileName]; if(!prof)return;
+  var prof=curClient(); if(!prof)return;
   // Managed-care (carrier) clients don't use the DHS-1210 / CRM invoicing path — they get a weekly unit schedule.
   if(isCarrierClient(prof)){ host.innerHTML=edit?_carrierAuthEditHtml(prof):_carrierAuthViewHtml(prof); return; }
   var a=prof.authorization;
@@ -1999,7 +1999,7 @@ function _authEditHtml(a){
 }
 function saveAuthPane(){
   if(!activeProfileName)return;
-  var p=getProfiles(); var rec=p[activeProfileName]; if(!rec)return;
+  var ref=_curRef(), rec=curClient(); if(!rec)return;
   var tasks=[];
   document.querySelectorAll('#ei-auth-tasks .ei-auth-task-row').forEach(function(r){
     var tk=(r.querySelector('.ei-at-task').value||'').trim();
@@ -2018,47 +2018,48 @@ function saveAuthPane(){
     total:(function(v){return v!==''?parseFloat(v):'';})((document.getElementById('ei-auth-total').value||'').trim()),
     tasks:tasks,
   });
-  saveProfilesLS(p); saveProfileSP(activeProfileName,rec);
-  _syncReassessTask(activeProfileName, re);
-  if(typeof addAuditEntry==='function')addAuditEntry(activeProfileName,'Authorization (DHS-1210) updated');
+  _saveClientRef(ref);
+  _syncReassessTask(ref, re);
+  if(typeof addAuditEntry==='function')_auditClientRef(ref,'Authorization (DHS-1210) updated');
   renderAuthPane(false);
   if(typeof showToast==='function')showToast('✓ Authorization saved');
 }
 function _clearAuth(){
   // Capture the client before the dialog, or navigating away first would remove another client's
   // authorization, the thing that makes a client billable.
-  var forClient=activeProfileName;
+  // Held by key: a rename while the dialog is open must not move this onto someone else.
+  var forClient=_curRef(), shown=activeProfileName;
   if(!forClient)return;
-  showConfirm('Remove the DHS-1210 authorization from '+forClient+'? The filed PDF stays in Documents.',function(){
-    var p=getProfiles(); var rec=p[forClient];
-    if(!rec){ if(typeof showAlert==='function')showAlert('“'+forClient+'” is no longer available — nothing was removed.'); return; }
-    rec.authorization=null; saveProfilesLS(p); saveProfileSP(forClient,rec);
-    if(typeof addAuditEntry==='function')addAuditEntry(forClient,'Authorization removed');
-    if(forClient===activeProfileName)renderAuthPane(false);
+  showConfirm('Remove the DHS-1210 authorization from '+shown+'? The filed PDF stays in Documents.',function(){
+    var rec=_recOf(forClient);
+    if(!rec){ if(typeof showAlert==='function')showAlert('“'+shown+'” is no longer available — nothing was removed.'); return; }
+    rec.authorization=null; _saveClientRef(forClient);
+    if(typeof addAuditEntry==='function')_auditClientRef(forClient,'Authorization removed');
+    if(_isCurClient(forClient))renderAuthPane(false);
   },{title:'Remove Authorization',okText:'Remove'});
 }
 // Renewal tasks are found by a key made from the client's id, so a renamed client or a reworded task
 // never gets a second one. The server keeps one open task per key. Older tasks without a key are
 // matched by client name and wording once, then given the key.
 var _RENEW_TEXT={dhs:/^DHS-1210 reassessment/,carrier:/^Carrier authorization ends /};
-function _renewKeys(kind,clientName){
-  var prof=getProfiles()[clientName], cid=_autoClientKey(clientName,prof);
+function _renewKeys(kind,clientRef){
+  var prof=_recOf(clientRef), clientName=_nameOfRef(clientRef), cid=_autoClientKey(clientName,prof);
   return {key:'renew-'+kind+':'+cid, alt:'renew-'+kind+':'+clientName, cid:cid};
 }
-function _findRenewalTask(todos,kind,clientName,open){
-  var k=_renewKeys(kind,clientName), rx=_RENEW_TEXT[kind];
+function _findRenewalTask(todos,kind,clientRef,open){
+  var k=_renewKeys(kind,clientRef), rx=_RENEW_TEXT[kind], clientName=_nameOfRef(clientRef);
   var t=todos.find(function(x){return x&&(!open||!x.done)&&(x.sourceKey===k.key||x.sourceKey===k.alt);})
     ||todos.find(function(x){return x&&(!open||!x.done)&&!x.sourceKey&&x.client===clientName&&rx.test(x.text||'');});
   if(t&&t.sourceKey!==k.key&&!t.done){t.sourceKey=k.key;t.recordType='client';t.recordId=k.cid;t._keyed=true;}
   return t||null;
 }
 // Keep a single "reassessment due" task per client in sync with the authorization date.
-function _syncReassessTask(clientName, reassessMdy){
+function _syncReassessTask(clientRef, reassessMdy){
   if(!reassessMdy)return; // don't auto-delete existing tasks if the date is cleared
-  var todos=getTodos();
+  var todos=getTodos(), clientName=_nameOfRef(clientRef);
   var dueYmd=_mdyToYmd(reassessMdy);
   var text='DHS-1210 reassessment due ('+reassessMdy+')';
-  var existing=_findRenewalTask(todos,'dhs',clientName,true);
+  var existing=_findRenewalTask(todos,'dhs',clientRef,true);
   if(existing){
     var keyed=existing._keyed; delete existing._keyed;
     if(!keyed&&existing.text===text&&existing.due===dueYmd)return;
@@ -2066,8 +2067,8 @@ function _syncReassessTask(clientName, reassessMdy){
     if(typeof saveTaskAPI==='function')saveTaskAPI(existing);
   } else {
     // Already completed for this date: leave it. A new date gets a new task.
-    if(todos.some(function(x){return x&&x.done&&x.text===text&&(x.client===clientName||x.sourceKey===_renewKeys('dhs',clientName).key);}))return;
-    var k=_renewKeys('dhs',clientName);
+    if(todos.some(function(x){return x&&x.done&&x.text===text&&(x.client===clientName||x.sourceKey===_renewKeys('dhs',clientRef).key);}))return;
+    var k=_renewKeys('dhs',clientRef);
     var nt={id:todoId(),text:text,client:clientName,due:dueYmd,note:'Auto-added from the DHS-1210 authorization. Review services with the client + provider.',done:false,kind:'dhs-reassess',
       category:'authorization',recordType:'client',recordId:k.cid,sourceKey:k.key,created:new Date().toLocaleString()};
     todos.unshift(nt); saveTodos(todos);
@@ -2119,16 +2120,16 @@ function _carrierAuthMonths(ca){
 // Typing posted units month after month fires saves back to back. Each POST carries the row version it read, so
 // an overlapping second save 409s against the first; run them one at a time, the next one sending the latest record.
 var _caSaveQueue={};
-function _caQueueSave(clientName){
-  var q=_caSaveQueue[clientName];
+function _caQueueSave(clientRef){
+  var q=_caSaveQueue[clientRef];
   if(q){ q.again=true; return q.done; }
-  q=_caSaveQueue[clientName]={again:false};
+  q=_caSaveQueue[clientRef]={again:false};
   var run=function(){
     q.again=false;
-    var rec=getProfiles()[clientName]; if(!rec)return Promise.resolve();
-    return Promise.resolve(saveProfileSP(clientName,rec)).catch(function(){}).then(function(){ if(q.again)return run(); });
+    var rec=_recOf(clientRef); if(!rec)return Promise.resolve();
+    return Promise.resolve(saveProfileSP(_nameOfRef(clientRef),rec)).catch(function(){}).then(function(){ if(q.again)return run(); });
   };
-  q.done=run().then(function(){ delete _caSaveQueue[clientName]; });
+  q.done=run().then(function(){ delete _caSaveQueue[clientRef]; });
   return q.done;
 }
 function _caDiffHtml(units,posted){
@@ -2152,7 +2153,7 @@ function _carrierAuthViewHtml(prof){
   var th='padding:4px 8px;', thR=th+'text-align:right;';
   var weekRow=_CA_DAYS.map(function(_,i){ var u=+((ca.week||[])[i])||0; return '<td style="padding:6px 8px;text-align:center;border:1px solid #F3F3F3;">'+(u?u:'')+'</td>'; }).join('');
   var nowYm=new Date().getFullYear()+'-'+('0'+(new Date().getMonth()+1)).slice(-2);
-  var clientArg=escJsAttr(activeProfileName);
+  var clientArg=escJsAttr(_curRef());
   var posted=ca.posted||{};
   var monthRows=_carrierAuthMonths(ca).map(function(m){
     var pv=posted[m.ym], cur=m.ym===nowYm;
@@ -2229,8 +2230,8 @@ function _caEditTotals(){
   el.textContent='Per week: '+wk+' units · '+_caHoursLabel(wk,_caUnitMinutes(ca))+(rate!=null?' · '+_caMoney(_caAmount(wk,rate)):'');
 }
 function saveCarrierAuthPane(){
-  var forClient=activeProfileName; if(!forClient)return;
-  var p=getProfiles(); var rec=p[forClient]; if(!rec)return;
+  var forClient=_curRef(); if(!forClient)return;
+  var rec=_recOf(forClient); if(!rec)return;
   var ca=_caReadEditForm();
   if(ca.week.some(function(u){return !(u>=0)||Math.floor(u)!==u;})){showAlert('Units per day must be whole numbers (0 or more).');return;}
   if(!_caWeekUnits(ca)){showAlert('Enter the units for at least one day.');return;}
@@ -2241,15 +2242,15 @@ function saveCarrierAuthPane(){
   if(!(um>0)){showAlert('Minutes per unit must be more than 0.');return;}
   if(ca.rate!==''&&_caRate(ca)==null){showAlert('The rate must be a number, like 7.46.');return;}
   rec.carrierAuth=Object.assign({},rec.carrierAuth||{},ca,{unitMinutes:um, updatedAt:new Date().toLocaleString()});
-  saveProfilesLS(p); _caQueueSave(forClient);
+  saveClients(getClients()); _caQueueSave(forClient);
   _syncCarrierAuthEndTask(forClient, rec.carrier, ca.endDate);
-  if(typeof addAuditEntry==='function')addAuditEntry(forClient,'Carrier authorization schedule updated');
-  if(forClient===activeProfileName)renderAuthPane(false);
+  if(typeof addAuditEntry==='function')_auditClientRef(forClient,'Carrier authorization schedule updated');
+  if(_isCurClient(forClient))renderAuthPane(false);
   if(typeof showToast==='function')showToast('✓ Authorization saved');
 }
 function _carrierPostedChange(clientName, ym, units, v){
-  var p=getProfiles(); var rec=p[clientName];
-  if(!rec||!rec.carrierAuth){ showAlert('“'+(clientName||'That client')+'” is no longer available, so the posted units were NOT saved.'); return; }
+  var rec=_recOf(clientName);
+  if(!rec||!rec.carrierAuth){ showAlert('“'+(_nameOfRef(clientName)||'That client')+'” is no longer available, so the posted units were NOT saved.'); return; }
   v=String(v==null?'':v).trim();
   var posted=Object.assign({},rec.carrierAuth.posted||{});
   if(v===''){ delete posted[ym]; }
@@ -2259,34 +2260,35 @@ function _carrierPostedChange(clientName, ym, units, v){
     posted[ym]=n;
   }
   rec.carrierAuth=Object.assign({},rec.carrierAuth,{posted:posted});
-  saveProfilesLS(p); _caQueueSave(clientName);
+  saveClients(getClients()); _caQueueSave(clientName);
   var cell=document.getElementById('ca-diff-'+ym);
-  if(cell&&clientName===activeProfileName)cell.innerHTML=_caDiffHtml(units,posted[ym]);
+  if(cell&&_isCurClient(clientName))cell.innerHTML=_caDiffHtml(units,posted[ym]);
 }
 function _clearCarrierAuth(){
-  var forClient=activeProfileName; if(!forClient)return;
-  showConfirm('Remove the authorization schedule from '+forClient+'? Posted units recorded here are removed too.',function(){
-    var p=getProfiles(); var rec=p[forClient];
-    if(!rec){ showAlert('“'+forClient+'” is no longer available — nothing was removed.'); return; }
-    rec.carrierAuth=null; saveProfilesLS(p); _caQueueSave(forClient);
-    if(typeof addAuditEntry==='function')addAuditEntry(forClient,'Carrier authorization removed');
-    if(forClient===activeProfileName)renderAuthPane(false);
+  var forClient=_curRef(), shown=activeProfileName; if(!forClient)return;
+  showConfirm('Remove the authorization schedule from '+shown+'? Posted units recorded here are removed too.',function(){
+    var rec=_recOf(forClient);
+    if(!rec){ showAlert('“'+shown+'” is no longer available — nothing was removed.'); return; }
+    rec.carrierAuth=null; saveClients(getClients()); _caQueueSave(forClient);
+    if(typeof addAuditEntry==='function')_auditClientRef(forClient,'Carrier authorization removed');
+    if(_isCurClient(forClient))renderAuthPane(false);
   },{title:'Remove Authorization',okText:'Remove'});
 }
 // One open "authorization ends" task per client, due 30 days before the end so there's time to renew.
-function _syncCarrierAuthEndTask(clientName, carrier, endYmd){
+function _syncCarrierAuthEndTask(clientRef, carrier, endYmd){
+  var clientName=_nameOfRef(clientRef);
   var end=_caYmdToUTC(endYmd); if(!end)return;
   var due=new Date(end.getTime()); due.setUTCDate(due.getUTCDate()-30);
   var text='Carrier authorization ends '+_caYmdToMdy(endYmd)+(carrier?' ('+carrier+')':'')+' — get it renewed';
   var todos=getTodos();
-  var existing=_findRenewalTask(todos,'carrier',clientName,true);
+  var existing=_findRenewalTask(todos,'carrier',clientRef,true);
   if(existing){
     var keyed=existing._keyed; delete existing._keyed;
     if(!keyed && existing.text===text && existing.due===_caUTCToYmd(due))return;
     existing.due=_caUTCToYmd(due); existing.text=text; saveTodos(todos);
     if(typeof saveTaskAPI==='function')saveTaskAPI(existing);
   } else {
-    var k=_renewKeys('carrier',clientName);
+    var k=_renewKeys('carrier',clientRef);
     var nt={id:todoId(),text:text,client:clientName,due:_caUTCToYmd(due),note:'Auto-added from the carrier authorization schedule.',done:false,
       category:'authorization',recordType:'client',recordId:k.cid,sourceKey:k.key,created:new Date().toLocaleString()};
     todos.unshift(nt); saveTodos(todos);
@@ -2297,8 +2299,8 @@ function _syncCarrierAuthEndTask(clientName, carrier, endYmd){
 function saveClientInfo(){
   if(!activeProfileName)return;
   if(!ffCheck('ei-'))return;
-  var p=getProfiles();
-  var rec=p[activeProfileName];
+  // The open client by key: the record on screen, whatever its name is now.
+  var ref=_curRef(), rec=curClient(); if(!rec)return;
   if(((document.getElementById('ei-status')||{}).value||'')==='active' && !((document.getElementById('ei-start-date')||{}).value||'').trim()){showAlert('Service Start Date is required when the status is Active.');return;}
   // Require a DHS-1210 only when TURNING a client active, so existing active clients stay editable
   // without importing an authorization first.
@@ -2316,8 +2318,9 @@ function saveClientInfo(){
   var _nameTouched=['ei-first','ei-middle','ei-last'].some(function(id){return _touched(document.getElementById(id));});
   if(!_nameTouched){ newName=activeProfileName; first=rec.firstName||first; middle=rec.middleName||''; last=rec.lastName||last; }
   // Clients are keyed by name here, so renaming onto a name in use would replace the other client.
-  var _taken=newName!==activeProfileName && Object.keys(p).find(function(k){
-    return k!==activeProfileName && k.trim().toLowerCase()===newName.trim().toLowerCase();});
+  var _all=getClients(), _taken=null;
+  if(newName!==activeProfileName) Object.keys(_all).some(function(k){
+    var n=clientNameOf(k); if(_all[k]!==rec&&n&&n.trim().toLowerCase()===newName.trim().toLowerCase()){ _taken=n; return true; } return false; });
   if(_taken){
     showAlert('Another client is already named “'+_taken+'”. Two clients can’t share a name yet, so nothing was saved.\n\n'+
       'Add a middle initial or a suffix to the name, then save again.',{title:'Name already in use'});
@@ -2356,22 +2359,22 @@ function saveClientInfo(){
   var statusEl=document.getElementById('ei-status');if(statusEl&&_touched(statusEl))rec.clientStatus=statusEl.value;
   // (Authorization lives in its own tab now — see renderAuthPane/saveAuthPane.)
   if(newName!==activeProfileName){
-    p[newName]=rec;delete p[activeProfileName];
+    // The record keeps its key; only its name changes.
+    rec._name=newName;
     // lhca_id_map is keyed by client NAME and is how syncNewInvoices finds the client's db id.
     // Leaving it under the old name made every later invoice save silently no-op (no dbId → early return).
-    try{ var _m=getIdMap(); if(_m[activeProfileName]!==undefined){ _m[newName]=_m[activeProfileName]; delete _m[activeProfileName]; _store.setItem('lhca_id_map',JSON.stringify(_m)); } }catch(e){}
-    // Tasks are keyed by client NAME too. Left behind, they no longer appear on the client's
-    // Overview and the next task edit writes the link away entirely.
+    try{ var _m=getIdMap(); if(_m[activeProfileName]!==undefined&&(!rec._dbId||String(_m[activeProfileName])===String(rec._dbId))){ _m[newName]=_m[activeProfileName]; delete _m[activeProfileName]; _store.setItem('lhca_id_map',JSON.stringify(_m)); } }catch(e){}
+    // Tasks show the client's name. Only this client's tasks are renamed (by id), not a namesake's.
     try{
       var _td=getTodos(), _tdMoved=0;
-      _td.forEach(function(t){ if(t&&t.client===activeProfileName){ t.client=newName; _tdMoved++; } });
+      _td.forEach(function(t){ if(t&&t.client===activeProfileName&&_taskIsFor(t,ref)){ t.client=newName; _tdMoved++; } });
       // Tasks linked by id follow the rename on every browser; only unlinked ones need the server's name changed.
       if(_tdMoved){ saveTodos(_td); _td.forEach(function(t){ if(t&&t.client===newName&&!(t.recordType==='client'&&t.recordId)&&typeof saveTaskAPI==='function')saveTaskAPI(t); }); }
     }catch(e){}
     // Audit rows carry the client's id, so one entry covers it. Without an id, link the two names from
     // both sides so either record leads to the other.
     try{
-      var _rnId=_clientIdFor(newName);
+      var _rnId=_clientIdFor(ref);
       if(_rnId) addAuditEntry(newName,'Client renamed from "'+activeProfileName+'" to "'+newName+'"',_rnId);
       else{
         addAuditEntry(activeProfileName,'Client renamed to "'+newName+'" — earlier entries stay under this name');
@@ -2383,10 +2386,11 @@ function saveClientInfo(){
 
     activeProfileName=newName;
   }
-  saveProfilesLS(p);saveProfileSP(activeProfileName,p[activeProfileName]);
+  saveClients(getClients()); delete rec._name;
+  saveProfileSP(activeProfileName,rec);
   unsavedChanges=false;
   logActivity('edit','Profile updated for '+activeProfileName);
-  addAuditEntry(activeProfileName,'Profile information updated');
+  _auditClientRef(_curRef(),'Profile information updated');
   var displayName=activeProfileName+(rec.nickname?' ('+rec.nickname+')':'');
   document.getElementById('detailName').textContent=displayName;
   var st=rec.clientStatus||'active';
@@ -2398,59 +2402,67 @@ function saveClientInfo(){
 function clientHasInvoiceHistory(prof){
   return ((prof&&prof.invoices)||[]).some(function(i){return i&&(i.status==='submitted'||i.status==='paid');});
 }
-function offerArchiveClient(name){
+function offerArchiveClient(ref){
+  var name=_nameOfRef(ref);
   showConfirm('“'+name+'” has invoices that were sent or paid, so the client can’t be deleted. Billing records are kept.\n\n'+
     'Archive the client instead? Archived clients are hidden from the client list and never billed. To bring one back, '+
     'choose Archived in the status filter and change the client’s status.',
-    function(){archiveClient(name);},{title:'Archive instead of delete',okText:'Archive client'});
+    function(){archiveClient(ref);},{title:'Archive instead of delete',okText:'Archive client'});
 }
-function archiveClient(name){
-  var p=getProfiles(); if(!p[name])return;
-  var before=p[name].clientStatus||'active';
-  p[name].clientStatus='archived';
-  saveProfilesLS(p);
-  Promise.resolve(saveProfileSP(name,p[name],true)).then(function(){
-    addAuditEntry(name,'CLIENT ARCHIVED by '+currentUserEmail());
+function archiveClient(ref){
+  var rec=_recOf(ref); if(!rec)return;
+  ref=rec._key||ref;
+  var name=_nameOfRef(ref), before=rec.clientStatus||'active';
+  rec.clientStatus='archived';
+  Promise.resolve(_saveClientRef(ref,true)).then(function(){
+    _auditClientRef(ref,'CLIENT ARCHIVED by '+currentUserEmail());
     logActivity('status','Client archived: '+name);
     showToast('✓ '+name+' archived');
-    if(activeProfileName===name){activeProfileName=null;navHome();}
+    if(_isCurClient(ref)){activeProfileName=null;_activeKey=null;navHome();}
     updateStats();renderSidebarClients();if(typeof renderClientTable==='function')renderClientTable();
   },function(e){
-    var q=getProfiles(); if(q[name]){q[name].clientStatus=before;saveProfilesLS(q);}
+    var q=_recOf(ref); if(q){q.clientStatus=before;saveClients(getClients());}
     showAlert('“'+name+'” was not archived: '+((e&&e.message)||'the server did not answer')+'.',{title:'Not archived',danger:true});
   });
 }
 // Removes what the browser keeps for a client, after the server confirmed the delete.
-function _forgetDeletedClient(name){
+function _forgetDeletedClient(ref){
+  var name=_nameOfRef(ref), key=_recOf(ref)&&_recOf(ref)._key;
   try{_store.removeItem('lhca_draft_'+name);}catch(e){}
   // Tasks are name-keyed too. Left pointing at a deleted client they vanish from every view and
   // are silently adopted by the next client created with that name — detach them instead.
   try{
     var _td=getTodos(), _n=0;
     var _gone={};
-    _td.forEach(function(t){ if(_taskIsFor(t,name)){ t.client=''; t.recordType=''; t.recordId=''; _gone[t.id]=1; _n++; } });
+    _td.forEach(function(t){ if(_taskIsFor(t,ref)){ t.client=''; t.recordType=''; t.recordId=''; _gone[t.id]=1; _n++; } });
     if(_n){ saveTodos(_td); _td.forEach(function(t){ if(t&&_gone[t.id]&&typeof saveTaskAPI==='function')saveTaskAPI(t); }); }
   }catch(e){}
   // After the tasks: they are matched by this client's id, which needs the record still there.
-  var p=getProfiles(); delete p[name];   // saveProfilesLS also drops the client's memory-only SSN
-  saveProfilesLS(p);
+  // By key, so a namesake stays. Saving also drops the client's memory-only SSN.
+  if(key){ var c=getClients(); delete c[key]; saveClients(c); }
+  else { var p=getProfiles(); delete p[name]; saveProfilesLS(p); }
 }
 function deleteClient(){
   if(!activeProfileName)return;
-  var name=activeProfileName;
-  if(clientHasInvoiceHistory(getProfiles()[name])){offerArchiveClient(name);return;}
+  // Held by key while the dialog is open, so a rename meanwhile can't turn this into someone else.
+  var ref=_curRef(), name=activeProfileName;
+  if(clientHasInvoiceHistory(curClient())){offerArchiveClient(ref);return;}
   showConfirm('Delete "'+name+'" and all their data? Draft invoices are deleted too. This cannot be undone.',async function(){
-    var r=await deleteClientOnServer(name);
+    if(!_recOf(ref)){ showAlert('“'+name+'” is no longer in the list, so nothing was deleted.',{title:'Not deleted'}); return; }
+    name=_nameOfRef(ref);
+    var _id=_clientIdFor(ref);
+    var r=await deleteClientOnServer(ref);
     if(r.stale)return;
     if(!r.ok){
-      if(r.conflict&&r.data&&r.data.hasInvoiceHistory){offerArchiveClient(name);return;}
+      if(r.conflict&&r.data&&r.data.hasInvoiceHistory){offerArchiveClient(ref);return;}
       showAlert('“'+name+'” was not deleted: '+(r.error||'the server did not answer')+'.',{title:'Not deleted',danger:true});
       return;
     }
     aiTrack('ClientDeleted',{client:name});
-    addAuditEntry(name,'CLIENT RECORD DELETED by '+currentUserEmail());   // durable record — aiTrack is scrubbed telemetry, not an audit trail
-    _forgetDeletedClient(name);
-    if(activeProfileName===name)activeProfileName=null;
+    addAuditEntry(name,'CLIENT RECORD DELETED by '+currentUserEmail(),_id||undefined);   // durable record — aiTrack is scrubbed telemetry, not an audit trail
+    var _wasOpen=_isCurClient(ref);
+    _forgetDeletedClient(ref);
+    if(_wasOpen){activeProfileName=null;_activeKey=null;}
     logActivity('delete','Client deleted: '+name);navHome();
   },{title:'Delete Client',okText:'Delete'});
 }
@@ -2647,7 +2659,7 @@ function getClientNotesMap(){try{return JSON.parse(_store.getItem('lhca_client_n
 function saveClientNotesMap(m){_store.setItem('lhca_client_notes',JSON.stringify(m));}
 function _getNoteDrafts(){try{return JSON.parse(_store.getItem('lhca_note_drafts')||'{}');}catch(e){return {};}}
 function _saveNoteDrafts(d){_store.setItem('lhca_note_drafts',JSON.stringify(d));}
-function _noteDraftKey(name){ var id=_clientIdFor(name); return id?String(id):'n:'+name; }
+function _noteDraftKey(name){ var id=_clientIdFor(name); return id?String(id):'n:'+_nameOfRef(name); }
 function _hasNoteDraft(){ var d=_getNoteDrafts(); return Object.keys(d).some(function(k){ return d[k]&&(d[k].text||'').trim(); }); }
 function _notesFor(name){ var id=_clientIdFor(name); return id?(getClientNotesMap()[String(id)]||[]):[]; }
 function loadClientNotesAPI(){
@@ -2670,7 +2682,7 @@ function loadClientNotesAPI(){
 }
 function renderNotesList(){
   var box=document.getElementById('clientNotesList'); if(!box||!activeProfileName)return;
-  var notes=_notesFor(activeProfileName);
+  var notes=_notesFor(_curRef());
   if(!notes.length){ box.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:4px 0;">No notes yet.</div>'; return; }
   box.innerHTML=notes.map(function(n){
     var who=n.source==='legacy'?'Earlier notes (before dated entries)':(n.author||'');
@@ -2715,7 +2727,7 @@ function _restoreClientNotes(cid, rec){
 var _noteAdding=false;
 function addClientNote(){
   if(_noteAdding)return Promise.resolve();
-  var name=activeProfileName, ta=document.getElementById('clientNotesArea');
+  var name=_curRef(), ta=document.getElementById('clientNotesArea');
   if(!name||!ta)return Promise.resolve();
   var text=ta.value.trim(); if(!text)return Promise.resolve();
   var cid=_clientIdFor(name);
@@ -2737,7 +2749,7 @@ function addClientNote(){
       var all2=_getNoteDrafts();
       if(all2[dk]&&(all2[dk].text||'').trim()===text) delete all2[dk];
       _saveNoteDrafts(all2);
-      if(activeProfileName===name){ var t2=document.getElementById('clientNotesArea'); if(t2&&t2.value.trim()===text)t2.value=''; renderNotesList(); _flashSaved('notesSavedFlash'); }
+      if(_isCurClient(name)){ var t2=document.getElementById('clientNotesArea'); if(t2&&t2.value.trim()===text)t2.value=''; renderNotesList(); _flashSaved('notesSavedFlash'); }
     })
     .catch(function(e){
       if(typeof _showSaveStatus==='function')_showSaveStatus('failed','Note not added ('+((e&&e.message)||'no answer')+'). It is still in the box: press Add note to try again.');
@@ -2747,13 +2759,13 @@ function addClientNote(){
 function _flashSaved(id){ var f=document.getElementById(id); if(!f)return; f.textContent='· Saved ✓'; f.style.color='#166534'; f.style.display='inline'; setTimeout(function(){f.style.display='none';},2000); }
 function renderNotesPane(){
   if(!activeProfileName)return;
-  var prof=getProfiles()[activeProfileName],ta=document.getElementById('clientNotesArea');
+  var ref=_curRef(), prof=curClient(),ta=document.getElementById('clientNotesArea');
   // The box is a draft until Add note; it is kept per client, so switching clients doesn't lose it.
-  var d=_getNoteDrafts()[_noteDraftKey(activeProfileName)]||{};
+  var d=_getNoteDrafts()[_noteDraftKey(ref)]||{};
   ta.value=d.text||'';
   if(ta._nl)ta.removeEventListener('input',ta._nl);
   ta._nl=function(){
-    var k=_noteDraftKey(activeProfileName), all=_getNoteDrafts(), cur=all[k]||{};
+    var k=_noteDraftKey(ref), all=_getNoteDrafts(), cur=all[k]||{};
     cur.text=ta.value; if(!ta.value.trim())delete all[k]; else all[k]=cur;
     _saveNoteDrafts(all);
   };
@@ -2770,12 +2782,12 @@ function renderNotesPane(){
   });
   c.querySelectorAll('input[data-idx]').forEach(function(inp){
     inp.addEventListener('change',function(){
-      var p2=getProfiles(),i=parseInt(inp.dataset.idx);
-      if(p2[activeProfileName]&&p2[activeProfileName].invoices[i]){
-        p2[activeProfileName].invoices[i].invoiceNote=inp.value;
-        saveProfilesLS(p2);
+      var r2=_recOf(ref),i=parseInt(inp.dataset.idx);
+      if(r2&&r2.invoices&&r2.invoices[i]){
+        r2.invoices[i].invoiceNote=inp.value;
+        saveClients(getClients());
         // D8: surface a failure toast instead of silently saving to LS only.
-        var doSave=function(){return surfaceSaveFailure(saveProfileSP(activeProfileName,p2[activeProfileName],true),'Invoice note',doSave);};
+        var doSave=function(){var r3=_recOf(ref);return surfaceSaveFailure(r3?saveProfileSP(_nameOfRef(ref),r3,true):Promise.resolve(),'Invoice note',doSave);};
         doSave();
       }
     });
@@ -3092,8 +3104,8 @@ function showDhsReview(file,res){
   var ex=document.getElementById('dhsReviewModal'); if(ex)ex.remove();
   // Capture the client this review is for: a background sync or a click elsewhere can change
   // activeProfileName while the modal is open.
-  var targetName=activeProfileName;
-  var prof=getProfiles()[targetName]||{};
+  var targetName=_curRef();
+  var prof=_recOf(targetName)||{};
   var cws=getCaseworkers();
   var match=_dhsMatchCaseworker(res, cws);
   var hasCw=!!prof.caseworkerId;
@@ -3176,7 +3188,7 @@ function showDhsReview(file,res){
     '</div>'+
     '<div class="modal-row" style="justify-content:flex-end;gap:8px;margin-top:14px;">'+
       '<button class="btn btn-secondary" onclick="document.getElementById(\'dhsReviewModal\').remove()">Cancel</button>'+
-      '<button class="btn btn-primary" id="dhs-confirm-btn">Save to '+esc(targetName)+'</button>'+
+      '<button class="btn btn-primary" id="dhs-confirm-btn">Save to '+esc(_nameOfRef(targetName))+'</button>'+
     '</div>'+
   '</div>';
   document.body.appendChild(ov);
@@ -3194,9 +3206,9 @@ function showDhsReview(file,res){
 
 function _applyDhsImport(file,res,opts){
   // Apply to the client captured when the review opened — never to whatever is active NOW.
-  var name=(opts&&opts.target)||activeProfileName;
-  var p=getProfiles(); var prof=name?p[name]:null;
-  if(!prof){ showAlert('“'+(name||'That client')+'” is no longer available, so the authorization was NOT saved. Re-open the client and import the form again.'); return; }
+  var ref=(opts&&opts.target)||_curRef();
+  var prof=_recOf(ref), name=_nameOfRef(ref);
+  if(!prof){ showAlert('That client is no longer available, so the authorization was NOT saved. Re-open the client and import the form again.'); return; }
   prof.authorization={
     hours:res.hours!=null?res.hours:null, minutes:res.minutes!=null?res.minutes:null,
     effectiveDate:res.effectiveDate||'', reassessDate:res.reassessDate||'',
@@ -3234,8 +3246,8 @@ function _applyDhsImport(file,res,opts){
     var sd=opts.startDate||_firstOfEffectiveMonth(res.effectiveDate);
     if(sd){ prof.clientStatus='active'; prof.startDate=sd; }
   }
-  saveProfilesLS(p); saveProfileSP(name,prof);
-  if(typeof _syncReassessTask==='function') _syncReassessTask(name, prof.authorization.reassessDate);
+  saveClients(getClients()); saveProfileSP(name,prof);
+  if(typeof _syncReassessTask==='function') _syncReassessTask(ref, prof.authorization.reassessDate);
   if(typeof renderSidebarClients==='function') renderSidebarClients(); // reflect a newly-active client in the sidebar
   // File the PDF into Documents (Authorization category) — best effort; needs a saved client.
   // Use the TARGET client's own db id (getHcClientId() reads the active client, which may have moved on).
@@ -3249,7 +3261,7 @@ function _applyDhsImport(file,res,opts){
     // The toast must reflect what actually happened — never claim "PDF filed" before the POST resolves.
     showToast('✓ Authorization saved for '+name+' — filing PDF…');
     fetch(API_BASE+'/documents',{method:'POST',headers:authUploadHeaders(),body:fd})
-      .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); _uploadIdDone(_uk); if(name===activeProfileName&&document.getElementById('hcDocList'))loadHcDocs(cid); showToast('✓ Authorization PDF filed for '+name); })
+      .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); _uploadIdDone(_uk); if(_isCurClient(ref)&&document.getElementById('hcDocList'))loadHcDocs(cid); showToast('✓ Authorization PDF filed for '+name); })
       .catch(function(e){ console.error('DHS PDF upload failed',e);
         showAlert('The authorization was saved, but the PDF could not be filed ('+((e&&e.message)||'connection error')+'). Your data is safe — re-upload the PDF from the Documents tab'+(/\b401\b/.test(String((e&&e.message)||''))?' after signing in again.':'.')); });
   } else {
@@ -3257,7 +3269,7 @@ function _applyDhsImport(file,res,opts){
   }
   // Repaint only if the imported client is still the one on screen (the panes render the ACTIVE
   // client — repainting them for a different client would show its data under the wrong header).
-  if(name===activeProfileName){
+  if(_isCurClient(ref)){
     if(typeof renderOverviewPane==='function')renderOverviewPane();
     // If the Authorization tab is the one on screen, refresh it to show the imported data.
     var ap=document.getElementById('dpane-auth');
@@ -3338,7 +3350,7 @@ function _taskSheetFreqGroups(tasks){
 }
 function exportCaregiverTaskSheet(){
   if(!activeProfileName){showAlert('Open a client first.');return;}
-  var prof=getProfiles()[activeProfileName]||{};
+  var prof=curClient()||{};
   var a=prof.authorization;
   if(!a || !a.tasks || !a.tasks.length){showAlert('No authorized tasks to export. Import a DHS-1210 / MDHHS-6064 first.');return;}
 
@@ -3487,7 +3499,7 @@ function _escHtml(s){s=(s==null?'':String(s));return s.replace(/[&<>"']/g,functi
 // when allowed, otherwise downloads it. Uses html2canvas (already loaded for invoice PDFs).
 async function shareCaregiverTaskImage(){
   if(!activeProfileName){showAlert('Open a client first.');return;}
-  var prof=getProfiles()[activeProfileName]||{};
+  var prof=curClient()||{};
   var a=prof.authorization;
   if(!a||!a.tasks||!a.tasks.length){showAlert('No authorized tasks to export. Import a DHS-1210 / MDHHS-6064 first.');return;}
   if(typeof html2canvas!=='function'){showAlert('The image tool is still loading — give it a second and try again.');return;}
@@ -3595,7 +3607,7 @@ function renderDocsPane(){
   var c=document.getElementById('docsContent');c.innerHTML='';
   if(!activeProfileName)return;
   var clientId=getHcClientId();
-  var _dprof=getProfiles()[activeProfileName]||{};
+  var _dprof=curClient()||{};
   c.innerHTML=
     (isCarrierClient(_dprof)?'':   // no DHS-1210 import prompt for managed-care clients
     '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;background:#FDFDEF;border:1px solid #FDFDEF;border-radius:8px;padding:10px 14px;margin-bottom:12px;flex-wrap:wrap;">'+
@@ -3728,7 +3740,7 @@ function _docEmailGate(d, who, onOk){
 function emailDocToCaregiver(index){
   var ctx=_docEditCtx; if(!ctx||ctx.clientType!=='homecare')return;
   var d=ctx.docs[index]; if(!d)return;
-  var prof=getProfiles()[activeProfileName]||{};
+  var prof=curClient()||{};
   var clientName=prof.clientName||activeProfileName||'the client';
   var cgs=getCaregivers(); var cg=(prof.caregiverId&&cgs[prof.caregiverId])?cgs[prof.caregiverId]:null;
   var cgEmail=cg?(cg.email||''):'';
@@ -3758,7 +3770,7 @@ function emailDocToCaregiver(index){
 function emailDocToCaseworker(index){
   var ctx=_docEditCtx; if(!ctx||ctx.clientType!=='homecare')return;
   var d=ctx.docs[index]; if(!d)return;
-  var prof=getProfiles()[activeProfileName]||{};
+  var prof=curClient()||{};
   var clientName=prof.clientName||activeProfileName||'the client';
   var cws=getCaseworkers();
   var cw=(prof.caseworkerId?cws.find(function(c){return c.id===prof.caseworkerId;}):null) ||
@@ -3793,6 +3805,8 @@ function emailDocToCaseworker(index){
 function _openDocEmailModal(d, to, subject, body, opts){
   opts=opts||{};
   var _auditClient=opts.auditClient||activeProfileName;
+  // The open client's id, taken now: the send is logged against this person even if renamed meanwhile.
+  var _auditCid=opts.auditClient?null:_clientIdFor(_curRef());
   var _lbl=d?(d.displayName||d.name||'document'):'email';
   var ov=document.createElement('div');ov.className='modal-overlay open';
   ov.innerHTML='<div class="modal-box" style="max-width:520px;">'+
@@ -3826,7 +3840,7 @@ function _openDocEmailModal(d, to, subject, body, opts){
       return sendMailWithPDF(toV,subjV,bodyHtml,atts);
     }).then(function(){
       if(typeof showToast==='function')showToast('✓ Emailed '+_lbl+' to '+toV,3500);
-      if(typeof addAuditEntry==='function')addAuditEntry(_auditClient,'Emailed “'+_lbl+'” to '+toV);
+      if(typeof addAuditEntry==='function')addAuditEntry(_auditClient,'Emailed “'+_lbl+'” to '+toV,_auditCid||undefined);
       // Keys the _aiScrub scrubber recognizes: telemetry records that a document was emailed, never WHO or
       // WHICH.
       if(typeof aiTrack==='function')aiTrack('DocEmailedToCaregiver',{recipient:toV,docName:_lbl});
@@ -3891,7 +3905,7 @@ var _CARD_FIELD_INPUT={dob:'ei-dob',driversLicense:'ei-dl',street:'ei-street',ci
 function extractCardFields(index){
   var ctx=_docEditCtx; if(!ctx||ctx.clientType!=='homecare')return;
   var d=ctx.docs[index]; if(!d)return;
-  var targetName=activeProfileName;   // capture now — OCR is async and the active client can change
+  var targetName=_curRef();   // capture now (by key) — OCR is async and the active client can change
   var type=_CARD_TYPE[_catKey(d.category)];
   if(!type){showAlert('This document type can’t be auto-read.');return;}
   if(typeof spToken==='undefined'||!spToken){showAlert('Sign in first (Settings) to read a card.');return;}
@@ -3917,8 +3931,8 @@ function _cardNorm(field,v){
 }
 function _showCardReview(fields,conf,targetName){
   conf=conf||{};
-  targetName=targetName||activeProfileName;
-  var prof=getProfiles()[targetName]||{};
+  targetName=targetName||_curRef();
+  var prof=_recOf(targetName)||{};
   var rows=[];
   Object.keys(fields).forEach(function(k){
     if(!_CARD_FIELD_LABEL[k])return;                      // only known, applyable fields (skips name)
@@ -3964,18 +3978,18 @@ function _showCardReview(fields,conf,targetName){
 function _applyCardFields(apply,targetName){
   // Write to the client the review was opened for (captured at extract time), not to whatever is
   // active now — a background sync can change activeProfileName while the OCR/review is on screen.
-  var name=targetName||activeProfileName;
-  var p=getProfiles(); var prof=name?p[name]:null;
-  if(!prof){showAlert('“'+(name||'That client')+'” is no longer available — nothing was applied.');return;}
-  var sameClient=(name===activeProfileName);
+  var ref=targetName||_curRef();
+  var prof=_recOf(ref), name=_nameOfRef(ref);
+  if(!prof){showAlert('That client is no longer available — nothing was applied.');return;}
+  var sameClient=_isCurClient(ref);
   Object.keys(apply).forEach(function(k){
     prof[k]=apply[k];
     var inputId=_CARD_FIELD_INPUT[k]; var el=sameClient&&inputId&&document.getElementById(inputId);
     if(el)el.value=apply[k];                              // reflect in the Profile form if it's open
   });
-  saveProfilesLS(p);
+  saveClients(getClients());
   if(typeof saveProfileSP==='function')saveProfileSP(name,prof);
-  if(typeof addAuditEntry==='function')addAuditEntry(name,'Applied card details: '+Object.keys(apply).map(function(k){return _CARD_FIELD_LABEL[k]||k;}).join(', '));
+  if(typeof addAuditEntry==='function')_auditClientRef(ref,'Applied card details: '+Object.keys(apply).map(function(k){return _CARD_FIELD_LABEL[k]||k;}).join(', '));
   if(typeof showToast==='function')showToast('✓ Applied '+Object.keys(apply).length+' field(s) from the card',3000);
 }
 function openDocEditModal(index){
@@ -5516,11 +5530,12 @@ function _revealCgSsnField(inp,id){
 }
 // Client SSN: same as the caregiver one. Fetched on focus, shown in the field only; not written to the
 // profile, so opening it never counts as an edit.
+// ref: the client's key, so the SSN fetched is this person's and never a namesake's.
 function _revealClientSsnField(inp,name){
   if(!inp)return;
   _revealSecret(inp);
   if(inp.value||!name)return;
-  var prof=getProfiles()[name]||{}, id=prof._dbId||getIdMap()[name];
+  var prof=_recOf(name)||{}, id=_clientIdFor(name);
   if(!id||!prof.ssnLast4||inp.dataset.fetching==='1')return;
   inp.dataset.fetching='1';
   var gen=_authGen;
@@ -5561,7 +5576,8 @@ function _maskClientSsn(prof){
 function stillOn(kind, id){
   try{
     var current='';
-    if(kind==='client')          current=activeProfileName||'';
+    if(kind==='client'){         if(_activeKey&&String(id)===_activeKey)return true;
+                                 current=activeProfileName||''; }
     else if(kind==='caregiver'){ var el=document.getElementById('cg-editing-id');
                                  current=(el&&el.value)||activeCgId||''; }
     else if(kind==='caseworker') current=activeCwId||'';
@@ -5961,8 +5977,10 @@ function getAuditLog(){try{return JSON.parse(_store.getItem('lhca_audit')||'[]')
 // A client's database id from its current name, and back.
 function _clientIdFor(name){
   if(!name)return null;
-  var p=getProfiles()[name], id=p&&p._dbId;
-  if(!id){ try{ id=getIdMap()[name]; }catch(e){} }
+  var p=_recOf(name), id=p&&p._dbId;
+  // The name→id map only when that name is one client's: with two, a name says nothing about which.
+  if(!id){ var nm=_nameOfRef(name), c=getClients(), n=0; for(var k in c){ if(clientNameOf(k)===nm)n++; }
+    if(n<=1){ try{ id=getIdMap()[nm]; }catch(e){} } }
   return id?Number(id):null;
 }
 function _clientNameById(id){
@@ -5976,10 +5994,10 @@ function _clientNameById(id){
 function addAuditEntry(clientName,action,opt){
   var who=currentUserEmail();
   var log=getAuditLog();
-  log.unshift({client:clientName,action:action,who:who,ts:new Date().toLocaleString()});
+  var cid=opt==='staff'?null:(typeof opt==='number'?opt:_clientIdFor(clientName));
+  log.unshift({client:clientName,cid:cid||null,action:action,who:who,ts:new Date().toLocaleString()});
   if(log.length>200)log=log.slice(0,200);
   try{_store.setItem('lhca_audit',JSON.stringify(log));}catch(e){}
-  var cid=opt==='staff'?null:(typeof opt==='number'?opt:_clientIdFor(clientName));
   // Persist to the DB. This is the HIPAA §164.312(b) record, so a failure must be visible, including when
   // the token has expired.
   var body={event_type:'audit',client_name:clientName,action:action,who:who};
@@ -6007,12 +6025,15 @@ function _postAuditRecord(body){
 }
 function renderAuditPane(){
   if(!activeProfileName)return;
+  var ref=_curRef();
   var pane=document.getElementById('dpane-audit');pane.innerHTML='';
   if(spToken){
     pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:8px 0;">Loading audit history…</div>';
-    fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:activeProfileName,client_id:_clientIdFor(activeProfileName)||undefined,limit:100})})
+    fetch(API_BASE+'/audit/search',{method:'POST',headers:apiHeaders(),body:JSON.stringify({client:activeProfileName,client_id:_clientIdFor(_curRef())||undefined,limit:100})})
       .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
       .then(function(rows){
+        // Another client opened meanwhile: this history is not theirs.
+        if(!_isCurClient(ref))return;
         pane.innerHTML='';
         if(!rows.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries for this client yet.</div>';return;}
         var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
@@ -6026,14 +6047,16 @@ function renderAuditPane(){
       })
       .catch(function(){
         // Fallback to local cache
-        _renderAuditPaneLocal(pane);
+        if(_isCurClient(ref))_renderAuditPaneLocal(pane);
       });
   } else {
     _renderAuditPaneLocal(pane);
   }
 }
 function _renderAuditPaneLocal(pane){
-  var log=getAuditLog().filter(function(e){return e.client===activeProfileName;});
+  // By id where the entry has one; older entries only by name.
+  var cid=_clientIdFor(_curRef());
+  var log=getAuditLog().filter(function(e){return e.cid!=null&&cid?e.cid===cid:e.client===activeProfileName;});
   if(!log.length){pane.innerHTML='<div style="color:#5B5B5B;font-size:13px;padding:16px 0;">No audit entries for this client yet.</div>';return;}
   var wrap=document.createElement('div');wrap.style.cssText='max-width:600px;';
   log.forEach(function(e){
@@ -6219,7 +6242,7 @@ function addTaskForClient(clientName){
   var ref=_clientRef(clientName);
   showTaskEditModal({
     title:'Add Task',
-    subtitle:'For client: '+clientName,
+    subtitle:'For client: '+(_nameOfRef(clientName)||clientName),
     name:'',
     due:'',
     note:'',
@@ -6367,9 +6390,9 @@ function _taskClientFields(ref){
 // Does task t belong to this client? By id when both have one, else by name.
 function _taskIsFor(t,name){
   if(!t)return false;
-  var r=getProfiles()[name];
+  var r=_recOf(name);
   if(t.recordType==='client'&&t.recordId&&r&&r._dbId)return String(t.recordId)===String(r._dbId);
-  return t.client===name;
+  return t.client===_nameOfRef(name);
 }
 function _taskFieldsFrom(vals){
   return Object.assign({due:vals.due||'',note:vals.note||'',category:vals.category||'',
@@ -6569,13 +6592,14 @@ function sendGraphEmail(){
   var body=document.getElementById('emailBody').value.trim();
   if(!to||!subj||!body){showAlert('Please fill in To, Subject, and Message.');return;}
   var btn=document.getElementById('emailSendBtn');btn.textContent='Sending…';btn.disabled=true;
+  var forRef=_curRef(), forName=activeProfileName;
   var payload={message:{subject:subj,body:{contentType:'Text',content:body},toRecipients:[{emailAddress:{address:to}}]},saveToSentItems:true};
   fetch('https://graph.microsoft.com/v1.0/me/sendMail',{
     method:'POST',headers:{'Authorization':'Bearer '+spToken,'Content-Type':'application/json'},
     body:JSON.stringify(payload)
   }).then(function(r){
     if(r.ok||r.status===202){
-      addAuditEntry(activeProfileName||'—','Email sent to '+to+': '+subj);
+      if(forRef) _auditClientRef(forRef,'Email sent to '+to+': '+subj); else addAuditEntry(forName||'—','Email sent to '+to+': '+subj);
       logActivity('edit','Email sent to '+to);
       document.getElementById('emailComposerModal').classList.remove('open');
       btn.textContent='Send Email';btn.disabled=false;
@@ -6821,13 +6845,47 @@ function saveProfilesLS(p){
 }
 var _activeKey=null;   // store key of the open client; activeProfileName is its current name
 // The open client's record, found by key so a rename can't point it at someone else.
+// The key and the name always change together (navDetail, a store write, a rename). If code set only the
+// name, the key is stale: take the key of that name.
+function _syncActiveKey(){
+  if(_activeKey&&activeProfileName&&clientNameOf(_activeKey)!==activeProfileName){
+    var k=_clientKeyFor(activeProfileName); if(k)_activeKey=k;
+  }
+}
 function curClient(){
   if(!activeProfileName)return null;
-  var v=getProfiles(), p=v[activeProfileName];
-  if(p&&(!_activeKey||p._key===_activeKey))return p;
-  for(var n in v){ if(v[n]&&v[n]._key===_activeKey)return v[n]; }
-  return p||null;
+  _syncActiveKey();
+  // By key from every client: a twin hidden from the name view is still found.
+  if(_activeKey){ var c=getClients(); if(c[_activeKey])return c[_activeKey]; }
+  return getProfiles()[activeProfileName]||null;
 }
+// A client reference is a store key (c25, n…) or, from older callers, a name. These resolve one, so code
+// that holds a key keeps the same person through a rename or a namesake.
+function _recOf(ref){
+  if(ref==null||ref==='')return null;
+  var c=getClients(); if(Object.prototype.hasOwnProperty.call(c,ref))return c[ref];
+  return getProfiles()[ref]||null;
+}
+function _nameOfRef(ref){
+  if(ref==null||ref==='')return null;
+  var c=getClients(); return Object.prototype.hasOwnProperty.call(c,ref)?clientNameOf(ref):ref;
+}
+// The open client, as a reference: its key once it has one.
+function _curRef(){ if(!activeProfileName)return null; _syncActiveKey(); return _activeKey||activeProfileName; }
+// True while `ref` (a key or a name) is the client on screen.
+function _isCurClient(ref){
+  if(ref==null||!activeProfileName)return false;
+  if(_activeKey&&ref===_activeKey)return true;
+  var r=_recOf(ref); return !!r&&r===curClient();
+}
+// Saves one client's record here and on the server, under its current name.
+function _saveClientRef(ref,quiet){
+  var rec=_recOf(ref), name=_nameOfRef(ref); if(!rec)return Promise.resolve();
+  saveClients(getClients());
+  return saveProfileSP(name,rec,quiet);
+}
+// An audit entry for a client, carrying its id so it is found by id, not by the name.
+function _auditClientRef(ref,action){ var id=_clientIdFor(ref); addAuditEntry(_nameOfRef(ref),action,id||undefined); }
 // A client reference that survives a rename: the store key (a name only for a client not stored yet).
 function _clientRef(name){ return (name!=null&&_clientKeyFor(name))||name; }
 // The current name for a _clientRef value; null when that client is gone.
@@ -10566,11 +10624,13 @@ function _askSameRestore(name, rec, cand){
     }
   });
 }
-function deleteClientOnServer(name) {
-  var dbId = getIdMap()[name];
+// ref: the client's key (or, from older callers, its name). The id comes from that record, so a rename
+// or a namesake can't make this delete someone else.
+function deleteClientOnServer(ref) {
+  var dbId = _clientIdFor(ref), name = _nameOfRef(ref);
   if (!dbId) return Promise.resolve({ ok: true, status: 200, data: null });   // never reached the server
   return apiRequest('DELETE', '/homecare-clients/' + encodeURIComponent(dbId)).then(function(r){
-    if (r.ok) { var m = getIdMap(); delete m[name]; _store.setItem('lhca_id_map', JSON.stringify(m)); }
+    if (r.ok) { var m = getIdMap(); if (String(m[name]) === String(dbId)) { delete m[name]; _store.setItem('lhca_id_map', JSON.stringify(m)); } }
     return r;
   });
 }
