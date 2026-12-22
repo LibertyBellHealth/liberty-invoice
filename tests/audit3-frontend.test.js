@@ -175,7 +175,7 @@ test('concurrent client saves do not clobber each other in the id map', async ()
   const p = w.getProfiles();
   await Promise.all([w.saveProfileSP('Alice', p.Alice, true), w.saveProfileSP('Bob', p.Bob, true)]
     .map((x) => Promise.resolve(x).catch(() => {})));
-  const map = JSON.parse(w._store.getItem('lhca_id_map') || '{}');
+  const map = w.getIdMap();   // 7.14: each record's own id; the stored map is retired
   assert.strictEqual(map.Alice, 1001, 'Bob’s resolver used to write back a snapshot without Alice');
   assert.strictEqual(map.Bob, 1002);
 });

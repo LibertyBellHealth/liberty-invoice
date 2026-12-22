@@ -146,7 +146,7 @@ test('choosing "Restore client" re-creates it', async () => {
   await Promise.resolve(w.saveProfileSP('Jane Doe', w.getProfiles()['Jane Doe'], true)).catch(() => {});
   await settle();
   assert.strictEqual(s.creates, 1);
-  assert.strictEqual(JSON.parse(w._store.getItem('lhca_id_map'))['Jane Doe'], 88);
+  assert.strictEqual(w.getIdMap()['Jane Doe'], 88);
 });
 
 test('closing the deleted-client question any other way still ends the save', async () => {

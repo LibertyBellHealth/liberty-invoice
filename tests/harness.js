@@ -59,6 +59,56 @@ function loadApp() {
   window.isInvoiceAdmin = () => true;
   // The monthly send re-reads the server first; suites that test that refresh replace this.
   window._refreshBillingData = async () => true;
+  // Release 7.14 retired the app's name-keyed client view and name→id map. Older suites still set up
+  // and read clients by name, so the harness (never the app) supplies those helpers over the key store.
+  // A name held by two clients shows the first, as the old view did.
+  window.eval(`
+    function getProfiles(){ var c=getClients(), view={}; for(var k in c){ var n=clientNameOf(k); if(!Object.prototype.hasOwnProperty.call(view,n)) view[n]=c[k]; } return view; }
+    function saveProfilesLS(p){
+      _clientCacheOk=null;
+      var old=_readClientStore(), byId={}, byName={}, used={}, out={};
+      for(var k0 in old){ var o=old[k0]; if(!o)continue; if(o._dbId)byId[String(o._dbId)]=k0; byName[o._name||o.clientName||k0]=k0; }
+      for(var name in p){
+        var prof=p[name]; if(!prof||typeof prof!=='object')continue;
+        var key=prof._key;
+        if(!key||used[key]) key=(prof._dbId&&byId[String(prof._dbId)])||null;
+        if(!key||used[key]) key=byName[name]||null;
+        if(!key||used[key]||(old[key]&&old[key]._dbId&&prof._dbId&&String(old[key]._dbId)!==String(prof._dbId))) key=_newClientKey(prof);
+        while(used[key]) key=_newClientKey({});
+        used[key]=1;
+        out[key]=_clientForStore(key,prof,name);
+      }
+      for(var k1 in old){
+        if(out[k1]||!old[k1])continue;
+        var n1=old[k1]._name||old[k1].clientName||k1;
+        if(Object.prototype.hasOwnProperty.call(p,n1)&&p[n1]&&p[n1]._key&&p[n1]._key!==k1) out[k1]=old[k1];
+      }
+      return _writeClients(out);
+    }
+    // The client load's merge, for name-keyed copies: names in, names out.
+    function _mergeProfilesLoad(serverProfiles, localProfiles, renames){
+      var s={}, l={}, ln={}, n, i=0;
+      for(n in serverProfiles){ if(!_rosterHas(serverProfiles,n)||!serverProfiles[n])continue;
+        var sp=serverProfiles[n]; sp._name=n; s[sp._dbId!=null?'c'+sp._dbId:'s'+(i++)]=sp; }
+      for(n in localProfiles){ if(!_rosterHas(localProfiles,n)||!localProfiles[n])continue;
+        var lp=localProfiles[n], lk=lp._key||('l'+(i++)); l[lk]=lp; ln[lk]=n; }
+      // A server copy with no id (never from the real server) pairs with the local copy of that name.
+      var pre={};
+      for(var sk in s){ if(s[sk]._dbId!=null)continue;
+        for(var lk2 in l){ if(ln[lk2]===s[sk]._name){
+          pre[s[sk]._name]=_profileHasUnsyncedChanges(l[lk2])?l[lk2]:s[sk]; delete l[lk2]; break; } }
+        if(pre[s[sk]._name]) delete s[sk]; }
+      var out=_mergeClientsLoad(s,l,renames,ln), res={};
+      for(var pn in pre){ delete pre[pn]._name; res[pn]=pre[pn]; }
+      for(var k in out){ var r=out[k]; var nm2=r._name||r.clientName||k; delete r._name; res[nm2]=r; }
+      for(n in serverProfiles){ if(serverProfiles[n]) delete serverProfiles[n]._name; }
+      return res;
+    }
+    function getIdMap(){ var c=getClients(), m={}; for(var k in c){ if(c[k]&&c[k]._dbId!=null) m[clientNameOf(k)]=c[k]._dbId; } return m; }
+  `);
+  // Older suites clear the read cache under its old name.
+  Object.defineProperty(window, '_profilesCache', { configurable: true,
+    get() { return window._clientCacheOk; }, set(v) { if (v == null) window._clientCacheOk = null; } });
   // Telemetry is defined by index.html in the real page.
   if (typeof window.aiTrack !== 'function') window.aiTrack = () => {};
   _win = window;
@@ -70,7 +120,9 @@ function loadApp() {
 function resetStorage(win) {
   win.localStorage.clear();
   win._store.clear();
-  win._profilesCache = null;
+  win._clientCacheOk = null;
+  // A wiped store is a fresh browser: no client is open.
+  try { win.eval('_activeKey = null;'); } catch (e) {}
   // loadApp() caches ONE window, so module-scope state survives between tests. The SSN overlays are
   // the dangerous ones: a value cached by an earlier test reappears through getProfiles/getCaregivers
   // and can make a later test pass for the wrong reason (this masked two vacuous tests).
