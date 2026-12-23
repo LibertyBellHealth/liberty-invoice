@@ -766,6 +766,7 @@ function navNewClient(){
   var later=document.querySelector('input[name="nc-auth"][value="later"]');if(later)later.checked=true;
   _ensureLangList();
   if(typeof ncProgramToggle==='function')ncProgramToggle();   // re-hide carrier fields until a program is chosen
+  document.querySelectorAll('#page-new-client details').forEach(function(d){d.open=false;});
   _icStep=1;icRender();
   var drop=document.getElementById('nc-worker-drop');if(drop)drop.style.display='none';
   var cgDrop=document.getElementById('nc-caregiver-drop');if(cgDrop)cgDrop.style.display='none';
@@ -1356,6 +1357,8 @@ function _renderClientPresetBar(){
 var bulkSelected={};
 // Sort state for the Clients table — column-header clicks toggle this
 var _clientSort={key:'name',dir:'asc'};
+// The phone sort menu: newest first for invoices, A to Z for the rest.
+function clientSortPick(k){_clientSort={key:k,dir:k==='lastInvoice'?'desc':'asc'};_clientPage=1;renderClientTable();}
 function sortClientBy(key){
   if(_clientSort.key===key)_clientSort.dir=_clientSort.dir==='asc'?'desc':'asc';
   else {_clientSort.key=key;_clientSort.dir='asc';}
@@ -1466,6 +1469,7 @@ function renderClientTable(forceStatus){
     h.classList.remove('sort-asc','sort-desc');
     if(h.dataset.sortkey===_clientSort.key){h.classList.add(_clientSort.dir==='asc'?'sort-asc':'sort-desc');}
   });
+  var sortSel=document.getElementById('clientSortSel'); if(sortSel)sortSel.value=_clientSort.key;
   // Restore user-set column widths on every render (headers rebuild if the page reloads)
   applyClientColWidths();
 
@@ -1510,9 +1514,10 @@ function renderClientTable(forceStatus){
     var prof=profiles[key], name=clientNameOf(key);
     var st=prof.clientStatus||'active';
     var stLabel=st==='inactive'?'In Progress':st.charAt(0).toUpperCase()+st.slice(1);
-    var cgName=prof.caregiverId&&cgs[prof.caregiverId]?cgs[prof.caregiverId].name:'—';
+    var cgName=prof.caregiverId&&cgs[prof.caregiverId]?cgs[prof.caregiverId].name:'Unassigned';
     var cw=prof.caseworkerId?cwById[prof.caseworkerId]:null;
-    var cwName=cw?cw.name:(prof.worker||'—');
+    var cwName=cw?cw.name:(prof.worker||'Unassigned');
+    var telTo=phoneDigits(prof.phone); if(telTo.length!==10)telTo='';
     var county=prof.county||'—';
     var phone=fmtPhone(prof.phone)||'—';
     var invs=prof.invoices||[];
@@ -1521,14 +1526,15 @@ function renderClientTable(forceStatus){
     var tr=document.createElement('tr');
     var hrefCl=buildClientUrl(key);
     tr.innerHTML=
-      '<td style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" '+checked+' onchange="toggleBulkClient(\''+escJsAttr(key)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
-      '<td><a href="'+hrefCl+'" class="link-plain ct-namecell" onclick="return navClick(event,this.getAttribute(\'href\'))"><span class="ct-av" aria-hidden="true">'+esc(_initials(name))+'</span><span class="ct-namebox"><div class="ct-name">'+esc(name)+(prof.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(prof.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(prof.medicaidId||'No Medicaid ID')+' '+_programBadge(prof)+'</div></span></a></td>'+
-      '<td><span class="status-inline st-pill st-'+cssToken(st)+'"><span class="status-dot '+cssToken(st)+'"></span>'+esc(stLabel)+'</span></td>'+
-      '<td style="color:var(--text-muted);font-size:14px;">'+esc(phone)+'</td>'+
-      '<td style="color:var(--text-muted);font-size:14px;">'+esc(cgName)+'</td>'+
-      '<td style="color:var(--text-muted);font-size:14px;">'+esc(cwName)+'</td>'+
-      '<td style="color:var(--text-muted);font-size:14px;">'+esc(county)+'</td>'+
-      '<td style="font-size:14px;color:var(--text-muted);">'+esc(lastInv)+'</td>';
+      '<td class="ct-c-pick" style="width:26px;" onclick="event.stopPropagation()"><input type="checkbox" aria-label="Select '+esc(name)+'" '+checked+' onchange="toggleBulkClient(\''+escJsAttr(key)+'\',this)" style="width:12px;height:12px;cursor:pointer;"></td>'+
+      '<td class="ct-c-name"><a href="'+hrefCl+'" class="link-plain ct-namecell" onclick="return navClick(event,this.getAttribute(\'href\'))"><span class="ct-av" aria-hidden="true">'+esc(_initials(name))+'</span><span class="ct-namebox"><div class="ct-name">'+esc(name)+(prof.nickname?'<span style="font-weight:normal;color:var(--text-subtle);"> ('+esc(prof.nickname)+')</span>':'')+'</div><div class="ct-id">'+esc(prof.medicaidId||'No Medicaid ID')+' '+_programBadge(prof)+'</div></span></a></td>'+
+      '<td class="ct-c-status"><span class="status-inline st-pill st-'+cssToken(st)+'"><span class="status-dot '+cssToken(st)+'"></span>'+esc(stLabel)+'</span></td>'+
+      '<td class="ct-c-phone"'+(telTo?'':' data-l="Phone"')+' style="color:var(--text-muted);font-size:14px;"><span class="ct-tel-text">'+esc(phone)+'</span>'+
+        (telTo?'<a class="ct-tel" href="tel:+1'+esc(telTo)+'" aria-label="Call '+esc(name)+'">Call '+esc(phone)+'</a>':'')+'</td>'+
+      '<td class="ct-c-line" data-l="Caregiver" style="color:var(--text-muted);font-size:14px;">'+esc(cgName)+'</td>'+
+      '<td class="ct-c-line" data-l="Caseworker" style="color:var(--text-muted);font-size:14px;">'+esc(cwName)+'</td>'+
+      '<td class="ct-c-more" style="color:var(--text-muted);font-size:14px;">'+esc(county)+'</td>'+
+      '<td class="ct-c-line" data-l="Last invoice" style="font-size:14px;color:var(--text-muted);">'+esc(lastInv)+'</td>';
     tr.addEventListener('click',function(e){
       if(e.target.closest('a')||e.target.tagName==='BUTTON'||e.target.tagName==='INPUT')return;
       openClient(key);
@@ -1550,7 +1556,15 @@ function toggleBulkClient(name,cb){
   var bar=document.getElementById('ctBulkBar');
   if(bar){bar.classList.toggle('visible',count>0);var lbl=document.getElementById('ctBulkCount');if(lbl)lbl.textContent=count+' selected';}
 }
-function clearBulkSelect(){bulkSelected={};var bar=document.getElementById('ctBulkBar');if(bar)bar.classList.remove('visible');renderClientTable();}
+// Phones: checkboxes stay hidden until Select is pressed; leaving Select drops the selection.
+function toggleClientSelect(on){
+  var w=document.querySelector('.client-table-wrap'), b=document.getElementById('ctSelectBtn'); if(!w)return;
+  on=on===undefined?!w.classList.contains('ct-selecting'):on;
+  w.classList.toggle('ct-selecting',on);
+  if(b){b.textContent=on?'Done':'Select';b.setAttribute('aria-pressed',on);}
+  if(!on&&Object.keys(bulkSelected).length)clearBulkSelect();
+}
+function clearBulkSelect(){bulkSelected={};toggleClientSelect(false);var bar=document.getElementById('ctBulkBar');if(bar)bar.classList.remove('visible');renderClientTable();}
 // F3: run a batch as QUIET saves with ONE summary status, so a mid-batch failure can't be hidden by a
 // later "Saved ✓". On any failure the persistent red toast says how many and which.
 function batchSaveWithSummary(label, thunks){
@@ -4731,10 +4745,10 @@ function icAuthChoice(){
 function _icStepError(n){
   var v=function(id){return ((document.getElementById(id)||{}).value||'').trim();};
   var root=document.querySelector('.ic-step[data-step="'+n+'"]');
-  if(root&&!ffCheck('nc-',root))return 'fix';
+  if(root&&!ffCheck('nc-',root)){root.querySelectorAll('details').forEach(function(d){d.open=true;});ffCheck('nc-',root);return 'fix';}
   if(n===1&&(!v('nc-first')||!v('nc-last')))return 'First Name and Last Name are required.';
   // A name already in use is shown on the Review step and confirmed on Create (Release 7.15), not blocked here.
-  if(n===2&&!v('nc-program'))return 'Please choose a Program — MDHHS (CHAMPS) or Carrier (Managed Care) — for this client.';
+  if(n===1&&!v('nc-program'))return 'Please choose a Program — MDHHS (CHAMPS) or Carrier (Managed Care) — for this client.';
   if(n===3&&v('nc-status')==='active'){
     if(v('nc-program')!=='carrier')return 'A new MDHHS client starts as “In Progress”. Import the DHS-1210 to make them Active.';
     if(!v('nc-start-date'))return 'Service Start Date is required when the status is Active.';
@@ -4759,7 +4773,7 @@ function icRender(){
     var b=li.querySelector('button');if(b){if(k===_icStep)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');}
   });
   var show=function(id,on){var e=document.getElementById(id);if(e)e.style.display=on?'':'none';};
-  show('icBack',_icStep>1);show('icNext',_icStep<5);show('icCreate',_icStep===5);
+  show('icBack',_icStep>1);show('icNext',_icStep<5);show('icCreate',_icStep===5);show('icSkip',_icStep<4);
   if(_icStep===5)icRenderReview();
 }
 // Possible duplicates of a new client: same name, Medicaid ID, phone, or last name + date of birth.
@@ -4809,9 +4823,10 @@ function icRenderReview(){
   var prog=r.program==='carrier'?'Carrier'+(r.carrier?' — '+r.carrier:''):(r.program==='champs'?'MDHHS (CHAMPS)':'');
   var authTxt={import:'Upload DHS-1210 after creating',manual:'Enter by hand after creating',later:'Add later'}[r.auth];
   var html=sec('Client',1,row('Name',[r.firstName,r.middleName,r.lastName].filter(Boolean).join(' ')+(r.nickname?' ('+r.nickname+')':''))+
-      row('Date of birth',r.dob?showDate(r.dob):'')+row('Phone',[r.phone,r.homePhone].filter(Boolean).join(' · '))+
+      row('Program',prog)+(r.program==='carrier'?row('Member #',r.memberId):'')+
+      row('Date of birth',r.dob?showDate(r.dob):'')+row('Phone',[r.phone,r.homePhone].filter(Boolean).join(' · ')))+
+    sec('Details',2,row('Medicaid ID',r.medicaidId)+row('Medicare #',r.medicare)+
       row('Email',r.clientEmail)+row('Preferred language',r.preferredLanguage)+row('Address',addr))+
-    sec('Coverage',2,row('Program',prog)+(r.program==='carrier'?row('Member #',r.memberId):'')+row('Medicaid ID',r.medicaidId)+row('Medicare #',r.medicare))+
     sec('Care team',3,row('Caregiver',r.caregiver)+row('Caseworker',r.caseworker)+row('Service start',r.startDate?showDate(r.startDate):'')+row('Status',clientStatusLabel(r.status)))+
     sec('Authorization',4,row('Plan',authTxt));
   var miss=icOutstanding(r);
@@ -14273,6 +14288,8 @@ function renderBillingPage(fresh){
   body.innerHTML=html;
   var tb=document.getElementById('billTabBody');
   if(_billTab==='generate'){
+    var _rank=function(r){return r.canGen?1:r.inv&&(!r.blocker||(r.inv.status||'draft')!=='draft')?2:0;};   // needs a fix, ready to generate, already made
+    rows=rows.map(function(r,i){return [r,i];}).sort(function(a,b){return _rank(a[0])-_rank(b[0])||a[1]-b[1];}).map(function(x){return x[0];});
     var nGen=rows.filter(function(r){return r.canGen;}).length;
     tb.innerHTML='<div class="bill-bar"><span class="bill-hint">Drafts are built from each client’s authorization. Clients with no authorized hours can’t be generated; fix them on their Authorization tab.</span>'+
         (nGen?'<button class="btn btn-primary btn-sm" onclick="autoGenerateMonthlyInvoices(\''+escJsAttr(period)+'\')">Generate '+nGen+' draft'+(nGen>1?'s':'')+'</button>':'')+'</div>'+
@@ -14282,7 +14299,7 @@ function renderBillingPage(fresh){
           :r.canGen?'<button class="btn btn-primary btn-sm" onclick="billingGenerateOne(\''+escJsAttr(r.key)+'\')">Generate</button>'
           :r.firstMonth?'<button class="btn btn-primary btn-sm" onclick="billingReviewFirstMonth(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')" title="Choose full month or prorated">Review first month</button>'
           :(/hours|^Approval/.test(r.blocker)?'<button class="btn btn-primary btn-sm" onclick="navDetail(\''+escJsAttr(r.key)+'\',\'auth\')">Open authorization</button> ':'')+'<button class="btn btn-secondary btn-sm" onclick="billingOpenInvoice(\''+escJsAttr(r.key)+'\',\''+escJsAttr(period)+'\')">Create manually</button>';
-        return '<tr><td>'+_billClientLink(r.key)+'</td><td>'+esc(auth)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+
+        return '<tr><td>'+_billClientLink(r.key)+'</td><td data-l="Authorized">'+esc(auth)+'</td><td>'+esc(r.cw?r.cw.name:'—')+'</td><td>'+
           (r.inv&&r.inv.status&&r.inv.status!=='draft'?_billNote('Sent'):r.blocker?_billNote(r.blocker,'warn'):r.inv?_billNote('Draft made','ok'):_billNote('Ready to generate','ok'))+'</td><td class="bill-actions bill-left">'+act+'</td></tr>';
       }),'No active MDHHS clients were in service during '+period+'.');
   } else if(_billTab==='review'){

@@ -28,7 +28,7 @@ test('step 1 needs first and last name; jumping ahead still checks it', () => {
   assert.match(w.__alerts[0], /First Name and Last Name/);
   set(w, 'nc-first', 'Rosa'); set(w, 'nc-last', 'Diaz');
   w.icGo(4);
-  assert.strictEqual(shown(w), '2', 'stops at Coverage: Program is required');
+  assert.strictEqual(shown(w), '1', 'stops on the first step: Program is required');
   assert.match(w.__alerts[1], /choose a Program/);
   set(w, 'nc-program', 'champs');
   w.icGo(5);
