@@ -18,7 +18,7 @@ const NEW = { id: 'cw2', name: 'New Worker', email: 'new@example.com', agency: '
 const auth = (h, d) => ({ hours: h, minutes: 0, effectiveDate: d || '05/01/2026', tasks: [{ task: 'Bathing', freq: '7 days per week' }] });
 const inv = (p, d) => ({ billingPeriod: p, status: 'draft', dbId: 1, savedAt: '12/1/2026, 9:00:00 AM', data: Object.assign({
   clientName: 'Pat Doe', medicaidId: '1111', billingPeriod: p, worker: 'Old Worker', billTo: '50-MACOMB', svcHH: '20', svcMM: '00',
-  hourlyRate: '27.00', sigId: 's1' }, d) });
+  hourlyRate: '27.00', sigId: 's1', dateSubmitted: '12/31/2026', sigDate1: '12/31/2026' }, d) });
 const real = {};
 after(() => loadApp().close());
 function app(client, cws) {
@@ -28,6 +28,7 @@ function app(client, cws) {
   s.stub = (n, f) => { if (!(n in real)) real[n] = w[n]; w[n] = f; };
   ['renderOverviewPane', 'updateStats', 'renderSidebarClients', 'renderClientTable', 'revalidate', '_auditClientRef', 'addAuditEntry', 'renderUndoBanner',
     'previewMonthlyInvoices', '_syncReassessTask', 'logActivity', 'showToast', '_auditWithSave', 'renderAuthPane', 'closeMonthlyInvModal'].forEach((n) => s.stub(n, () => {}));
+  s.stub('_blankBoxes', w._realBlankBoxes);
   s.stub('isInvoiceAdmin', () => true); s.stub('getSigs', () => [{ id: 's1', data: 'x' }]);
   s.stub('showAlert', (m) => s.alerts.push(String(m))); s.stub('showConfirm', (m, ok) => { s.asks.push(String(m)); s.ok = ok; });
   s.stub('saveProfileSP', async () => { s.saves++; return {}; });
@@ -94,6 +95,8 @@ test('copying the last invoice, or the month, names the client’s caseworker an
     const { w, s } = app(MOVED); go(w);
     assert.deepStrictEqual(s.form(), ['2222', 'New Worker', 'New Worker', '63-OAKLAND']);
   }
+  const r = app(Object.assign({}, MOVED, { clientName: 'Pat Newname' })); r.w.confirmNewInvoice('copy');
+  assert.deepStrictEqual([r.s.$('clientName').value, r.s.$('clientName2').value], ['Pat Newname', 'Pat Newname']);
   const { w, s } = app(Object.assign({}, MOVED, { medicaidId: '' })); w.confirmNewInvoice('copy');
   assert.strictEqual(s.$('medicaidId').value, '', 'a blank ID never keeps last month’s');
 });
@@ -121,7 +124,25 @@ test('an invoice naming someone other than who it is emailed to is held', () => 
   const { w, s } = app({ caseworkerId: 'cw2', worker: 'New Worker', invoices: [inv(DEC)] });
   assert.match(s.check(DEC), /names “Old Worker”.*emailed to New Worker/);
   assert.strictEqual(w._sendGroups(DEC)[0].clients[0].state, 'blocked');
-  assert.strictEqual(s.check(DEC, { worker: ' new worker ' }), ''); assert.strictEqual(s.check(DEC, { worker: '' }), '');
+  for (const worker of [' new worker ', '']) assert.strictEqual(s.check(DEC, { worker, billTo: '63-OAKLAND' }), '');
+});
+test('a middle initial added to the caseworker holds nothing; another caseworker’s exact name does', () => {
+  const AL = Object.assign({}, OLD, { name: 'Old A Worker' });
+  assert.strictEqual(app({}, [AL]).s.check(DEC), '');
+  assert.match(app({}, [AL, Object.assign({}, NEW, { name: 'Old Worker' })]).s.check(DEC), /names “Old Worker”/);
+});
+test('billed to another caseworker’s office is held, even under the same name; a typed Bill To is not', () => {
+  const twins = [Object.assign({}, OLD, { name: 'Twin' }), Object.assign({}, NEW, { name: 'Twin' })], { s } = app({ caseworkerId: 'cw2', worker: 'Twin' }, twins);
+  assert.match(s.check(DEC, { worker: 'Twin' }), /billed to 50-MACOMB, but Twin is with 63-OAKLAND/);
+  for (const billTo of ['63-oakland', 'MDHHS Oakland County', '']) assert.strictEqual(s.check(DEC, { worker: 'Twin', billTo }), '', billTo);
+});
+test('the Send tab is ready only for a caseworker the send will accept', () => {
+  const twins = [Object.assign({}, OLD, { name: 'Twin' }), Object.assign({}, NEW, { name: 'Twin' })];
+  for (const caseworkerId of ['gone', '']) {
+    const { w } = app({ caseworkerId, worker: 'Twin', invoices: [inv(DEC, { worker: 'Twin' })] }, caseworkerId ? twins.slice(0, 1) : twins), g = w._sendGroups(DEC)[0];
+    assert.deepStrictEqual([g.email, g.clients[0].state], ['', 'blocked']);
+  }
+  assert.strictEqual(app({ caseworkerId: '', worker: 'New  Worker', invoices: [inv(DEC, { worker: '', billTo: '' })] }).w._sendGroups(DEC)[0].clients[0].state, 'ready');
 });
 test('a month before service starts is held; the start month is not', () => {
   const { s } = app({ startDate: '2026-12-15' });
@@ -151,6 +172,11 @@ test('Email Worker refuses a blank Medicaid ID and a month before service, befor
   const s = await email({ startDate: '2026-12-15' }, {}, NOV); assert.match(s.alerts.join(), /service starts/); assert.strictEqual(s.asks.length, 0);
   assert.strictEqual((await email({}, {})).pdfs, 1, 'a good invoice is not stopped');
 });
+test('Email Worker refuses a form with a blank name, Attention or date', async () => {
+  for (const [f, says] of [['clientName', /Client Name/], ['worker', /Attention/], ['dateSubmitted', /Date Submitted/], ['sigDate1', /beside the signature/]]) {
+    const s = await email({}, { [f]: undefined }); assert.match(s.alerts.join(), says); assert.strictEqual(s.pdfs, 0);
+  }
+});
 test('Print and Download refuse a form with no Medicaid ID', async () => {
   for (const [form, pdfs] of [['--', 0], ['1111', 1]]) {
     const { w, s } = app(); w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {}; w.HTMLAnchorElement.prototype.click = () => {};
@@ -169,17 +195,22 @@ test('a saved ID of only dashes prints the client’s own', async () => {
 // ── what was confirmed is what goes ─────────────────────────────
 async function batch(change, when) {
   const { w, s } = app({ authorization: auth(40), invoices: [inv(DEC, when === 'signing' ? { sigId: '' } : {})] }); serverSaved(w);
-  const ready = w._sendGroups(DEC)[0].clients; let claims = 0;
+  let ready = w._sendGroups(DEC)[0].clients, claims = 0;
+  if (when === 'button') {   // as the Review email button on the Send tab passes them
+    const b = w.document.createElement('div'); let got; w._previewMonthlyInvoicesRender(DEC, b, true);
+    s.stub('sendMonthlyEmail', (e, n, c) => { got = c; });
+    w.eval([...b.querySelectorAll('button')].find((x) => /^Review email/.test(x.textContent)).getAttribute('onclick')); ready = got;
+  }
   const edit = () => { const p = w.getClients(); Object.assign(p.c1.invoices[0].data, change); w.saveClients(p); serverSaved(w); };
-  s.stub('_refreshBillingData', async () => { if (when === 'refresh') edit(); return true; });
+  s.stub('_refreshBillingData', async () => { if (when !== 'signing') edit(); return true; });
   s.stub('_pickSignature', async () => { edit(); return 's1'; });
   s.stub('_captureInvoiceFor', async () => { s.pdfs++; return 'QQ=='; }); s.stub('claimInvoiceSend', async () => { claims++; return { ok: false, error: 'stop here' }; });
-  assert.strictEqual(ready[0].state, 'ready');
+  assert.strictEqual(ready[0].hasIssues, false);
   await w._doMonthlyEmailSendInner('old@example.com', 'Old Worker', DEC, ready, 0, [], []);
   return { claims, says: s.alerts.join(' | ') };
 }
 test('hours or rate changed after the confirmation: left out, and named', async () => {
-  for (const when of ['refresh', 'signing']) {
+  for (const when of ['refresh', 'signing', 'button']) {
     const r = await batch({ svcHH: '30' }, when); assert.strictEqual(r.claims, 0, when);
     assert.match(r.says, /Pat Doe \(its invoice changed from 20:00, \$540\.00 to 30:00, \$810\.00\)/);
     if (when === 'refresh') assert.match(r.says, /changed since the preview/);

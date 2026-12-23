@@ -4808,7 +4808,7 @@ function _icRec(){
     dob:v('nc-dob'),gender:v('nc-gender'),phone:v('nc-phone'),homePhone:v('nc-hphone'),clientEmail:v('nc-cemail'),
     preferredLanguage:v('nc-lang'),street:v('nc-street'),city:v('nc-city'),state:v('nc-state'),zip:v('nc-zip'),county:v('nc-county'),
     program:v('nc-program'),carrier:v('nc-carrier'),memberId:v('nc-member'),medicaidId:v('nc-medicaid'),medicare:v('nc-medicare'),
-    caregiver:v('nc-caregiver-val')?v('nc-caregiver-search'):'',caseworker:v('nc-worker-val')?v('nc-worker-search'):'',
+    caregiver:v('nc-caregiver-val')?v('nc-caregiver-search'):'',caseworker:_cwPicked('nc-worker-val','nc-worker-search').name||'',
     startDate:v('nc-start-date'),status:v('nc-status')||'inactive',auth:_icAuthPick()};
 }
 // Information still missing after creation. Not blockers — a client can be created without paperwork.
@@ -8337,13 +8337,14 @@ function applyFullInvoice(data){
   if(data.tasks){applyStates(data.tasks);lastLoadedStates=data.tasks;}
   document.getElementById('showComplex').checked=data.hasComplex||false;toggleComplex();
 }
-// The Medicaid ID, caseworker and Bill To on the form, from the client's record as it is now.
+// The client's name, Medicaid ID, caseworker and Bill To on the form, from the client's record as it is now.
 function _stampClientNow(prof){
   prof=prof||{};
   var set=function(id,v){ var e=document.getElementById(id); if(e)e.value=v; }, was=function(id){ return (document.getElementById(id)||{}).value||''; };
   var cw=_clientCaseworker(prof)||{}, name=cw.name||prof.worker||'';
   // A Bill To typed by hand is kept only for the caseworker it was typed for.
-  var bill=cw.agency||cw.county||(_cwNameKey(was('worker'))===_cwNameKey(name)?was('billTo'):'');
+  var bill=cw.agency||cw.county||(name&&_cwPrintedFits(was('worker'),{name:name})?was('billTo'):'');
+  if(prof.clientName){ set('clientName',prof.clientName); set('clientName2',prof.clientName); }
   set('medicaidId',prof.medicaidId||''); set('worker',name); set('worker2',name); set('billTo',bill);
 }
 // The month on the form as MM/YYYY (written back), or '' after saying what is wrong.
@@ -9574,6 +9575,10 @@ function _emailSig(){return '<p>'+_emailClose()+'<br><b>Thomas Jaboro</b><br>Lib
 
 // ── Send single invoice email ─────────────────────────────────
 // Shows who the invoice is about to go to. An email cannot be unsent.
+function _blankBoxes(d){
+  return [['clientName','Client Name'],['worker','Attention'],['dateSubmitted','Date Submitted'],['sigDate1','the date beside the signature']]
+    .filter(function(f){return !String(d[f[0]]||'').trim();}).map(function(f){return f[1];});
+}
 function _confirmInvoiceTo(recName,printed,bp,cw,to){
   var onForm=((document.getElementById('worker')||{}).value||'').trim(), notes=[];
   if(printed&&_cwNameKey(printed)!==_cwNameKey(recName))notes.push('the invoice is made out to “'+printed+'”');
@@ -9622,6 +9627,8 @@ async function sendEmail(){
     var _kinds=[], issuesSE=validateInvoiceForSend(recName,profSE,_liveSE,cwRecSE,_kinds);
     // The PDF prints the box as it is, blank included.
     if(_idKey(profSE.medicaidId)&&!_idKey(_liveSE.data.medicaidId)){ issuesSE.push(_NO_ID); _kinds.push('stop'); }
+    var _blank=_blankBoxes(_liveSE.data);
+    if(_blank.length){ issuesSE.push('Blank on this invoice: '+_blank.join(', ')+'. Fill in what is missing, then try again.'); _kinds.push('stop'); }
     // Re-sending a Submitted invoice for the same time: its approval may have been replaced since.
     var _again=!!invSE&&invSE.status==='submitted'&&_billedMins(_billedInv(invSE).data)===_billedMins(_liveSE.data);
     var _stops=issuesSE.filter(function(t,i){return _kinds[i]==='stop'||(_kinds[i]==='approval'&&!_again);});
@@ -14003,6 +14010,18 @@ function billingAcceptRate(period,rate){
 }
 // Per-invoice validation — returns array of issue strings (empty = ready)
 // kinds (optional) collects, for each issue, 'ask' (the owner may send anyway), 'approval' or 'stop'.
+// Is this printed name the caseworker's, give or take a middle name or an initial? Never when it is
+// exactly someone else's in the list.
+function _cwPrintedFits(printed,cw){
+  var k=_cwNameKey(printed); if(k===_cwNameKey(cw.name))return true;
+  if(getCaseworkers().some(function(c){return c&&_cwNameKey(c.name)===k;}))return false;
+  return _dhsNamesFit(printed,cw.name);
+}
+// Is Bill To another caseworker's office? One typed by hand matches no office and is left alone.
+function _billToElsewhere(billTo,cw){
+  var k=_cwNameKey(billTo), office=function(c){return _cwNameKey(c&&(c.agency||c.county));};
+  return !!k&&!!office(cw)&&k!==office(cw)&&getCaseworkers().some(function(c){return office(c)===k;});
+}
 function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
   var out=[], add=function(kind,t){ out.push(t); if(kinds)kinds.push(kind); }, issues={push:function(t){ add('stop',t); }};
   if(!inv)return ['No invoice for this period — fill out the invoice first'];
@@ -14025,8 +14044,10 @@ function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
   else if(!cwRec||!cwRec.name)
     issues.push('Assigned caseworker "'+(prof.worker||prof.caseworkerId)+'" no longer exists — reassign this client. Nothing is sent for them until then.');
   // The PDF names the caseworker saved on the invoice; the email goes to the one on the client.
-  if(cwRec&&cwRec.name&&_cwNameKey(d.worker)&&_cwNameKey(d.worker)!==_cwNameKey(cwRec.name))
+  if(cwRec&&cwRec.name&&_cwNameKey(d.worker)&&!_cwPrintedFits(d.worker,cwRec))
     add('ask','The invoice names “'+d.worker+'” as the caseworker, but it would be emailed to '+cwRec.name+'. Open the invoice and check Attention and Bill To, then save.');
+  else if(_billToElsewhere(d.billTo,cwRec))
+    add('ask','The invoice is billed to '+d.billTo+', but '+cwRec.name+' is with '+(cwRec.agency||cwRec.county)+'. Open the invoice and check Bill To, then save.');
   if(!clientWasActiveInPeriod(prof,inv.billingPeriod))
     add('approval','This client’s service starts '+showDate(prof.startDate)+', after '+inv.billingPeriod+'.');
   // Total Time HH must be present
@@ -14107,8 +14128,7 @@ function _sendGroups(period){
     if(isCarrierClient(prof))return;   // managed-care clients are billed by the carrier
     if(!clientWasActiveInPeriod(prof,period))return;
     var rawWorker=(prof.worker||'').trim();
-    var cwRec=cws.find(function(c){return c.id&&prof.caseworkerId&&String(c.id)===String(prof.caseworkerId);})||
-              cws.find(function(c){return (c.name||'').trim().toLowerCase()===rawWorker.toLowerCase()&&rawWorker;})||{};
+    var cwRec=_clientCaseworker(prof,cws)||{};   // the same rule the send itself uses
     // The caseworker's id if known, else the name typed on the client.
     var gk=cwRec.id?'cw:'+cwRec.id:(rawWorker?'nm:'+rawWorker.toLowerCase():'(No Worker Assigned)');
     if(!groups[gk])groups[gk]={cwName:(cwRec.name||rawWorker||'(No Worker Assigned)').trim(),cwRec:cwRec,email:cwRec.email||'',clients:[]};
@@ -14142,7 +14162,7 @@ function _previewMonthlyInvoicesRender(period,target,invoicedOnly){
   html+=head('Going out',all.ready.length,all.ready.length?'':'Nothing is ready to send for '+period+'.');
   out.forEach(function(g){
     var ready=g.clients.filter(function(c){return c.state==='ready';});
-    var pass=g.clients.filter(function(c){return !invoicedOnly||c.inv;}).map(function(c){return {key:c.key,name:c.name,medicaidId:c.medicaidId,invStatus:c.invStatus,hasIssues:c.hasIssues,issues:c.issues,dollars:c.dollars};});
+    var pass=g.clients.filter(function(c){return !invoicedOnly||c.inv;}).map(function(c){return {key:c.key,name:c.name,medicaidId:c.medicaidId,invStatus:c.invStatus,hasIssues:c.hasIssues,issues:c.issues,dollars:c.dollars,seen:c.seen};});
     html+='<div class="cw-email-card"><div class="cw-email-hdr"><div style="flex:1;min-width:160px;"><div class="cw-email-name">'+esc(g.cwName)+'</div><div class="bill-hint">'+esc(g.email)+'</div></div>'+
       '<button class="btn btn-secondary btn-sm" onclick=\'sendMonthlyEmail('+esc(JSON.stringify(g.email))+','+esc(JSON.stringify(g.cwName))+','+esc(JSON.stringify(pass))+','+esc(JSON.stringify(period))+')\'>Review email ('+_plural(ready.length,'invoice')+')</button></div>'+
       ready.map(function(c){

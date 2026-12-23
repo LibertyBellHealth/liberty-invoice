@@ -69,6 +69,9 @@ function loadApp() {
   // Email Worker asks who it is going to; suites that test that question put the real one back.
   window._realConfirmInvoiceTo = window._confirmInvoiceTo;
   window._confirmInvoiceTo = async () => true;
+  // Many suites send from a bare form; pre-billing.test.js puts the real blank-box check back.
+  window._realBlankBoxes = window._blankBoxes;
+  window._blankBoxes = () => [];
   // Release 7.14 retired the app's name-keyed client view and name→id map. Older suites still set up
   // and read clients by name, so the harness (never the app) supplies those helpers over the key store.
   // A name held by two clients shows the first, as the old view did.
