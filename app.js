@@ -5870,6 +5870,7 @@ function renderSigSettings(){
 // In-website confirm modal — replaces native browser confirm() for cleaner UX
 function showConfirm(message,onConfirm,opts){
   opts=opts||{};
+  _openNotices=null;   // a question is never added to
   var modal=document.getElementById('confirmModal');
   document.getElementById('confirmTitle').textContent=opts.title||'Confirm';
   document.getElementById('confirmMessage').textContent=message||'Are you sure?';
@@ -5905,9 +5906,19 @@ function showConfirm(message,onConfirm,opts){
 }
 
 // Single-button alert modal — replaces native showAlert()
+// A notice that arrives while another is still open is added under it: during a send the first one names who
+// was left out, and replacing it would lose that.
+var _openNotices=null;
 function showAlert(message,opts){
   opts=opts||{};
-  showConfirm(message,function(){if(typeof opts.onOK==='function')opts.onOK();},{title:opts.title||'Notice',okText:opts.okText||'OK',danger:!!opts.danger,hideCancel:true});
+  var modal=document.getElementById('confirmModal');
+  var open=(_openNotices&&modal&&modal.classList.contains('open'))?_openNotices:[];
+  if(open.length&&!opts.onOK&&open.some(function(n){return n.text===message;}))return;   // already on screen
+  var list=open.concat([{text:message,onOK:opts.onOK,danger:!!opts.danger}]);
+  showConfirm(list.map(function(n){return n.text;}).join('\n\n———\n\n'),
+    function(){ _openNotices=null; list.forEach(function(n){if(typeof n.onOK==='function')n.onOK();}); },
+    {title:list.length>1?list.length+' messages':opts.title||'Notice',okText:opts.okText||'OK',danger:list.some(function(n){return n.danger;}),hideCancel:true});
+  _openNotices=list;
 }
 
 // In-website prompt modal — replaces native browser prompt() for cleaner UX
@@ -14132,7 +14143,7 @@ function _sendGroups(period){
     var prof=profiles[key], name=clientNameOf(key);
     if(!isInvoiceableStatus(prof))return;   // In Progress / Lost / Terminated are never invoiced
     if(isCarrierClient(prof))return;   // managed-care clients are billed by the carrier
-    if(!clientWasActiveInPeriod(prof,period))return;
+    if(!clientWasActiveInPeriod(prof,period)&&!_findInv(prof.invoices,period))return;   // an invoice made anyway is shown, blocked
     var rawWorker=(prof.worker||'').trim();
     var cwRec=_clientCaseworker(prof,cws)||{};   // the same rule the send itself uses
     // The caseworker's id if known, else the name typed on the client.
@@ -14215,11 +14226,12 @@ function _billingRows(period){
   findClientsEligibleForAutoGen(period).forEach(function(e){gen[e.key]=e;});
   return Object.keys(profiles).sort(_byClientName).filter(function(n){
     var p=profiles[n];
-    return isInvoiceableStatus(p)&&!isCarrierClient(p)&&clientWasActiveInPeriod(p,period);
+    return isInvoiceableStatus(p)&&!isCarrierClient(p)&&(clientWasActiveInPeriod(p,period)||!!_findInv(p.invoices,period));
   }).map(function(n){
     var p=profiles[n], inv=_findInv(p.invoices,period);
     var cw=_billingCaseworker(p,cws)||null, blocker='';
-    if(!hasBillableAuthorization(p))blocker='No authorized hours';
+    if(!clientWasActiveInPeriod(p,period))blocker='Service starts '+showDate(p.startDate);
+    else if(!hasBillableAuthorization(p))blocker='No authorized hours';
     else if(!hasBillableAuthorization(p,period))blocker='Approval starts '+_effectivePeriod(p.authorization);
     else if(gen[n]&&gen[n].partialMonth)blocker='Starts mid-month';
     else if(!cw||!cw.email)blocker='No caseworker email';
@@ -14265,7 +14277,7 @@ function _billFixBtn(key,period,issues,cw){
   if(/^No caseworker assigned|no longer exists/.test(t))return b('Assign caseworker',"navDetail('"+k+"','info')");
   if(/^Caseworker /.test(t)&&cw&&cw.id)return b('Open caseworker',"openCwDetail('"+escJsAttr(String(cw.id))+"')");
   if(/Authorization tab|^No DHS-1210|^No approval on file|^Billed time/.test(t))return b('Open authorization',"navDetail('"+k+"','auth')");
-  if(/^Missing Medicaid ID/.test(t))return b('Open profile',"navDetail('"+k+"','info')");
+  if(/^Missing Medicaid ID|service starts/.test(t))return b('Open profile',"navDetail('"+k+"','info')");
   return /last send was not confirmed/.test(t)?'':b('Open invoice',"billingOpenInvoice('"+k+"','"+escJsAttr(period)+"')");
 }
 function _billHM(h){if(h==null)return '—';var t=Math.round(h*60);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');}
@@ -14366,7 +14378,7 @@ function renderBillingPage(fresh){
       '<label class="bill-period">Billing period <input id="billPeriodInput" value="'+esc(period)+'" maxlength="7" placeholder="MM/YYYY" '+
       'oninput="onMonthlyPeriodInput(this)" onchange="setBillingPeriod(this)" onkeydown="if(event.key===\'Enter\')this.blur()"></label></div>'+
     '<div class="dash-cards">'+
-      card('generate',rows.length,'Clients to bill','Active MDHHS in '+_monthShort(period))+
+      card('generate',rows.filter(function(r){return clientWasActiveInPeriod(r.prof,period);}).length,'Clients to bill','Active MDHHS in '+_monthShort(period))+
       card('generate',missing.length,'Missing invoices',!missing.length?'All made':!_needs?_ready+' ready to generate':!_ready?_needs+(_needs===1?' needs you first':' need you first'):_ready+' ready to generate, '+_needs+(_needs===1?' needs you':' need you'),'warn')+
       card('review',drafts.length,'Drafts to review','Check, then send')+
       card('payments',sent.length,'Sent','Submitted or paid')+
@@ -14477,7 +14489,7 @@ function openGenerateInvoicesModal(){
     '<label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-top:12px;margin-bottom:4px;" for="genInvPeriod">Billing Period</label>'+
     '<input id="genInvPeriod" type="text" placeholder="MM/YYYY" maxlength="7" '+
       'style="padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;width:140px;outline:none;" '+
-      'oninput="onMonthlyPeriodInput(this)" onblur="onMonthlyPeriodBlur(this);refreshGenInvCount();" '+
+      'oninput="onMonthlyPeriodInput(this);_genPeriodTyped(this)" onblur="onMonthlyPeriodBlur(this);refreshGenInvCount();" '+
       'onkeydown="if(event.key===\'Enter\'){onMonthlyPeriodBlur(this);refreshGenInvCount();doGenerateInvoices();}">'+
     '<div style="font-size:14px;color:#5B5B5B;margin-top:6px;">e.g. <b>04/2026</b>, <b>0426</b>, or <b>042026</b></div>'+
     '<div id="genInvCount" style="margin-top:14px;font-size:14px;color:#5B5B5B;min-height:18px;"></div>'+
@@ -14493,6 +14505,12 @@ function openGenerateInvoicesModal(){
   setTimeout(function(){inp.focus();inp.select();},50);
 }
 function closeGenInvModal(){var m=document.getElementById('genInvModal');if(m)m.remove();}
+// While a month is being typed: count it once complete, and never show the last month's count beside it.
+function _genPeriodTyped(el){
+  if(/^\d{2}\/\d{4}$/.test(el.value))return refreshGenInvCount();
+  document.getElementById('genInvCount').textContent='';
+  var b=document.getElementById('genInvDoBtn'); b.disabled=false; b.textContent='Generate';   // the click completes a short date like 0426
+}
 function refreshGenInvCount(){
   var inp=document.getElementById('genInvPeriod');var lbl=document.getElementById('genInvCount');var btn=document.getElementById('genInvDoBtn');
   if(!inp||!lbl||!btn)return;

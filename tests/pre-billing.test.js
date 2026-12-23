@@ -211,6 +211,42 @@ test('a saved ID of only dashes prints the client’s own', async () => {
   await w.loadInvoiceForCapture('c1', s.rec().invoices[0], DEC); assert.strictEqual(s.$('medicaidId').value, '1111');
 });
 
+// ── nothing about an invoice goes unseen ────────────────────────
+function notices() { const a = app(); a.w.showAlert = real.showAlert; a.w.showConfirm = real.showConfirm; const $ = a.s.$;
+  return { w: a.w, text: () => $('confirmMessage').textContent, open: () => $('confirmModal').classList.contains('open'), ok: () => $('confirmOkBtn').click() }; }
+test('a second notice is added under an open one, and both follow-ups run', () => {
+  const n = notices(), ran = [];
+  n.w.showAlert('Pat was left out', { onOK: () => ran.push(1) }); n.w.showAlert('Nothing sent to Casey', { onOK: () => ran.push(2) }); n.w.showAlert('Pat was left out');
+  assert.match(n.text(), /^Pat was left out[\s\S]*Nothing sent to Casey$/);
+  assert.strictEqual(n.w.document.getElementById('confirmTitle').textContent, '2 messages');
+  n.ok(); assert.deepStrictEqual([ran, n.open()], [[1, 2], false]);
+  n.w.showAlert('Later'); assert.strictEqual(n.text(), 'Later', 'a closed notice does not come back');
+  n.w.document.getElementById('confirmModal').classList.remove('open');   // closed without OK
+  n.w.showAlert('Next'); assert.strictEqual(n.text(), 'Next');
+});
+test('a question replaces a notice, is never added to by one, and its answer still works', () => {
+  const n = notices(); let yes = 0;
+  n.w.showAlert('Old'); n.w.showConfirm('Send?', () => { yes++; }); assert.strictEqual(n.text(), 'Send?');
+  n.ok(); assert.strictEqual(yes, 1);
+  n.w.showConfirm('Send?', () => {}); n.w.showAlert('News'); assert.strictEqual(n.text(), 'News');
+});
+test('a draft for a month before service starts shows on Billing, blocked, with a way to fix it', () => {
+  const late = { startDate: '2027-01-04' }, { w, s } = app(Object.assign({ invoices: [inv(DEC)] }, late));
+  const c = w._sendGroups(DEC)[0].clients[0]; assert.strictEqual(c.state, 'blocked'); assert.match(c.issues[0], /service starts Jan 4, 2027/);
+  const row = w._billingRows(DEC)[0]; assert.deepStrictEqual([row.blocker, row.canGen], ['Service starts Jan 4, 2027', false]);
+  w.eval("_billPeriod='12/2026';_billTab='review';"); w.renderBillingPage(); const page = s.$('billingBody');
+  assert.match(page.querySelector('#billTabBody').textContent, /Pat Doe.*service starts Jan 4, 2027.*Open profile/s);
+  assert.deepStrictEqual([...page.querySelectorAll('.dash-n')].map((e) => e.textContent).slice(0, 3), ['0', '0', '1'], 'not counted as a client to bill');
+  const none = app(late).w; assert.deepStrictEqual([none._billingRows(DEC).length, none._sendGroups(DEC).length], [0, 0]);
+});
+test('the Generate box counts the month being typed, and never shows the last one beside it', () => {
+  const { w, s } = app({ startDate: '2026-12-01', authorization: auth(20, '12/01/2026') }); w.openGenerateInvoicesModal();
+  const box = s.$('genInvPeriod'), btn = s.$('genInvDoBtn'), type = (v) => { box.value = v; w.eval('(function(){' + box.getAttribute('oninput') + '}).call(document.getElementById("genInvPeriod"))'); return [s.$('genInvCount').textContent, btn.textContent, btn.disabled]; };
+  const full = type('12/2026'); assert.match(full[0], /1 client will get.*12\/2026/); assert.deepStrictEqual(full.slice(1), ['Generate 1', false]);
+  assert.deepStrictEqual(type('12/20'), ['', 'Generate', false]);
+  assert.match(type('11/2026')[0], /No clients need invoices for 11\/2026/);
+});
+
 // ── what was confirmed is what goes ─────────────────────────────
 async function batch(change, when) {
   const { w, s } = app({ authorization: auth(40), invoices: [inv(DEC, when === 'signing' ? { sigId: '' } : {})] }); serverSaved(w);
