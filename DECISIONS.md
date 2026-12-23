@@ -575,3 +575,11 @@ form's markup, styling or print rules change; update its sums only for a change 
 
 2026-12-22. Screens show "Jan 5, 2026" and "Nov 2026" (`showDate`, `showWhen`, `_monthShort`). Saved values, exports,
 printed forms, emails and text typed into fields keep MM/DD/YYYY and MM/YYYY.
+
+## edits-name-their-version
+
+Release 10.3, 2026-12. The server refuses an edit or delete of a task, caregiver, caseworker or supervisor that
+does not say which version it was made on; only a new record may come without one. Retry sends the record as it is
+now, with the version it was edited from, never old text under a newer version. When the first try of an add got
+through but its answer was lost, the repeat finds that record: still as we sent it, it is finished; edited by
+someone since, theirs stands. Usage events carry no user, so they cannot say who opened what.
