@@ -133,6 +133,7 @@ function _reauthNow(){
 // On a 401: show the banner and kick ONE silent refresh. Never auto-redirect (it would yank a worker
 // mid-edit); the banner's link does that on demand.
 function _onApiAuthFail(){
+  if(_lockedWhy()) return;   // the lock screen already asks for a sign-in, and a locked page gets no token
   _showAuthExpiredBanner();
   if(_authRecovering) return; _authRecovering = true;
   Promise.resolve().then(function(){
@@ -1222,7 +1223,8 @@ function renderDashboard(){
     '</div>';
   // The dashboard repaints often; the owner rows come from memory and are re-fetched at most once a minute.
   renderOwnerAttention();
-  if(Date.now()-_ownerAttAt>60000){_ownerAttAt=Date.now();loadOwnerAttention();}
+  // Not before sign-in: the refusal would look like a rejected account.
+  if(_apiToken&&Date.now()-_ownerAttAt>60000){_ownerAttAt=Date.now();loadOwnerAttention();}
 }
 // Owner only: things that went wrong unattended (unconfirmed emails, failed backups, incomplete restores).
 var _ownerAtt=null, _ownerAttAt=0;
