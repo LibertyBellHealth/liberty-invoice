@@ -45,16 +45,18 @@ function restoreWith(w, file) {
   return { shown, asked: () => asked };
 }
 
+// Reading the file takes longer on a busy machine: wait for the answer, not a fixed time.
+const until = async (f) => { for (let i = 0; i < 300 && !f(); i++) await wait(10); };
 test('a locked file with an absurd round count is refused before asking for a password', async () => {
   const w = loadApp(); resetStorage(w);
   for (const iter of [1e12, 10, 600000.5]) {
     const f = new w.File([JSON.stringify({ _lhcEncryptedBackup: 1, ct: 'AA', iv: 'AA', salt: 'AA', iter })], 'b.json');
-    const r = restoreWith(w, f); await wait(30);
+    const r = restoreWith(w, f); await until(() => r.shown[0] || r.asked());
     assert.ok(!r.asked(), 'asked for a password for iter ' + iter);
     assert.match(r.shown[0] || '', /wasn.t made by this app/);
   }
   const ok = new w.File([JSON.stringify({ _lhcEncryptedBackup: 1, ct: 'AA', iv: 'AA', salt: 'AA', iter: 600000 })], 'b.json');
-  const r = restoreWith(w, ok); await wait(30);
+  const r = restoreWith(w, ok); await until(() => r.shown[0] || r.asked());
   assert.ok(r.asked(), 'a normal locked backup must still ask for its password');
 });
 
