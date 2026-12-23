@@ -2553,6 +2553,7 @@ function _carrierPostedChange(clientName, ym, units, v){
     posted[ym]=n;
   }
   rec.carrierAuth=Object.assign({},rec.carrierAuth,{posted:posted});
+  _auditWithSave('c:'+clientName,'Posted units for '+ym+(v===''?' cleared':' set to '+posted[ym]));
   saveClients(getClients()); _caQueueSave(clientName);
   var cell=document.getElementById('ca-diff-'+ym);
   if(cell&&_isCurClient(clientName))cell.innerHTML=_caDiffHtml(units,posted[ym]);
@@ -2892,6 +2893,8 @@ function setInvoiceStatus(forClient, period, next, sel, onDone){
       now.status=next; if(r.data&&r.data.row_version)now.rowVersion=r.data.row_version;
       if(next==='draft'&&now.sendState==='sent')now.sendState='';
       now._synced=_invoiceSig(now); saveClients(getClients());
+      var line='Invoice '+period+' changed from '+prev+' to '+next;
+      if(r.data&&r.data.audited)_auditLocal(forClient,line,_clientIdFor(ref)); else _auditClientRef(ref,line);
     } else {
       // No clear answer: read the invoice back rather than guess.
       var p0=_profilesLoadOk;
@@ -2926,7 +2929,7 @@ function promptInvNote(idx){
       showAlert('That note is '+note.length+' characters. The limit is 1000 — shorten it and save again.',{title:'Note too long'});
       return;
     }
-    i2.invoiceNote=note||'';
+    i2.invoiceNote=note||''; _auditWithSave('i:'+(r2._key||ref)+'|'+period,'Invoice '+period+' note updated');
     saveClients(getClients());saveProfileSP(_nameNow(ref),r2);
     if(_isCurClient(ref)){renderInvHistory();renderOverviewPane();}
   },{title:'Invoice Note',okText:'Save Note'});
@@ -3132,7 +3135,7 @@ function renderNotesPane(){
     inp.addEventListener('change',function(){
       var r2=_recOf(ref),i=parseInt(inp.dataset.idx);
       if(r2&&r2.invoices&&r2.invoices[i]){
-        r2.invoices[i].invoiceNote=inp.value;
+        r2.invoices[i].invoiceNote=inp.value; _auditWithSave('i:'+(r2._key||ref)+'|'+(r2.invoices[i].billingPeriod||''),'Invoice '+(r2.invoices[i].billingPeriod||'')+' note updated');
         saveClients(getClients());
         // D8: surface a failure toast instead of silently saving to LS only.
         var doSave=function(){var r3=_recOf(ref);return surfaceSaveFailure(r3?saveProfileSP(_nameOfRef(ref),r3,true):Promise.resolve(),'Invoice note',doSave);};
@@ -3598,28 +3601,34 @@ async function _applyDhsImport(file,res,opts){
     formType:res.formType||'DHS-1210',   // tracks which form (older DHS-1210 vs newer MDHHS-6064)
   };
   prof.authorization=_withApproval(_wasAuth,_next);   // each month still bills the approval that covers it
+  var _did=[(_isOlderApproval(_wasAuth,_next)?'Older authorization':'Authorization')+' imported from a '+_next.formType+(_next.effectiveDate?' (effective '+_next.effectiveDate+')':'')], _cwWas=prof.caseworkerId||'';
   // Caseworker verify/match/add (the "verify and match; if not there, add it" ask).
   if(opts.match && opts.link){ prof.caseworkerId=opts.match.id; prof.worker=opts.match.name; }
   else if(_newCw){ prof.caseworkerId=_newCw.id; prof.worker=_newCw.name; }
+  if((prof.caseworkerId||'')!==_cwWas)_did.push('caseworker set to '+prof.worker);
   // #5: apply the field updates the user confirmed (caseworker email/phone, client Medicaid ID).
   if(opts.updates && opts.updates.length){
-    var cwDirty=null, allCws=null;
+    var cwDirty=null, allCws=null, cwDid=[];
     opts.updates.forEach(function(u){
-      if(u.target==='client'){ prof[u.field]=u.to; }
+      if(u.target==='client'){ prof[u.field]=u.to; _did.push(u.label.replace(/^Client /,'')+' updated'); }   // the field, never its value
       else if(u.target==='caseworker' && u.id){
         if(!allCws){ allCws=getCaseworkers(); }
         var rec=allCws.find(function(c){return c.id===u.id;});
-        if(rec){ rec[u.field]=u.to; cwDirty=rec; }
+        if(rec){ rec[u.field]=u.to; cwDirty=rec; cwDid.push(u.field); }
       }
     });
-    if(cwDirty){ saveCaseworkersLS(allCws); if(typeof saveCaseworkerAPI==='function') saveCaseworkerAPI(cwDirty); }
+    if(cwDirty){ saveCaseworkersLS(allCws); _auditWithSave('caseworker:'+cwDirty.id,'Caseworker '+cwDid.join(' and ')+' updated from a '+_next.formType+' import'); if(typeof saveCaseworkerAPI==='function') saveCaseworkerAPI(cwDirty); }
   }
   // #6: activate the client from the DHS-1210 (the authorization we just set satisfies the
   // Active-requires-authorization rule). Needs a start date; default to the 1st of the effective month.
   if(opts.setActive){
     var sd=opts.startDate||_firstOfEffectiveMonth(res.effectiveDate);
-    if(sd){ prof.clientStatus='active'; prof.startDate=sd; }
+    if(sd){
+      if((prof.clientStatus||'active')!=='active'||prof.startDate!==sd)_did.push('set Active, service start '+sd);
+      prof.clientStatus='active'; prof.startDate=sd;
+    }
   }
+  _auditWithSave('c:'+(prof._key||ref),_did.join('; '));
   var _due=prof.authorization.reassessDate;
   saveClients(getClients());
   // Repaint only if the imported client is still on screen: the panes show the active client.
@@ -5034,7 +5043,7 @@ function toggleAllCaregivers(cb){
 function bulkSetCaregiverStatus(status){
   var ids=Object.keys(cgBulkSelected);if(!ids.length)return;
   var cgs=getCaregivers(),changed=0;
-  ids.forEach(function(id){if(cgs[id]){cgs[id].status=status;changed++;}});
+  ids.forEach(function(id){if(cgs[id]){cgs[id].status=status;changed++;_auditWithSave('caregiver:'+id,'Caregiver status changed to '+status+' (bulk action)');}});
   saveCaregiversLS(cgs);
   batchSaveWithSummary('Caregiver status', ids.filter(function(id){return cgs[id];}).map(function(id){var th=function(){return saveCaregiverAPI(id,cgs[id],true);};th._label=(cgs[id]&&cgs[id].name)||id;return th;}));
   logActivity('status','Bulk caregiver update: '+changed+' set to '+status);
@@ -5818,14 +5827,19 @@ function sigId(){return 'sig_'+Date.now()+'_'+Math.random().toString(36).slice(2
 // shared ids; a local-only item is kept unless it carries `syncedProp` (confirmed before, so deleted
 // elsewhere). No syncedProp keeps every local-only item (signatures).
 function _mergeByIdKeepUnsynced(serverArr, localArr, syncedProp){
-  var have={}, idx={};
-  (serverArr||[]).forEach(function(x,i){ if(x&&x.id!=null){ have[x.id]=true; idx[x.id]=i; } });
+  var have={}, idx={}, bySync={};
+  (serverArr||[]).forEach(function(x,i){ if(x&&x.id!=null){ have[x.id]=true; idx[x.id]=i; if(syncedProp&&x[syncedProp]!=null)bySync[x[syncedProp]]=i; } });
   var out=(serverArr||[]).slice();
   (localArr||[]).forEach(function(x){
     if(!x || x.id==null) return;
     // A durable failed-save marker wins in BOTH directions: a new task keeps its local id until reload, so it
     // isn't in `have` and would otherwise fall through to the syncedProp drop.
-    if(!have[x.id] && x._unsaved === true){ out.push(x); return; }
+    if(!have[x.id] && x._unsaved === true){
+      // The same task under the id this page gave it: one row, holding the edit and the version it was made on.
+      var at=syncedProp&&x[syncedProp]!=null?bySync[x[syncedProp]]:null;
+      if(at!=null) out[at]=Object.assign({},x,{id:out[at].id}); else out.push(x);
+      return;
+    }
     if(have[x.id]){
       // ...and over the server's older row, as _mergeRosterArr does, so a failed edit isn't reverted by the
       // next load.
@@ -10246,9 +10260,6 @@ function initMSAL() {
       if (!who) { updateAuthUI(false); return; }
       if (!_accountAllowed(who)) { msalInstance.logoutRedirect({ account: who }); return; }
       _useAccount(who); _setLocked('');
-      var email = String(who.username || '').toLowerCase();
-      window._aiUser = email;
-      if(window.appInsights&&window.appInsights.setAuthenticatedUserContext)window.appInsights.setAuthenticatedUserContext(email);
       aiTrack('UserSignIn',{method:back?'redirect':'silent'});
       var open = function(){ updateAuthUI(true); loadProfilesAPI(); };
       var gen = _authGen, later = function(){ if (gen === _authGen) setTimeout(maybeAutoBackupOneDrive,8000); };
@@ -11390,7 +11401,7 @@ function _isConflict(e){ return !!(e && e.isConflict); }
 function _rosterMarkUnsaved(kind, id, failed){
   try{
     if (kind === 'task'){
-      var tds = getTodos(); var t = tds.find(function(x){ return x && String(x.id) === String(id); });
+      var tds = getTodos(), t = _liveTask({ id: id }, tds);   // a load may have renamed it to the server's id
       if (!t) return; if (failed) t._unsaved = true; else delete t._unsaved; saveTodos(tds);
       return;
     }
@@ -11490,8 +11501,11 @@ function _rosterDiff(full, base, always){
 function _rosterPost(path, body, changed, base, conflictMsg){
   var post = function(b){ return fetch(API_BASE + path, { method: 'POST', headers: apiHeaders(), body: JSON.stringify(b), keepalive: true }); };
   var conflict = function(){ var ce = new Error(conflictMsg); ce.isConflict = true; return ce; };
+  var triesKey = path + '|' + body.id, tries = null;
+  if (!body.expected_version) (tries = _rosterTries[triesKey] = _rosterTries[triesKey] || []).push(_rosterBaseOf(body));
   return post(body).then(function(r){
-    if (r.status !== 409) return r;
+    if (r.status !== 409) { if (tries && r.ok) delete _rosterTries[triesKey]; return r; }
+    if (tries) return _rosterAlreadyAdded(path, body, tries, post, conflict).then(function(r3){ delete _rosterTries[triesKey]; return r3; });
     if (!changed || !base || changed.some(function(k){ return _ROSTER_SECRET[k]; })) throw conflict();
     return fetch(API_BASE + path, { headers: apiHeaders() })
       .then(function(rl){ return rl.ok ? rl.json() : null; }).catch(function(){ return null; })
@@ -11510,6 +11524,22 @@ function _rosterPost(path, body, changed, base, conflictMsg){
     var rb = !!r._rebased;
     return r.json().then(function(j){ if (rb && j) j._rebased = true; return j; });
   });
+}
+// A new record the server already has: an earlier try got through and its answer was lost. Still as we sent it,
+// it is ours to finish; otherwise someone has edited it since, and theirs stands.
+var _rosterTries = Object.create(null);
+function _rosterAlreadyAdded(path, body, tries, post, conflict){
+  return fetch(API_BASE + path, { headers: apiHeaders() })
+    .then(function(rl){ return rl.ok ? rl.json() : null; }).catch(function(){ return null; })
+    .then(function(list){
+      if (!list) throw new Error('the server did not answer');
+      var row = list.find(function(x){ return x && String(x.id) === String(body.id); }), ver = row && row.row_version_hex;
+      var as = function(b){ return Object.keys(b).every(function(k){ return k === 'audit' || k === 'audit_name' || !(k in row) || _rosterNorm(row[k]) === _rosterNorm(b[k]); }); };
+      if (!ver || !tries.some(as)) throw conflict();
+      if (as(_rosterBaseOf(body)) && !Object.keys(_ROSTER_SECRET).some(function(k){ return body[k]; }))
+        return { ok: true, status: 200, json: function(){ return Promise.resolve({ id: body.id, row_version: ver, audited: true }); } };
+      return post(Object.assign({}, body, { expected_version: ver })).then(function(r){ if (r.status === 409) throw conflict(); return r; });
+    });
 }
 // After a merged save, reload the list so the other person's changes show here too.
 function _rosterReloadSoon(load){ setTimeout(function(){ if (typeof load === 'function') load(); }, 50); }
@@ -11576,7 +11606,8 @@ function saveCaregiverAPI(id, cg, quiet) {
       return result;
     });
   };
-  var _pr = quiet ? _doSave() : trackSave(cg.name||id, _doSave);
+  var _pr = quiet ? _doSave() : trackSave(cg.name||id, _doSave, { key: 'caregiver:' + id,
+    retry: function(){ return saveCaregiverAPI(id, getCaregivers()[id] || cg); } });
   _pr.then(function(){ _rosterMarkUnsaved('caregiver', id, false); },
            function(e){ if (_isConflict(e)) _auditDrop('caregiver:' + id); _rosterMarkUnsaved('caregiver', id, !_isConflict(e)); });  // handled here; caller keeps _pr
   return _trackRosterSave(_pr);
@@ -11679,14 +11710,15 @@ function _relabelTasksById(){
   if(ch)saveTodos(td);
   return ch;
 }
-function saveTaskAPI(todo) {
+// wasHere: a Retry says the task was on the list, so one removed since is not made again.
+function saveTaskAPI(todo, wasHere) {
   if (_linkTaskClient(todo)) {
     var _all = getTodos(), _i = _all.findIndex(function (x) { return x && x.id === todo.id; });
     if (_i >= 0) { _all[_i].recordType = todo.recordType; _all[_i].recordId = todo.recordId; _all[_i].client = todo.client; saveTodos(_all); }
   }
   // One task's saves go out one at a time, each reading the task as it is by then: the second of two quick
   // edits finds the id the first one was given instead of making another task.
-  var key = todo && todo.id, had = !!_liveTask(todo);
+  var key = todo && _taskLocalId(todo), had = !!wasHere || !!_liveTask(todo);
   var run = function () { return _saveTaskAPIInner(todo, had); };
   var prev = key != null && _taskSaveChain[key];
   var p = prev ? prev.then(run) : run();
@@ -11700,9 +11732,24 @@ function saveTaskAPI(todo) {
 // Tasks this page created: their own id → { dbId, version }. A load gives the task the server's id, so later
 // saves and deletes of the same task look here.
 var _taskMade = Object.create(null);
-function _liveTask(todo) {
-  var made = todo && _taskMade[todo.id];
-  return (todo && getTodos().find(function (x) { return x && (x.id === todo.id || (made && String(x.dbId) === String(made.dbId))); })) || null;
+function _liveTask(todo, list) {
+  if (!todo) return null;
+  var all = list || getTodos(), made = _taskMade[todo.id], db = todo.dbId || (made && made.dbId);
+  return all.find(function (x) { return x && String(x.id) === String(todo.id); }) ||
+    (db && all.find(function (x) { return x && String(x.dbId) === String(db); })) || null;
+}
+// One name per task for its queue and its red notice, whichever id the caller holds.
+function _taskLocalId(todo) {
+  if (_taskMade[todo.id] || !todo.dbId) return todo.id;
+  for (var k in _taskMade) if (String(_taskMade[k].dbId) === String(todo.dbId)) return k;
+  return todo.id;
+}
+// What each try to create a task sent. The server's copy matching one of them is still ours to update.
+var _taskTries = Object.create(null);
+var _TASK_SENT = { text: 'task_text', done: 'done', due: 'due_date', client: 'client_name', priority: 'priority', parent_id: 'parent_id', note: 'note',
+  status: 'status', waiting_on: 'waiting_on', assigned_to: 'assigned_to', category: 'category', record_type: 'record_type', record_id: 'record_id' };
+function _taskSig(o, fromServer) {
+  return Object.keys(_TASK_SENT).map(function (k) { var v = o[fromServer ? _TASK_SENT[k] : k]; return k === 'done' ? (v ? 1 : 0) : _rosterNorm(v); }).join('\u0001');
 }
 // The first step's database id, waiting for (or retrying) its save. null: no first step, or it is gone.
 function _taskParentReady(t) {
@@ -11710,7 +11757,7 @@ function _taskParentReady(t) {
   if (!pid || id) return Promise.resolve(id);
   var parent = getTodos().find(function (x) { return x && String(x.id) === String(pid); });
   if (!parent) return Promise.resolve(null);
-  return Promise.resolve(_taskSaveChain[pid] || saveTaskAPI(parent)).catch(function () {}).then(function () {
+  return Promise.resolve(_taskSaveChain[_taskLocalId(parent)] || saveTaskAPI(parent)).catch(function () {}).then(function () {
     var now = _taskParentDbId(t);
     if (!now) throw new Error('the first step is not saved yet');
     return now;
@@ -11724,9 +11771,8 @@ function _saveTaskAPIInner(todo, had) {
     if (!live && had) return Promise.resolve({ skipped: true });   // removed meanwhile
     var t = Object.assign({}, todo, live || {});
     if (!t.dbId && made) { t.dbId = made.dbId; t.rowVersion = made.version; }
-    var send = function (parentDbId) { return fetch(API_BASE + '/tasks', {
-      method: 'POST', headers: apiHeaders(),
-      body: JSON.stringify({
+    var sentSig, send = function (parentDbId) {
+      var body = {
         id: t.dbId || undefined, text: t.text, done: t.done ? 1 : 0,
         due: t.due || null, client: t.client || '', priority: t.priority || 'normal', source: 'homecare',
         parent_id: parentDbId, note: t.note || null, done_at: t.doneAt || null,
@@ -11736,18 +11782,15 @@ function _saveTaskAPIInner(todo, had) {
         // The same key on every try: a repeat finds the task the first one made.
         create_key: (!t.dbId && !t.sourceKey && t.id) || undefined,
         // An edit only applies if the task is still the one this browser last read.
-        expected_version: (t.dbId && (_taskVersion(t) || t.rowVersion)) || undefined,
-      }),
-    }); };
+        expected_version: (t.dbId && t.rowVersion) || undefined,
+      };
+      sentSig = _taskSig(body);
+      if (body.create_key) (_taskTries[t.id] = _taskTries[t.id] || []).push(sentSig);
+      return fetch(API_BASE + '/tasks', { method: 'POST', headers: apiHeaders(), body: JSON.stringify(body) });
+    };
     return (t.parentId ? _taskParentReady(t).then(send) : send(null)).then(function (r) {
       if (r.status === 409 || (r.status === 404 && t.dbId)) {
-        // Not retried: the next load shows the server's copy (or drops a deleted task).
-        var ce = new Error(r.status === 409
-          ? 'This task was changed by someone else, so your edit was not saved. Showing their version.'
-          : 'This task was deleted by someone else, so your edit was not saved.');
-        ce.isConflict = true;
-        setTimeout(function () { if (typeof loadTasksAPI === 'function') loadTasksAPI(); }, 0);
-        throw ce;
+        throw _taskConflict(r.status === 409);
       }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
@@ -11755,28 +11798,38 @@ function _saveTaskAPIInner(todo, had) {
       if (!result) return result;
       if (!t.dbId && result.id) _taskMade[todo.id] = { dbId: result.id, version: result.row_version || null };
       else if (made && result.row_version) made.version = result.row_version;
-      if (result.row_version) todo.rowVersion = result.row_version;
-      var all = getTodos(), i = all.findIndex(function (x) { return x && (x.id === todo.id || (t.dbId && String(x.dbId) === String(t.dbId))); });
+      var all = getTodos(), i = all.indexOf(_liveTask(t, all));
       // Another browser already made this automatic task: keep theirs, drop our copy.
       if (result.existing && !t.dbId && t.sourceKey && all.some(function (x) { return x && String(x.dbId) === String(result.id); })) {
         saveTodos(all.filter(function (x) { return !(x && x.id === todo.id); })); return result;
       }
       if (!todo.dbId && result.id) todo.dbId = result.id;
+      // An earlier try had made this task. A coworker may have changed it since, and then theirs stands.
+      var again = result.existing && !t.dbId && !t.sourceKey, now = again && result.task ? _taskSig(result.task, true) : null;
+      var theirs = now != null && (_taskTries[t.id] || []).indexOf(now) < 0;
       if (i >= 0) {
-        if (!all[i].dbId && result.id) all[i].dbId = result.id;
-        if (result.row_version) all[i].rowVersion = result.row_version;
-        saveTodos(all);
+        var mine = all[i];
+        if (!mine.dbId && result.id) mine.dbId = result.id;
+        if (result.row_version) mine.rowVersion = theirs ? null : result.row_version;   // never our text under their version
+        // A load may already have brought the server's copy in as a second row.
+        saveTodos(all.filter(function (x) { return x === mine || !x || !again || String(x.dbId) !== String(result.id); }));
       }
-      // An earlier try had made this task, maybe before the latest edit: put what is here on top of it.
-      if (result.existing && !t.dbId && !t.sourceKey) return _saveTaskAPIInner(todo, had).then(function () { return result; });
+      if (result.id && !t.dbId) delete _taskTries[t.id];
+      if (theirs) throw _taskConflict(true);
+      if (result.row_version) todo.rowVersion = result.row_version;
+      // It may be from before the latest edit: put what is here on top of it.
+      if (again && now !== sentSig) return _saveTaskAPIInner(todo, had).then(function () { return result; });
       return result;
     });
-  }, { key: 'task:' + todo.id })));
+  }, { key: 'task:' + _taskLocalId(todo), retry: function () { return saveTaskAPI(_liveTask(todo) || todo, had); } })));
 }
-// The newest version this browser holds for a task: the stored copy, which a finished save updated.
-function _taskVersion(todo){
-  try{ var cur=getTodos().find(function(x){return x && x.id===todo.id;}); if(cur&&cur.rowVersion)return cur.rowVersion; }catch(e){}
-  return todo.rowVersion || null;
+// Not retried: the next load shows the server's copy (or drops a deleted task).
+function _taskConflict(changed) {
+  var ce = new Error(changed ? 'This task was changed by someone else, so your edit was not saved. Showing their version.'
+    : 'This task was deleted by someone else, so your edit was not saved.');
+  ce.isConflict = true;
+  setTimeout(function () { if (typeof loadTasksAPI === 'function') loadTasksAPI(); }, 0);
+  return ce;
 }
 // A follow-up stores its parent's LOCAL id (td_...), meaningless to the server, so send the parent's DB id.
 // If the parent isn't created yet, send null; the link is restored on the child's next save.
@@ -11794,7 +11847,8 @@ function _taskParentDbId(todo){
 function _deleteTasks(list) {
   list.forEach(function (t) {
     var gone = function () { var made = _taskMade[t.id], id = t.dbId || (made && made.dbId); if (id) deleteTaskAPI(id, (made && made.version) || t.rowVersion || null); };
-    if (_taskSaveChain[t.id]) _taskSaveChain[t.id].then(gone); else gone();
+    var going = _taskSaveChain[_taskLocalId(t)];
+    if (going) going.then(gone); else gone();
   });
 }
 function deleteTaskAPI(dbId, version) {
@@ -11895,7 +11949,9 @@ function saveCaseworkerAPI(cw, quiet){
       return result;
     });
   };
-  var _pr = quiet ? _doSave() : trackSave(cw.name||cw.id||'caseworker', _doSave);
+  // Retry saves the record as it is by then, and through here, so its unsaved mark is cleared.
+  var _pr = quiet ? _doSave() : trackSave(cw.name||cw.id||'caseworker', _doSave, { key: 'caseworker:' + cw.id,
+    retry: function(){ return saveCaseworkerAPI(getCaseworkers().find(function(x){ return x && x.id === cw.id; }) || cw); } });
   _pr.then(function(){ _rosterMarkUnsaved('caseworker', cw.id, false); },
            function(e){ if (_isConflict(e)) _auditDrop('caseworker:' + cw.id); _rosterMarkUnsaved('caseworker', cw.id, !_isConflict(e)); });
   return _trackRosterSave(_pr);
@@ -11955,7 +12011,7 @@ function saveSupervisorAPI(sup){
       if(result&&result._rebased) _rosterReloadSoon(loadSupervisorsAPI);
       return result;
     });
-  })));
+  }, { key: 'supervisor:'+sup.id, retry: function(){ return saveSupervisorAPI(getSupervisors()[sup.id]||sup); } })));
 }
 // Attach the failed/succeeded marker to a save promise without changing what the caller receives.
 function _rosterSaveMarked(kind, id, pr){

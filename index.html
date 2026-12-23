@@ -90,8 +90,7 @@ function aiTrack(name, props){
   try{
     var ai=window.appInsights;
     if(!ai||!ai.trackEvent)return;
-    var properties=Object.assign({user:window._aiUser||'unknown'},_aiScrub(props));
-    ai.trackEvent({name:String(name),properties:properties});
+    ai.trackEvent({name:String(name),properties:Object.assign({},_aiScrub(props))});   // never who did it
   }catch(e){}
 }
 </script>
