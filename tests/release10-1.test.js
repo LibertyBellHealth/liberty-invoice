@@ -94,7 +94,7 @@ test('the import review says an older form will not replace the current approval
   const { w } = app(client(auth(40, '01/01/2027', { prior: [auth(20, '12/01/2026')] })));
   const show = (d) => { w.showDhsReview({ name: 'f.pdf' }, { hours: 22, minutes: 0, effectiveDate: d, tasks: [], aswName: 'New Person' }); const m = w.document.getElementById('dhsReviewModal'); const o = [m.textContent, w.document.getElementById('dhs-add-cw').checked]; m.remove(); return o; };
   const [text, add] = show('12/01/2026');
-  assert.match(text, /older than the approval on file \(01\/01\/2027, 40:00 a month\).*replacing the 20:00/); assert.strictEqual(add, false);
+  assert.match(text, /older than the approval on file \(Jan 1, 2027, 40:00 a month\).*replacing the 20:00/); assert.strictEqual(add, false);
   const [later, add2] = show('06/01/2027'); assert.doesNotMatch(later, /older than/); assert.strictEqual(add2, true);
 });
 
