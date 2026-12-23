@@ -1,7 +1,6 @@
 'use strict';
 // Birthday emails, app side: the "Don't send birthday email" boxes on the client and caregiver
-// profiles round-trip to the API, and the dashboard lists who has a birthday coming up using the
-// same rules as the backend job (active only, Feb 29 on Feb 28, says when no email would go out).
+// profiles round-trip to the API.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { loadApp, resetStorage } = require('./harness');
@@ -31,63 +30,6 @@ function people(w, profiles, cgs) {
   w._store.setItem('lhca_caregivers', JSON.stringify(cgs || {}));
   w._profilesCache = null;
 }
-
-test('upcoming birthdays: next 14 days, soonest first, active people only', () => {
-  const w = fresh();
-  people(w, {
-    'Ann Today': { clientStatus: 'active', dob: '1950-12-19', clientEmail: 'ann@x.com' },
-    'Bob Soon': { clientStatus: 'active', dob: '1960-12-25' },
-    'Cal Far': { clientStatus: 'active', dob: '1960-01-20' },
-    'Dee Gone': { clientStatus: 'lost', dob: '1960-12-20', clientEmail: 'd@x.com' },
-    'Eve Optout': { clientStatus: 'active', dob: '1970-12-21', clientEmail: 'e@x.com', noBirthdayEmail: true },
-  }, {
-    g1: { name: 'Pat Care', status: 'active', dob: '1990-12-20', email: 'pat@x.com' },
-    g2: { name: 'Old Care', status: 'inactive', dob: '1990-12-20', email: 'o@x.com' },
-  });
-  const b = w.upcomingBirthdays('2026-12-19', 14);
-  assert.deepStrictEqual(plain(b.map((x) => x.name)), ['Ann Today', 'Pat Care', 'Eve Optout', 'Bob Soon']);
-  assert.deepStrictEqual(plain(b.map((x) => x.days)), [0, 1, 2, 6]);
-  assert.strictEqual(b[0].age, 76);
-  assert.strictEqual(b[0].note, '', 'has an email and is not opted out');
-  assert.strictEqual(b[1].kind, 'Caregiver');
-  assert.strictEqual(b[2].note, 'Opted out');
-  assert.strictEqual(b[3].note, 'No email on file');
-});
-
-test('upcoming birthdays: wraps into January and skips bad dates', () => {
-  const w = fresh();
-  people(w, {
-    'Jan Baby': { dob: '1980-01-02', clientEmail: 'j@x.com' },
-    'Bad Year': { dob: '19800-12-25' },
-    'Future': { dob: '2030-12-25' },
-    'Slashy': { dob: '12/25/1980' },
-  });
-  const b = w.upcomingBirthdays('2026-12-28', 14);
-  assert.deepStrictEqual(plain(b.map((x) => [x.name, x.date, x.days])), [['Jan Baby', '2027-01-02', 5]]);
-  // A typo'd future year (or 1800s) is not a birthday, even when the month/day is close.
-  people(w, { 'Future': { dob: '2030-12-25' }, 'Ancient': { dob: '1850-12-25' }, 'Real': { dob: '1950-12-25' } });
-  assert.deepStrictEqual(plain(w.upcomingBirthdays('2026-12-19', 14).map((x) => x.name)), ['Real']);
-});
-
-test('upcoming birthdays: Feb 29 shows on Feb 28 in a non-leap year', () => {
-  const w = fresh();
-  people(w, { 'Leap Day': { dob: '1988-02-29', clientEmail: 'l@x.com' } });
-  assert.deepStrictEqual(plain(w.upcomingBirthdays('2027-02-20', 14).map((x) => x.date)), ['2027-02-28']);
-  assert.deepStrictEqual(plain(w.upcomingBirthdays('2028-02-20', 14).map((x) => x.date)), ['2028-02-29']);
-});
-
-test('dashboard shows the birthdays panel, escaped', () => {
-  const w = fresh(); quiet(w);
-  const today = w._dashYmd(0);
-  people(w, { '<b>Ann</b>': { clientStatus: 'active', dob: '1950' + today.slice(4), clientEmail: 'a@x.com' } });
-  w.document.body.insertAdjacentHTML('beforeend', '<div id="dashBody"></div><div id="dashDate"></div>');
-  w.renderDashboard();
-  const panel = w.document.getElementById('dashBirthdays');
-  assert.ok(panel, 'the panel is there');
-  assert.match(panel.textContent, /<b>Ann<\/b>/, 'the name shows as text');
-  assert.strictEqual(panel.querySelector('b b'), null, 'and is not parsed as markup');
-  assert.match(panel.textContent, /Today/);
-});
 
 test('client: the opt-out box saves, sends no_birthday_email, and loads back', async () => {
   const w = fresh(); quiet(w);

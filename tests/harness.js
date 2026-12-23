@@ -23,7 +23,7 @@ function loadApp() {
     <div id="activityFeed"></div><span id="taskBadge"></span>
     <div id="page-home" class="page"></div><div id="breadcrumb"></div>
     <div id="topbarActions"></div><div id="clientTableBody"></div>
-    <div id="sidebarClients"></div><div id="attentionPanel"></div>
+    <div id="sidebarClients"></div>
     <div id="sbClientList"></div><div id="clientGrid"></div><div id="clientCount"></div>
     <div id="statTotal"></div><div id="statActive"></div><div id="statInvoices"></div>
     <div id="statOutstanding"></div><div id="lastSyncedLabel"></div><div id="activityList"></div>

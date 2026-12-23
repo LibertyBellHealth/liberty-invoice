@@ -592,15 +592,6 @@ body.db-syncing button[data-sync-disable="1"]{opacity:0.5!important;cursor:not-a
 .gr-empty{padding:14px 12px;font-size:13px;color:#5B5B5B;text-align:center;}
 
 /* ATTENTION PANEL */
-.attention-panel{margin:16px 24px 0;display:flex;flex-direction:column;gap:6px;}
-.attn-item{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #DDDDDD;border-left:3px solid #55232C;border-radius:6px;padding:10px 14px;font-size:12px;color:#222222;cursor:pointer;transition:background 0.12s;}
-.attn-item:hover{background:#F3F3F3;}
-.attn-item.attn-warn{border-left-color:#e67e00;}
-.attn-item.attn-danger{border-left-color:#B91C1C;}
-.attn-item.attn-ok{border-left-color:#27ae60;cursor:default;}
-.attn-label{flex:1;}
-.attn-count{font-weight:700;font-size:13px;min-width:24px;}
-.attn-arrow{color:#5B5B5B;font-size:12px;}
 
 /* METRIC ROW */
 .metric-row{display:flex;gap:0;margin:16px 24px 0;border:1px solid #DDDDDD;border-radius:8px;overflow:hidden;background:#fff;}
@@ -800,7 +791,6 @@ body.db-syncing button[data-sync-disable="1"]{opacity:0.5!important;cursor:not-a
 
   /* Settings, activity, attention panels — full width */
   .settings-section { max-width: 100%; }
-  .attention-panel { margin: 12px 16px; }
 }
 
 /* NARROW PHONES — extra compact */

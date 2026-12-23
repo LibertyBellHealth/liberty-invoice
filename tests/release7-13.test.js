@@ -6,6 +6,7 @@
 const { test, afterEach } = require('node:test');
 const assert = require('node:assert');
 const { loadApp, resetStorage } = require('./harness');
+loadApp().REASSESS_ON = true;   // off in the app for now; kept working for when it returns
 
 const restore = [];
 function stub(w, name, fn) { restore.push([w, name, w[name]]); w[name] = fn; }

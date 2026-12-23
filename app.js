@@ -956,7 +956,6 @@ function updateStats(){
   var d=new Date();var sm=document.getElementById('statMonth');if(sm)sm.textContent=String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();
   var sel=document.getElementById('filterCaregiver');
   if(sel){var cur=sel.value;sel.innerHTML='<option value="">All Caregivers</option>';var cgs=getCaregivers();Object.keys(cgs).forEach(function(id){var o=document.createElement('option');o.value=id;o.textContent=cgs[id].name;if(id===cur)o.selected=true;sel.appendChild(o);});}
-  renderAttentionPanel();
   if(typeof renderUndoBanner==='function')renderUndoBanner();
 }
 // Returns true if the given billing period (MM/YYYY) is on or after the client's startDate
@@ -1042,32 +1041,6 @@ function hasAuthorization(prof){
 function hasBillableAuthorization(prof,period){
   return _authHasHours(period?authForPeriod(prof,period):(prof&&prof.authorization));
 }
-function renderAttentionPanel(){
-  var panel=document.getElementById('attentionPanel');if(!panel)return;
-  var p=getClients(),items=[];
-  var d=new Date();
-  // Flag PREVIOUS month — current month is generated on the 1st of next month, so it's not "missing" yet
-  var prev=new Date(d.getFullYear(),d.getMonth()-1,1);
-  var prevPeriod=String(prev.getMonth()+1).padStart(2,'0')+'/'+prev.getFullYear();
-  var active=Object.keys(p).filter(function(k){return !p[k].clientStatus||p[k].clientStatus==='active';});
-  var missingPrev=active.filter(function(k){return clientDueForInvoice(p[k],prevPeriod) && !((p[k].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,prevPeriod);});});
-  if(missingPrev.length){
-    items.push({cls:'attn-warn',count:missingPrev.length,label:missingPrev.length+' active client'+(missingPrev.length>1?'s':'')+' missing invoice for '+prevPeriod,fn:'showMissingInvoicesModal(\''+prevPeriod+'\')'});
-  }
-  var stale=[];Object.keys(p).forEach(function(k){(p[k].invoices||[]).forEach(function(inv){if(inv.status==='submitted'){var age=(new Date()-new Date(inv.savedAt))/(1000*60*60*24);if(age>30)stale.push(1);}});});
-  if(stale.length)items.push({cls:'attn-danger',count:stale.length,label:stale.length+' submitted invoice'+(stale.length>1?'s':'')+' pending 30+ days — follow up on payment',fn:'openAllInvoicesModal(\'outstanding\')'});
-  var overdueTasks=getTodos().filter(function(t){return !t.done&&t.due&&_isOverdueYmd(t.due);});
-  if(overdueTasks.length)items.push({cls:'attn-warn',count:overdueTasks.length,label:overdueTasks.length+' overdue task'+(overdueTasks.length>1?'s':''),fn:'navTasks()'});
-  if(!items.length)items.push({cls:'attn-ok',count:'',label:'No items require attention today',fn:null});
-  panel.innerHTML=items.map(function(it){
-    // The handler sits in a double-quoted attribute, so escape double quotes or the attribute ends early
-    // and the click silently does nothing.
-    return '<div class="attn-item '+it.cls+'"'+(it.fn?' onclick="'+String(it.fn).replace(/"/g,'&quot;')+'"':'')+'>'+
-      (it.count?'<span class="attn-count">'+it.count+'</span>':'')+
-      '<span class="attn-label">'+it.label+'</span>'+(it.fn?'<span class="attn-arrow">→</span>':'')+
-    '</div>';
-  }).join('');
-}
 // ── Home dashboard ───────────────────────────────────────────
 // Read-only: counts come from the roster and tasks already in memory, and every count opens the
 // list behind it. MDHHS reassessments and carrier authorization end dates are kept apart.
@@ -1075,6 +1048,12 @@ function _dashYmd(offsetDays){
   var d=new Date(); d.setDate(d.getDate()+(offsetDays||0));
   return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);
 }
+// MDHHS reassessments are off (owner, 2026-12-22): the calculated dates are not right and nothing is done with
+// them. true brings back every screen, list and task; the saved dates and tasks were kept. See DECISIONS.md.
+var REASSESS_ON=false;
+function _isReassessTask(t){return !!t&&(/^renew-dhs:/.test(t.sourceKey||'')||t.kind==='dhs-reassess'||/^DHS-1210 reassessment due \(/.test(t.text||''));}
+// The tasks to show or count. Code that changes tasks reads getTodos(), so hidden ones are never lost.
+function shownTodos(){var t=getTodos();return REASSESS_ON?t:t.filter(function(x){return x&&(x.done||!_isReassessTask(x));});}
 function dashboardData(today){
   today=today||_dashYmd(0);
   var t=new Date(today+'T12:00:00'); t.setDate(t.getDate()+30);
@@ -1101,14 +1080,14 @@ function dashboardData(today){
       else{ if(ca.endDate<=soon)d.authSoon.push(k); d.renewals.push({name:clientNameOf(k),key:k,date:ca.endDate,kind:'Authorization ends'}); }
     } else {
       if(!hasAuthorization(c)){d.authMissing.push(k);return;}
-      var r=_mdyToYmd((c.authorization||{}).reassessDate||'');
+      var r=REASSESS_ON?_mdyToYmd((c.authorization||{}).reassessDate||''):'';
       if(!r)return;
       if(r<today)d.reassessOverdue.push(k);
       else{ if(r<=soon)d.reassessSoon.push(k); d.renewals.push({name:clientNameOf(k),key:k,date:r,kind:'Reassessment'}); }
     }
   });
   d.renewals.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0;});
-  var open=getTodos().filter(function(x){return !x.done;});
+  var open=shownTodos().filter(function(x){return !x.done;});
   d.tasksOverdue=open.filter(function(x){var u=String(x.due||'').slice(0,10);return u&&u<today;});
   d.tasksToday=open.filter(function(x){return String(x.due||'').slice(0,10)===today;});
   return d;
@@ -1118,10 +1097,23 @@ var _DASH_LISTS={
   reassessOverdue:'MDHHS reassessment overdue', authSoon:'Carrier authorization ending in 30 days',
   authExpired:'Carrier authorization expired', authMissing:'Active, no authorization on file',
   noCaregiver:'Active, no caregiver assigned', noCaseworker:'Active, no caseworker or coordinator',
-  renewSoon:'Renewal due in 30 days (MDHHS reassessment or carrier authorization)'
+  renewSoon:REASSESS_ON?'Renewal due in 30 days (MDHHS reassessment or carrier authorization)':'Carrier authorization ending in 30 days'
 };
+// Owner only, like Billing: last month's missing invoices (the count Billing shows) and invoices unpaid 30+ days.
+function _dashBilling(){
+  var period=defaultGenInvPeriod(), p=getClients(), old=0;
+  Object.keys(p).forEach(function(k){
+    if(isCarrierClient(p[k]))return;
+    (p[k].invoices||[]).forEach(function(i){if(i&&i.status==='submitted'&&(Date.now()-new Date(i.savedAt))/864e5>30)old++;});
+  });
+  return {period:period,missing:_billingRows(period).filter(function(r){return !r.inv;}).length,unpaid:old};
+}
 var _dashLast=null;
 function dashOpen(key){
+  if(key==='billMissing'||key==='billUnpaid'){
+    if(key==='billMissing')_billPeriod=defaultGenInvPeriod();
+    _billTab=key==='billMissing'?'generate':'payments'; navBilling(); return;
+  }
   if(key==='tasks'){_taskView.tab='today';navTasks();return;}
   var d=_dashLast||dashboardData();
   navClientsPreset(_DASH_LISTS[key]||key, d[key]||[]);
@@ -1149,28 +1141,6 @@ function _dashRecent(){
   return out.slice(0,6);
 }
 function _dashMdy(ymd){var p=String(ymd||'').slice(0,10).split('-');return p.length===3?p[1]+'/'+p[2]+'/'+p[0]:'';}
-// Birthdays in the next `days` days, matching the backend email job: active people, YYYY-MM-DD dob,
-// Feb 29 greeted on Feb 28 in non-leap years. `note` says why no email would go out.
-function upcomingBirthdays(today,days){
-  today=today||_dashYmd(0); days=days==null?14:days;
-  var ty=+today.slice(0,4), leap=function(y){return (y%4===0&&y%100!==0)||y%400===0;}, out=[];
-  var okEmail=function(e){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e||'').trim());};
-  function add(kind,id,name,dob,email,optOut){
-    var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dob||'').trim()); if(!m)return;
-    var by=+m[1],bm=+m[2],bd=+m[3]; if(by<1900||by>ty||bm<1||bm>12||bd<1||bd>31)return;
-    for(var y=ty;y<=ty+1;y++){
-      var d=(bm===2&&bd===29&&!leap(y))?28:bd;
-      var ymd=y+'-'+('0'+bm).slice(-2)+'-'+('0'+d).slice(-2), n=_daysUntil(ymd,today);
-      if(n>=0){ if(n<=days)out.push({kind:kind,id:id,name:name,date:ymd,days:n,age:y-by,
-        note:optOut?'Opted out':(okEmail(email)?'':'No email on file')}); return; }
-    }
-  }
-  var p=getClients(); Object.keys(p).forEach(function(k){var c=p[k];
-    if((c.clientStatus||'active')==='active')add('Client',k,clientNameOf(k),c.dob,c.clientEmail,c.noBirthdayEmail);});
-  var cgs=getCaregivers(); Object.keys(cgs).forEach(function(id){var g=cgs[id];
-    if((g.status||'active')==='active')add('Caregiver',id,g.name||'Caregiver',g.dob,g.email,g.noBirthdayEmail);});
-  return out.sort(function(a,b){return a.days-b.days||String(a.name).localeCompare(String(b.name));});
-}
 function dashOpenCaregiver(id){navCaregivers();setTimeout(function(){openCgDetail(id);},50);}
 function dashCompleteTask(id){toggleTodo(id);renderDashboard();}
 function _initials(s){return String(s||'').split(/\s+/).map(function(w){return w[0]||'';}).slice(0,2).join('').toUpperCase();}
@@ -1191,12 +1161,16 @@ function renderDashboard(){
   var cards=
     big('active',d.active.length,'Active clients',d.champs+' MDHHS · '+d.carrier+' managed care')+
     big('onboarding',d.onboarding.length,'Clients onboarding','In Progress')+
-    big('renewSoon',d.renewSoon.length,'Upcoming renewals','Next 30 days','warn')+
+    big('renewSoon',d.renewSoon.length,'Upcoming renewals',REASSESS_ON?'Next 30 days':'Managed care · next 30 days','warn')+
     big('tasks',nTasks,'Tasks needing attention','Overdue and due today',d.tasksOverdue.length?'danger':'warn');
   var att=[['reassessOverdue','Reassessment overdue','MDHHS','danger'],['authExpired','Authorization expired','Managed care','danger'],
     ['authMissing','Authorization missing','Active clients','danger'],['noCaregiver','No caregiver','Active clients','warn'],
     ['noCaseworker','No caseworker','Active clients','warn'],['reassessSoon','Reassessment due soon','MDHHS · next 30 days','warn'],
-    ['authSoon','Authorization ending soon','Managed care · next 30 days','warn']];
+    ['authSoon','Authorization ending soon','Managed care · next 30 days','warn']].filter(function(x){return REASSESS_ON||!/^reassess/.test(x[0]);});
+  if(isInvoiceAdmin()){
+    var bl=_dashBilling(); d.billMissing={length:bl.missing}; d.billUnpaid={length:bl.unpaid};
+    att.unshift(['billMissing','Missing invoices',_monthShort(bl.period),'danger'],['billUnpaid','Unpaid 30+ days','Submitted invoices','danger']);
+  }
   var attHtml=att.map(function(x){
     var n=d[x[0]].length;
     return '<button type="button" class="dash-att'+(n?'':' dash-zero')+'"'+(n?' onclick="dashOpen(\''+x[0]+'\')"':' disabled')+'>'+
@@ -1219,14 +1193,7 @@ function renderDashboard(){
     return '<a class="dash-row dash-link" href="'+esc(buildClientUrl(r.key||r.name))+'"><span class="dash-av">'+esc(_initials(r.name))+'</span>'+
       '<span class="dash-row-main"><span class="dash-row-t">'+esc(r.name)+'</span><span class="dash-row-sub">'+esc(r.kind==='Reassessment'?'MDHHS · Reassessment':'Managed care · Authorization ends')+'</span></span>'+
       '<span class="dash-due"><b>'+_dashMdy(r.date)+'</b>'+(n<0?'<span class="late">'+(-n)+' days ago</span>':n+' day'+(n===1?'':'s'))+'</span></a>';
-  }).join(''):'<div class="dash-empty">No upcoming reassessments or authorization end dates.</div>';
-  var bd=upcomingBirthdays(today,14);
-  var bdHtml=bd.length?bd.slice(0,8).map(function(b){
-    var open=b.kind==='Client'?' href="'+esc(buildClientUrl(b.id))+'"':' href="#" onclick="dashOpenCaregiver(\''+escJsAttr(b.id)+'\');return false;"';
-    return '<a class="dash-row dash-link"'+open+'><span class="dash-av">'+esc(_initials(b.name))+'</span>'+
-      '<span class="dash-row-main"><span class="dash-row-t">'+esc(b.name)+'</span><span class="dash-row-sub">'+esc(b.kind+' · turns '+b.age+(b.note?' · '+b.note:''))+'</span></span>'+
-      '<span class="dash-due"><b class="'+(b.days===0?'today':'')+'">'+(b.days===0?'Today':_dashMdy(b.date))+'</b>'+(b.days===0?'':b.days+' day'+(b.days===1?'':'s'))+'</span></a>';
-  }).join('')+(bd.length>8?'<div class="dash-empty">+'+(bd.length-8)+' more</div>':''):'<div class="dash-empty">No birthdays in the next 2 weeks.</div>';
+  }).join(''):'<div class="dash-empty">'+(REASSESS_ON?'No upcoming reassessments or authorization end dates.':'No managed care authorizations have an end date coming up.')+'</div>';
   el.innerHTML=
     '<div class="dash-cards">'+cards+'</div>'+
     '<div class="dash-panels">'+
@@ -1234,7 +1201,6 @@ function renderDashboard(){
       '<section class="dash-panel"><h2>Upcoming renewals</h2>'+renHtml+'</section>'+
       '<section class="dash-panel dash-panel-wide"><h2>Needs attention</h2><div class="dash-att-grid">'+attHtml+'</div>'+
         '<div id="dashOwnerAtt" class="dash-owner-att"></div></section>'+
-      '<section class="dash-panel" id="dashBirthdays"><h2>Upcoming birthdays</h2>'+bdHtml+'</section>'+
     '</div>';
   // The dashboard repaints often; the owner rows come from memory and are re-fetched at most once a minute.
   renderOwnerAttention();
@@ -1292,7 +1258,7 @@ function gsResults(q){
     if(hit(w.name,w.email,w.org)||_phoneMatch(w.phone,q))out.push({kind:'Caseworkers',label:w.name||'Caseworker',meta:w.org||'',go:function(){openCwDetail(w.id);}});});
   Object.keys(sups).forEach(function(id){var s=sups[id];
     if(hit(s.name,s.email)||_phoneMatch(s.phone,q))out.push({kind:'Supervisors',label:s.name||'Supervisor',meta:s.org||'',go:function(){openSupDetail(id);}});});
-  getTodos().forEach(function(t){
+  shownTodos().forEach(function(t){
     if(!t.done&&hit(t.text,t.note))out.push({kind:'Tasks',label:t.text,meta:t.client||'',go:function(){navTasks();_taskView.tab='open';_taskView.q=t.text;var s=document.getElementById('taskSearch');if(s)s.value=t.text;renderTodos();}});});
   var per={}; return out.filter(function(r){per[r.kind]=(per[r.kind]||0)+1;return per[r.kind]<=5;});
 }
@@ -1691,7 +1657,7 @@ function renderOverviewPane(){
   var cwRec=_clientCaseworker(prof);
   var cwName=cwRec?cwRec.name:(prof.worker||'');
   var addrStr=(prof.street||'')+( prof.city?', '+prof.city:'')+(prof.state?' '+prof.state:'')+(prof.zip?' '+prof.zip:'');
-  var clientTasks=getTodos().filter(function(t){return _taskIsFor(t,_curRef())&&!t.done;});
+  var clientTasks=shownTodos().filter(function(t){return _taskIsFor(t,_curRef())&&!t.done;});
   var tasksHtml='';
   if(clientTasks.length){
     tasksHtml=clientTasks.slice(0,4).map(function(t){
@@ -1729,7 +1695,7 @@ function renderOverviewPane(){
     authCardHtml='<div class="ov-card" style="cursor:pointer;" onclick="switchTab(\'auth\')" title="Open Authorization tab">'+
       '<h4>Authorization (DHS-1210)</h4>'+
       '<div class="ov-row"><span class="ov-label">Approved / mo</span><span class="ov-value">'+(auth.hours!=null?auth.hours+'h '+(auth.minutes||0)+'m':'—')+'</span></div>'+
-      '<div class="ov-row"><span class="ov-label">Reassess due</span><span class="ov-value" style="color:'+dueColor+';">'+esc(auth.reassessDate||'—')+dueTxt+'</span></div>'+
+      (!REASSESS_ON?'':'<div class="ov-row"><span class="ov-label">Reassess due</span><span class="ov-value" style="color:'+dueColor+';">'+esc(auth.reassessDate||'—')+dueTxt+'</span></div>')+
       '<div style="margin-top:6px;font-size:10px;color:#5B5B5B;">Click to open the Authorization tab</div>'+
     '</div>';
   }
@@ -2210,7 +2176,7 @@ function renderAuthPane(edit){
       kv('Provider rate', (a.rate!=null&&a.rate!=='')?'$'+esc(String(a.rate))+'/hr':'—')+
       kv('Effective', esc(a.effectiveDate||'—'))+
       (a.prior||[]).map(function(x){return kv('Earlier approval, from '+esc(x.effectiveDate||'—'), esc(_authHM(x)||'—'));}).join('')+
-      kv('Reassessment due', esc(a.reassessDate||'—')+dueTxt, dueColor)+
+      (REASSESS_ON?kv('Reassessment due', esc(a.reassessDate||'—')+dueTxt, dueColor):'')+
       kv('Monthly total', (a.total!=null&&a.total!=='')?'$'+esc(Number(a.total).toFixed(2)):'—')+
       kv('Caseworker (ASW)', esc(a.aswName||prof.worker||'—'))+
     '</div>'+
@@ -2231,7 +2197,7 @@ function _authEditHtml(a){
     '</div>'+
     '<div class="info-field-row" style="grid-template-columns:1fr 1fr;margin-bottom:16px;">'+
       '<div class="info-field"><label for="ei-auth-eff">Effective <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MM/DD/YYYY)</span></label><input id="ei-auth-eff" placeholder="MM/DD/YYYY" value="'+esc(a.effectiveDate||'')+'" onchange="_autoReassessFromEff()"></div>'+
-      '<div class="info-field"><label for="ei-auth-reassess">Reassessment due <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MM/DD/YYYY)</span></label><input id="ei-auth-reassess" placeholder="MM/DD/YYYY" value="'+esc(a.reassessDate||'')+'">'+
+      '<div class="info-field"'+(REASSESS_ON?'':' style="display:none;"')+'><label for="ei-auth-reassess">Reassessment due <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MM/DD/YYYY)</span></label><input id="ei-auth-reassess" placeholder="MM/DD/YYYY" value="'+esc(a.reassessDate||'')+'">'+
         '<button type="button" onclick="_fillReassess()" style="margin-top:5px;font-size:10px;background:none;border:none;color:#55232C;text-decoration:underline;cursor:pointer;padding:0;">Set to 6 months after effective</button></div>'+
     '</div>'+
     '<div class="info-field" style="margin-bottom:16px;"><label for="ei-auth-total">Monthly Total ($)</label><input id="ei-auth-total" value="'+esc(a.total!=null?String(a.total):'')+'" inputmode="decimal"></div>'+
@@ -2339,7 +2305,7 @@ function _findRenewalTask(todos,kind,clientRef,open){
 }
 // Keep a single "reassessment due" task per client in sync with the authorization date.
 function _syncReassessTask(clientRef, reassessMdy){
-  if(!reassessMdy)return; // don't auto-delete existing tasks if the date is cleared
+  if(!REASSESS_ON||!reassessMdy)return; // don't auto-delete existing tasks if the date is cleared
   var todos=getTodos(), clientName=_nameOfRef(clientRef);
   var dueYmd=_mdyToYmd(reassessMdy);
   var text='DHS-1210 reassessment due ('+reassessMdy+')';
@@ -3525,7 +3491,7 @@ function showDhsReview(file,res,target){
     '<div style="background:#F3F3F3;border-radius:8px;padding:10px 12px;">'+
       row('Approved / month', (res.hours!=null?res.hours+'h '+res.minutes+'m':'—'))+
       row('Effective', esc(res.effectiveDate||'—'))+
-      row('Reassessment due', esc(res.reassessDate||'—'))+
+      (REASSESS_ON?row('Reassessment due', esc(res.reassessDate||'—')):'')+
       row('Provider rate', (res.rate!=null?'$'+res.rate+'/hr':'—'))+
       row('Monthly total', (res.total!=null?'$'+res.total.toFixed(2):'—'))+
       row('Adult Services Worker', esc((res.aswName||'—')+(res.aswEmail?' · '+res.aswEmail:'')))+
@@ -3721,7 +3687,7 @@ function exportCaregiverTaskSheet(){
 
   var clientName=_caregiverClientLabel(prof, activeProfileName);  // first name + last initial (PHI-minimized)
   var effective=a.effectiveDate||'';
-  var reassess=a.reassessDate||'';
+  var reassess=REASSESS_ON?(a.reassessDate||''):'';
   var totalHours=(a.hours!=null)? a.hours+'h '+(a.minutes||0)+'m' : '';
 
   // The padded schedule, the same rows the Authorization tab shows.
@@ -6781,7 +6747,7 @@ function _taskRow(t,today,filterClient){
     '</div></div>';
 }
 function renderTodos(filterClient){
-  var all=getTodos(), today=_todayYmd();
+  var all=shownTodos(), today=_todayYmd();
   if(filterClient)all=all.filter(function(t){return _taskIsFor(t,filterClient);});
   var v=_taskView, b=taskBuckets(all,today);
   var tabs=[['today','Today'],['upcoming','Upcoming'],['waiting','Waiting'],['open','All open'],['done','Completed']];
@@ -6892,7 +6858,7 @@ function autoTaskPlan(profiles,cgs,cws,todos,today){
     var openRenewal=(todos||[]).find(function(t){return t&&!t.done&&(t.sourceKey===rk+cid||(cnt[name]===1&&t.sourceKey===rk+name));})
       ||(todos||[]).find(function(t){return t&&!t.done&&!t.sourceKey&&cnt[name]===1&&t.client===name&&rx.test(t.text||'');});
     var date=carrier?String((c.carrierAuth||{}).endDate||''):_mdyToYmd((c.authorization||{}).reassessDate||'');
-    if(!date||!openRenewal)return;
+    if(!date||!openRenewal||(!carrier&&!REASSESS_ON))return;
     if(date<today&&openRenewal.priority!=='high')plan.escalate.push({task:openRenewal,why:carrier?'Carrier authorization has expired':'MDHHS reassessment date has passed'});
     if(date>=today&&openRenewal.priority==='high'&&openRenewal.autoReason)plan.deescalate.push(openRenewal);
   });
@@ -6929,11 +6895,11 @@ function runAutoTasks(force){
   return plan;
 }
 function updateTaskBadge(){
-  var overdue=getTodos().filter(function(t){
+  var overdue=shownTodos().filter(function(t){
     return !t.done&&t.due&&_isOverdueYmd(t.due);
   }).length;
   // Badge = everything needing attention today (overdue + due today); red when anything is overdue.
-  var today=_todayYmd(), due=getTodos().filter(function(t){return !t.done&&t.due&&String(t.due).slice(0,10)<=today;}).length;
+  var today=_todayYmd(), due=shownTodos().filter(function(t){return !t.done&&t.due&&String(t.due).slice(0,10)<=today;}).length;
   var badge=document.getElementById('taskBadge');
   if(badge){badge.style.display=due?'inline-block':'none';badge.textContent=due;badge.classList.toggle('late',overdue>0);
     badge.setAttribute('aria-label',due+' task'+(due===1?'':'s')+' due'+(overdue?', '+overdue+' overdue':''));}
@@ -14383,42 +14349,6 @@ function defaultGenInvPeriod(){
   var d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);
   return String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();
 }
-// Lists the active clients missing an invoice for a period, with a jump to each client or straight to
-// its new invoice.
-function showMissingInvoicesModal(period){
-  var existing=document.getElementById('missingInvModal');if(existing)existing.remove();
-  var profiles=getClients();   // by key
-  var missing=Object.keys(profiles).filter(function(name){
-    var st=profiles[name].clientStatus||'active';
-    if(st!=='active')return false;
-    if(!clientDueForInvoice(profiles[name],period))return false; // #10: respect the service start date
-    return !((profiles[name].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);});
-  }).sort(_byClientName);
-  var ov=document.createElement('div');
-  ov.id='missingInvModal';ov.className='modal-overlay open';
-  var rows=missing.map(function(key){
-    var prof=profiles[key], name=clientNameOf(key)||'';
-    return '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);">'+
-      '<a href="'+buildClientUrl(key)+'" class="link-plain" style="font-size:13px;font-weight:600;" onclick="closeMissingInvModal()">'+esc(name)+(prof.medicaidId?' <span style="font-weight:400;color:var(--text-muted);font-size:11px;">'+esc(prof.medicaidId)+'</span>':'')+'</a>'+
-      '<button class="btn btn-primary btn-sm" style="font-size:11px;padding:4px 10px;white-space:nowrap;" onclick="_setActiveClient(_recOf(\''+escJsAttr(key)+'\')?\''+escJsAttr(key)+'\':null);closeMissingInvModal();navInvoice(null,\''+escJsAttr(period)+'\')">+ Invoice</button>'+
-    '</div>';
-  }).join('');
-  ov.innerHTML='<div class="modal-box" style="max-width:520px;">'+
-    '<h3>Missing invoices for '+esc(period)+'</h3>'+
-    (missing.length?
-      '<div style="font-size:11px;color:var(--text-muted);margin:4px 0 12px;">'+missing.length+' active client'+(missing.length>1?'s':'')+'</div>'+
-      '<div style="max-height:340px;overflow-y:auto;">'+rows+'</div>':
-      '<div style="font-size:13px;color:var(--text-muted);padding:16px 0;">✓ All active clients have an invoice for this period.</div>'
-    )+
-    '<div class="modal-row" style="display:flex;gap:8px;justify-content:space-between;margin-top:16px;">'+
-      (missing.length?'<button class="btn btn-secondary" onclick="closeMissingInvModal();openGenerateInvoicesModal();">Generate for all →</button>':'<span></span>')+
-      '<button class="btn btn-secondary" onclick="closeMissingInvModal()">Close</button>'+
-    '</div>'+
-  '</div>';
-  document.body.appendChild(ov);
-}
-function closeMissingInvModal(){var m=document.getElementById('missingInvModal');if(m)m.remove();}
-
 function openGenerateInvoicesModal(){
   if(!isInvoiceAdmin()){showAlert('Only the account owner can generate invoices.');return;}
   var existing=document.getElementById('genInvModal');if(existing)existing.remove();

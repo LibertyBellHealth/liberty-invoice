@@ -125,3 +125,7 @@ test('only a draft offers Delete, and Delete and Clear stand apart from Save', (
   const bar = html.slice(html.indexOf('inv-topbar'), html.indexOf('id="dupWarning"')); assert.ok(bar.indexOf('saveInvoiceBtn') < bar.indexOf('printInvoiceAsPDF') && bar.indexOf('toggleComplex') < bar.indexOf('clearInvoiceForm'));
   assert.match(bar, /btn-primary" id="saveInvoiceBtn"/); assert.match(read('styles.css'), /#confirmMessage\{max-height:60vh;overflow-y:auto;\}/);
 });
+test('the menu lists people first, then Tasks', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.deepStrictEqual([...html.matchAll(/class="sb-btn" id="sb-(\w+)"/g)].map((m) => m[1]).slice(0, 5), ['dashboard', 'home', 'caregivers', 'caseworkers', 'tasks']);
+});

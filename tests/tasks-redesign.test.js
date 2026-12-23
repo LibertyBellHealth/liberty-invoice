@@ -4,6 +4,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { loadApp, resetStorage } = require('./harness');
+loadApp().REASSESS_ON = true;   // off in the app for now; kept working for when it returns
 
 const TODAY = '2026-12-16';
 const cgs = { cg1: { id: 'cg1', name: 'Pat Care' } };

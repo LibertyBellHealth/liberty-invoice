@@ -551,3 +551,12 @@ the same one. With one signature on file it is used; with more, the owner is ask
 choice is never filled in with the first signature on the list.
 Signatures are private to the account that made them: a staff member's copy of an invoice the owner signed
 prints without the signature and says so.
+
+## reassessments-off
+
+2026-12-22, owner. MDHHS reassessment dates were our own guess (effective date plus six months), they were not
+right, and nothing was being done with them. `REASSESS_ON` in app.js hides them everywhere: Home, the client's
+Overview and Authorization tabs, the import summary, the caregiver task sheet and email, and the automatic tasks.
+Saved dates and tasks are kept, not deleted, and the date is still filled in on save. Before turning it back on,
+decide how the date should be worked out and correct the saved ones. Carrier authorization end dates are real
+dates from the carrier and stay on.
