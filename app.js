@@ -863,8 +863,8 @@ function confirmNewInvoice(mode){
       }
     }
     if(want)nextBP=want;
-    // A new invoice is for the client as they are now, not the ID printed last month.
-    if(prof.medicaidId)document.getElementById('medicaidId').value=prof.medicaidId;
+    // A new invoice is for the client as they are now, not the ID or caseworker printed last month.
+    _stampClientNow(prof);
     // A new invoice for a new period bills the CURRENT state rate: re-stamp the rate applyFullInvoice
     // restored from the copied invoice, as copyMonth() does.
     var _hrNew=document.getElementById('hourlyRate'); if(_hrNew)_hrNew.value=stateRate();
@@ -2626,6 +2626,12 @@ function saveClientInfo(opts){
     }
   }
   var T=function(id){return _touched(document.getElementById(id));};
+  // Read before anything on the record changes, so a refusal saves nothing.
+  var _cwPick=null;
+  if(T('ei-worker-val')||T('ei-worker-search')){
+    _cwPick=_cwPicked('ei-worker-val','ei-worker-search');
+    if(_cwPick.error){ showAlert(_cwPick.error,{title:'Choose the caseworker',danger:true}); return; }
+  }
   var _snap=Object.assign({},rec);
   if(_nameTouched){ rec.firstName=first;rec.middleName=middle;rec.lastName=last; }
   if(T('ei-nickname'))rec.nickname=nickname;
@@ -2654,8 +2660,7 @@ function saveClientInfo(opts){
   var liveInEl=document.getElementById('ei-live-in');if(liveInEl&&_touched(liveInEl))rec.liveIn=liveInEl.checked;
   var noBdayEl=document.getElementById('ei-no-bday');if(noBdayEl&&_touched(noBdayEl))rec.noBirthdayEmail=noBdayEl.checked;
   var startDateEl=document.getElementById('ei-start-date');if(startDateEl&&_touched(startDateEl))rec.startDate=startDateEl.value||'';
-  var cwValEl=document.getElementById('ei-worker-val');var cwSearchEl=document.getElementById('ei-worker-search');
-  if(!cwValEl||_touched(cwValEl)||_touched(cwSearchEl)){ rec.caseworkerId=cwValEl?cwValEl.value:''; rec.worker=cwSearchEl?cwSearchEl.value:''; }
+  if(_cwPick){ rec.caseworkerId=_cwPick.id; rec.worker=_cwPick.name; }
   var statusEl=document.getElementById('ei-status');if(statusEl&&_touched(statusEl))rec.clientStatus=statusEl.value;
   var _clash=_formClash('client',ref,_snap,rec,['clientName']);
   if(_clash.length&&!opts.mine){
@@ -2966,6 +2971,7 @@ async function downloadInvoice(idx){
   var inv=_histInv(idx);if(!inv)return;
   var clientName=activeProfileName, ref=_curRef();
   var period=inv.billingPeriod||'';
+  if(!_idKey((inv.data||{}).medicaidId)&&!_idKey((_recOf(ref)||{}).medicaidId)){showAlert(_NO_ID,{title:'Medicaid ID missing',danger:true});return;}
   // Use the same vector PDF path as Print/PDF and Email Worker — works whether or not the invoice page is currently open
   var savedActive=document.querySelector('.page.active')&&document.querySelector('.page.active').id;
   var invPage=document.getElementById('page-invoice');
@@ -4682,6 +4688,8 @@ function createClient(opts){
   if(ncStatus==='active' && !((document.getElementById('nc-start-date')||{}).value||'').trim()){showAlert('Service Start Date is required when the status is Active.');return;}
   // The "must import a DHS-1210 to go Active" rule is CHAMPS-only — carrier clients don't use that form.
   if(ncStatus==='active' && ncProgram!=='carrier'){showAlert('A new client can’t start as Active — a DHS-1210 authorization is required first.\n\nCreate them as “In Progress”, then import the DHS-1210 on their Authorization tab to activate them.');return;}
+  var _cwNew=_cwPicked('nc-worker-val','nc-worker-search');
+  if(_cwNew.error){showAlert(_cwNew.error,{title:'Choose the caseworker',danger:true});return;}
   var name=(first+' '+last).trim();
   // Two clients may share a name (Release 7.15); the user confirms it is a different person.
   var _same=opts.sameNameOk?[]:_sameNameKeys(name);
@@ -4713,8 +4721,9 @@ function _doCreateClient(name,first,middle,last,nickname){
   p[name].state=document.getElementById('nc-state').value.trim();
   p[name].zip=document.getElementById('nc-zip').value.trim();
   p[name].county=document.getElementById('nc-county').value.trim();
-  p[name].worker=document.getElementById('nc-worker-search').value.trim();
-  p[name].caseworkerId=document.getElementById('nc-worker-val').value.trim();
+  var _cw=_cwPicked('nc-worker-val','nc-worker-search');
+  p[name].worker=_cw.name||'';
+  p[name].caseworkerId=_cw.id||'';
   p[name].caregiverId=(document.getElementById('nc-caregiver-val').value||'').trim();
   p[name].liveIn=document.getElementById('nc-live-in').checked;
   p[name].startDate=document.getElementById('nc-start-date').value||'';
@@ -4799,7 +4808,7 @@ function _icRec(){
     dob:v('nc-dob'),gender:v('nc-gender'),phone:v('nc-phone'),homePhone:v('nc-hphone'),clientEmail:v('nc-cemail'),
     preferredLanguage:v('nc-lang'),street:v('nc-street'),city:v('nc-city'),state:v('nc-state'),zip:v('nc-zip'),county:v('nc-county'),
     program:v('nc-program'),carrier:v('nc-carrier'),memberId:v('nc-member'),medicaidId:v('nc-medicaid'),medicare:v('nc-medicare'),
-    caregiver:v('nc-caregiver-val')?v('nc-caregiver-search'):'',caseworker:v('nc-worker-val')?v('nc-worker-search'):'',
+    caregiver:v('nc-caregiver-val')?v('nc-caregiver-search'):'',caseworker:_cwPicked('nc-worker-val','nc-worker-search').name||'',
     startDate:v('nc-start-date'),status:v('nc-status')||'inactive',auth:_icAuthPick()};
 }
 // Information still missing after creation. Not blockers — a client can be created without paperwork.
@@ -6269,6 +6278,19 @@ function cwSearch(input, hiddenId, dropId) {
     var noItem=document.createElement('div');noItem.style.cssText='padding:8px 12px;font-size:14px;color:#5B5B5B;';noItem.textContent='No caseworkers yet';drop.appendChild(noItem);
   }
   drop.style.display = 'block';
+}
+
+// Who a caseworker box means, read when it is saved: {id,name}, or {error}. The box keeps the id of the last
+// person clicked, so text typed over it must never be saved beside that id.
+function _cwPicked(valId,searchId){
+  var id=((document.getElementById(valId)||{}).value||'').trim(), typed=((document.getElementById(searchId)||{}).value||'').trim();
+  if(!typed)return {id:'',name:''};
+  var cws=getCaseworkers()||[], k=_cwNameKey(typed);
+  var hits=cws.filter(function(c){return c&&_cwNameKey(c.name)===k;});
+  var hit=hits.find(function(c){return id&&String(c.id)===id;})||(hits.length===1?hits[0]:null);
+  if(hit)return {id:String(hit.id),name:hit.name};
+  return {error:hits.length?'More than one caseworker is named “'+typed+'”. Click the right one in the Caseworker list, then save again.'
+    :'“'+typed+'” is not in your caseworker list, so nothing was saved. Click a name in the Caseworker list (or “+ Add” to create them), then save again.'};
 }
 
 //  CAREGIVER SEARCH AUTOCOMPLETE
@@ -8262,7 +8284,7 @@ function loadProfileIntoForm(prof){
   // Bill To: use caseworker's county code (e.g. "50-MACOMB"); fall back to county name
   var cwRec=_clientCaseworker(prof)||{};
   document.getElementById('billTo').value=(cwRec.agency||cwRec.county||'');
-  document.getElementById('worker').value=prof.worker||'';document.getElementById('worker2').value=prof.worker||'';
+  document.getElementById('worker').value=document.getElementById('worker2').value=cwRec.name||prof.worker||'';
   // Invoice bills at the client's own rate (set from their DHS-1210 authorization or manually),
   // falling back to the Settings state rate. NOT the caregiver's pay rate.
   document.getElementById('hourlyRate').value=clientInvoiceRate(prof);
@@ -8299,7 +8321,7 @@ function applyFullInvoice(data){
     }
   }catch(e){ console.warn('signature replay failed',e); }
   var f=['clientName','medicaidId','worker','billingPeriod','svcHH','svcMM','cplxHH','cplxMM','p1HH','p1MM','grandHH','grandMM','dateSubmitted','sigDate1','sigDate2'];
-  f.forEach(function(id){var el=document.getElementById(id);if(el&&data[id]!==undefined)el.value=data[id];});
+  f.forEach(function(id){var el=document.getElementById(id);if(el)el.value=data[id]==null?'':data[id];});   // a missing field is blank, never the last client's
   // The rate SAVED on the invoice wins: an invoice is a certified record of what was billed. Fall back to
   // the current rate only when it has none.
   var profCur=(activeProfileName&&curClient())||{};
@@ -8314,6 +8336,16 @@ function applyFullInvoice(data){
   var bp=data.billingPeriod||'',p=bp.split('/');rebuild(p.length===2&&p[1].length===4?daysIn(p[0],p[1]):31);
   if(data.tasks){applyStates(data.tasks);lastLoadedStates=data.tasks;}
   document.getElementById('showComplex').checked=data.hasComplex||false;toggleComplex();
+}
+// The client's name, Medicaid ID, caseworker and Bill To on the form, from the client's record as it is now.
+function _stampClientNow(prof){
+  prof=prof||{};
+  var set=function(id,v){ var e=document.getElementById(id); if(e)e.value=v; }, was=function(id){ return (document.getElementById(id)||{}).value||''; };
+  var cw=_clientCaseworker(prof)||{}, name=cw.name||prof.worker||'';
+  // A Bill To typed by hand is kept only for the caseworker it was typed for.
+  var bill=cw.agency||cw.county||(name&&_cwPrintedFits(was('worker'),{name:name})?was('billTo'):'');
+  if(prof.clientName){ set('clientName',prof.clientName); set('clientName2',prof.clientName); }
+  set('medicaidId',prof.medicaidId||''); set('worker',name); set('worker2',name); set('billTo',bill);
 }
 // The month on the form as MM/YYYY (written back), or '' after saying what is wrong.
 function _canonFormPeriod(){
@@ -8832,9 +8864,11 @@ function buildInvoiceHTML(){
     p1.outerHTML+(includeCplx?'\n'+cs.outerHTML:'')+'</body></html>';
 }
 
+var _NO_ID='The Client Medicaid ID Number on this invoice is blank. Enter it, then try again.';
 async function printInvoiceAsPDF(){
   var cn=document.getElementById('clientName')?document.getElementById('clientName').value.trim():'';
   var bp=document.getElementById('billingPeriod')?document.getElementById('billingPeriod').value.trim():'';
+  if(!_idKey((document.getElementById('medicaidId')||{}).value)){showAlert(_NO_ID,{title:'Medicaid ID missing',danger:true});return;}
   aiTrack('InvoicePrinted',{billingPeriod:bp});
   var btn=document.querySelector('button[onclick="printInvoiceAsPDF()"]');
   var oldText=btn?btn.textContent:'';
@@ -9301,9 +9335,9 @@ async function loadInvoiceForCapture(clientName,inv,period){
   var _d=(inv&&inv.data)||{};
   var cwRecCapture=_clientCaseworker(prof)||{};
   document.getElementById('billTo').value=(_d.billTo||cwRecCapture.agency||cwRecCapture.county||'');
-  document.getElementById('worker').value=(_d.worker||prof.worker||cwRecCapture.name||'');
-  document.getElementById('worker2').value=(_d.worker||prof.worker||cwRecCapture.name||'');
-  if(_d.medicaidId)document.getElementById('medicaidId').value=_d.medicaidId;
+  document.getElementById('worker').value=(_d.worker||cwRecCapture.name||prof.worker||'');
+  document.getElementById('worker2').value=(_d.worker||cwRecCapture.name||prof.worker||'');
+  if(_idKey(_d.medicaidId))document.getElementById('medicaidId').value=_d.medicaidId;
   // An invoice certifies the dates it was SIGNED on. Forcing today() meant reprinting a March
   // invoice in August produced a certified form dated August.
   document.getElementById('dateSubmitted').value=(_d.dateSubmitted||today());
@@ -9541,6 +9575,10 @@ function _emailSig(){return '<p>'+_emailClose()+'<br><b>Thomas Jaboro</b><br>Lib
 
 // ── Send single invoice email ─────────────────────────────────
 // Shows who the invoice is about to go to. An email cannot be unsent.
+function _blankBoxes(d){
+  return [['clientName','Client Name'],['worker','Attention'],['dateSubmitted','Date Submitted'],['sigDate1','the date beside the signature']]
+    .filter(function(f){return !String(d[f[0]]||'').trim();}).map(function(f){return f[1];});
+}
 function _confirmInvoiceTo(recName,printed,bp,cw,to){
   var onForm=((document.getElementById('worker')||{}).value||'').trim(), notes=[];
   if(printed&&_cwNameKey(printed)!==_cwNameKey(recName))notes.push('the invoice is made out to “'+printed+'”');
@@ -9587,6 +9625,10 @@ async function sendEmail(){
     // forced to 'draft' because validateInvoiceForSend skips submitted/paid, and a re-send must be checked.
     var _liveSE={ billingPeriod:bp, status:'draft', data:captureFullInvoice() };
     var _kinds=[], issuesSE=validateInvoiceForSend(recName,profSE,_liveSE,cwRecSE,_kinds);
+    // The PDF prints the box as it is, blank included.
+    if(_idKey(profSE.medicaidId)&&!_idKey(_liveSE.data.medicaidId)){ issuesSE.push(_NO_ID); _kinds.push('stop'); }
+    var _blank=_blankBoxes(_liveSE.data);
+    if(_blank.length){ issuesSE.push('Blank on this invoice: '+_blank.join(', ')+'. Fill in what is missing, then try again.'); _kinds.push('stop'); }
     // Re-sending a Submitted invoice for the same time: its approval may have been replaced since.
     var _again=!!invSE&&invSE.status==='submitted'&&_billedMins(_billedInv(invSE).data)===_billedMins(_liveSE.data);
     var _stops=issuesSE.filter(function(t,i){return _kinds[i]==='stop'||(_kinds[i]==='approval'&&!_again);});
@@ -9848,7 +9890,7 @@ function copyMonth(){
   // Smart fill: capture current task state to carry forward
   var states=captureStates();
   var cn=document.getElementById('clientName').value;
-  var mid=((activeProfileName&&curClient())||{}).medicaidId||document.getElementById('medicaidId').value;
+  var mid=document.getElementById('medicaidId').value;
   var hr=document.getElementById('hourlyRate').value;
   var bt=document.getElementById('billTo').value; // carries forward the address string
   var wk=document.getElementById('worker').value;
@@ -9868,6 +9910,7 @@ function copyMonth(){
   document.getElementById('medicaidId').value=mid;
   document.getElementById('hourlyRate').value=stateRate();document.getElementById('billTo').value=bt;
   document.getElementById('worker').value=wk;document.getElementById('worker2').value=wk;
+  var _now=activeProfileName&&curClient(); if(_now)_stampClientNow(_now);   // the new month is for the client as they are now
   document.getElementById('dateSubmitted').value=T2;document.getElementById('sigDate1').value=T2;document.getElementById('sigDate2').value=T2;
   document.getElementById('showComplex').checked=hc;toggleComplex();
   rebuild(daysIn(String(m).padStart(2,'0'),String(y)));applyStates(states);resetSigArea(1);resetSigArea(2);
@@ -13967,6 +14010,18 @@ function billingAcceptRate(period,rate){
 }
 // Per-invoice validation — returns array of issue strings (empty = ready)
 // kinds (optional) collects, for each issue, 'ask' (the owner may send anyway), 'approval' or 'stop'.
+// Is this printed name the caseworker's, give or take a middle name or an initial? Never when it is
+// exactly someone else's in the list.
+function _cwPrintedFits(printed,cw){
+  var k=_cwNameKey(printed); if(k===_cwNameKey(cw.name))return true;
+  if(getCaseworkers().some(function(c){return c&&_cwNameKey(c.name)===k;}))return false;
+  return _dhsNamesFit(printed,cw.name);
+}
+// Is Bill To another caseworker's office? One typed by hand matches no office and is left alone.
+function _billToElsewhere(billTo,cw){
+  var k=_cwNameKey(billTo), office=function(c){return _cwNameKey(c&&(c.agency||c.county));};
+  return !!k&&!!office(cw)&&k!==office(cw)&&getCaseworkers().some(function(c){return office(c)===k;});
+}
 function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
   var out=[], add=function(kind,t){ out.push(t); if(kinds)kinds.push(kind); }, issues={push:function(t){ add('stop',t); }};
   if(!inv)return ['No invoice for this period — fill out the invoice first'];
@@ -13976,7 +14031,7 @@ function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
   if(inv._refused)issues.push('This invoice has changes the server refused. Open the client and save it to settle them first.');
   else if(inv._conflict)issues.push('Someone else changed this invoice. Open the client and choose which version to keep first.');
   if(inv.sendState==='sending'||inv.sendState==='uncertain')issues.push('Its last send was not confirmed. Check Outlook’s Sent Items, then settle it at the top of this page.');
-  if(!prof.medicaidId)issues.push('Missing Medicaid ID');
+  if(!_idKey(prof.medicaidId))issues.push('Missing Medicaid ID');
   // The PDF prints the ID saved on the invoice, so it has to be this client's.
   else if(_idKey(d.medicaidId)&&_idKey(d.medicaidId)!==_idKey(prof.medicaidId))
     issues.push('The invoice prints Medicaid ID '+d.medicaidId+', but the client’s file says '+prof.medicaidId+'. Correct whichever is wrong, then save.');
@@ -13988,6 +14043,13 @@ function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
   if(!prof.worker&&!prof.caseworkerId)issues.push('No caseworker assigned');
   else if(!cwRec||!cwRec.name)
     issues.push('Assigned caseworker "'+(prof.worker||prof.caseworkerId)+'" no longer exists — reassign this client. Nothing is sent for them until then.');
+  // The PDF names the caseworker saved on the invoice; the email goes to the one on the client.
+  if(cwRec&&cwRec.name&&_cwNameKey(d.worker)&&!_cwPrintedFits(d.worker,cwRec))
+    add('ask','The invoice names “'+d.worker+'” as the caseworker, but it would be emailed to '+cwRec.name+'. Open the invoice and check Attention and Bill To, then save.');
+  else if(_billToElsewhere(d.billTo,cwRec))
+    add('ask','The invoice is billed to '+d.billTo+', but '+cwRec.name+' is with '+(cwRec.agency||cwRec.county)+'. Open the invoice and check Bill To, then save.');
+  if(!clientWasActiveInPeriod(prof,inv.billingPeriod))
+    add('approval','This client’s service starts '+showDate(prof.startDate)+', after '+inv.billingPeriod+'.');
   // Total Time HH must be present
   if(!d.svcHH||String(d.svcHH).trim()===''){
     var hasTask=d.tasks&&d.tasks.svc&&d.tasks.svc.some(function(r){return r&&r.some(function(c){return c;});});
@@ -14019,6 +14081,9 @@ function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
     else if(a&&billed>_hmMins(a.hours,a.minutes))
       add('approval','Billed time ('+_hmTxt(billed)+') exceeds the authorized '+a.hours+':'+_padMin(a.minutes||0));
     if(d.hasComplex){
+      // Page 2 prints only when a complex care task is checked (captureInvoicePDFVector).
+      if(_cplx>0&&!((d.tasks&&d.tasks.cplx)||[]).some(function(r){return r&&r.some(function(c){return c;});}))
+        issues.push('Complex care time is entered but no complex care task is checked, so page 2 would be left out. Check the tasks on page 2.');
       if(_grand==null)issues.push('Complex care is included but “Total Time for Billing Period” is blank. Enter '+_hmTxt(_svc+_cplx)+'.');
       else if(_grand!==_svc+_cplx)issues.push('“Total Time for Billing Period” is '+_hmTxt(_grand)+', but the two pages add up to '+_hmTxt(_svc+_cplx)+'. Correct whichever is wrong.');
       if(_p1!=null&&_p1!==_svc)issues.push('“Total Time from Previous Page” is '+_hmTxt(_p1)+', but page 1 says '+_hmTxt(_svc)+'.');
@@ -14063,14 +14128,13 @@ function _sendGroups(period){
     if(isCarrierClient(prof))return;   // managed-care clients are billed by the carrier
     if(!clientWasActiveInPeriod(prof,period))return;
     var rawWorker=(prof.worker||'').trim();
-    var cwRec=cws.find(function(c){return c.id&&prof.caseworkerId&&String(c.id)===String(prof.caseworkerId);})||
-              cws.find(function(c){return (c.name||'').trim().toLowerCase()===rawWorker.toLowerCase()&&rawWorker;})||{};
+    var cwRec=_clientCaseworker(prof,cws)||{};   // the same rule the send itself uses
     // The caseworker's id if known, else the name typed on the client.
     var gk=cwRec.id?'cw:'+cwRec.id:(rawWorker?'nm:'+rawWorker.toLowerCase():'(No Worker Assigned)');
     if(!groups[gk])groups[gk]={cwName:(cwRec.name||rawWorker||'(No Worker Assigned)').trim(),cwRec:cwRec,email:cwRec.email||'',clients:[]};
     var inv=_findInv(prof.invoices,period), st=inv?(inv.status||'draft'):'none', issues=validateInvoiceForSend(name,prof,inv,cwRec);
     groups[gk].clients.push({key:key,name:name,medicaidId:prof.medicaidId||'',inv:inv,invStatus:st,hasIssues:issues.length>0,issues:issues,
-      dollars:inv?_billDollars(inv):null,state:st==='none'?'missing':(st==='submitted'||st==='paid')?'sent':issues.length?'blocked':'ready'});
+      dollars:inv?_billDollars(inv):null,seen:inv?_billSeen(inv):null,state:st==='none'?'missing':(st==='submitted'||st==='paid')?'sent':issues.length?'blocked':'ready'});
   });
   return Object.keys(groups).map(function(k){return groups[k];}).sort(function(a,b){return a.cwName.localeCompare(b.cwName);});
 }
@@ -14098,7 +14162,7 @@ function _previewMonthlyInvoicesRender(period,target,invoicedOnly){
   html+=head('Going out',all.ready.length,all.ready.length?'':'Nothing is ready to send for '+period+'.');
   out.forEach(function(g){
     var ready=g.clients.filter(function(c){return c.state==='ready';});
-    var pass=g.clients.filter(function(c){return !invoicedOnly||c.inv;}).map(function(c){return {key:c.key,name:c.name,medicaidId:c.medicaidId,invStatus:c.invStatus,hasIssues:c.hasIssues,issues:c.issues,dollars:c.dollars};});
+    var pass=g.clients.filter(function(c){return !invoicedOnly||c.inv;}).map(function(c){return {key:c.key,name:c.name,medicaidId:c.medicaidId,invStatus:c.invStatus,hasIssues:c.hasIssues,issues:c.issues,dollars:c.dollars,seen:c.seen};});
     html+='<div class="cw-email-card"><div class="cw-email-hdr"><div style="flex:1;min-width:160px;"><div class="cw-email-name">'+esc(g.cwName)+'</div><div class="bill-hint">'+esc(g.email)+'</div></div>'+
       '<button class="btn btn-secondary btn-sm" onclick=\'sendMonthlyEmail('+esc(JSON.stringify(g.email))+','+esc(JSON.stringify(g.cwName))+','+esc(JSON.stringify(pass))+','+esc(JSON.stringify(period))+')\'>Review email ('+_plural(ready.length,'invoice')+')</button></div>'+
       ready.map(function(c){
@@ -14173,6 +14237,12 @@ function _billDollars(inv){
   inv=_billedInv(inv); var h=_billHours(inv); if(h==null)return null;
   var d=(inv&&inv.data)||{}, r=parseFloat(String(d.hourlyRate!=null&&String(d.hourlyRate).trim()!==''?d.hourlyRate:stateRate()).replace(/[^0-9.]/g,''));
   return isNaN(r)?null:+(h*r).toFixed(2);
+}
+// The time and amount a send was confirmed on.
+function _billSeen(inv){ return _billHM(_billHours(inv))+', '+_billAmount(inv); }
+function _seenChanged(c,inv){
+  var now=c.seen&&inv?_billSeen(inv):'';
+  return now&&now!==c.seen?'its invoice changed from '+c.seen+' to '+now:'';
 }
 function _billAmount(inv){ var n=_billDollars(inv); return n==null?'—':_money(n); }
 function _monthShort(period){
@@ -14770,7 +14840,7 @@ function _dhsBuildFirstInvoice(res, prof, period, firstDay){
   var T=today();
   return {
     data:{
-      clientName:(prof&&prof.clientName)||'', medicaidId:(prof&&prof.medicaidId)||'', worker:(prof&&prof.worker)||'',
+      clientName:(prof&&prof.clientName)||'', medicaidId:(prof&&prof.medicaidId)||'', worker:_cwBill.name||(prof&&prof.worker)||'',
       billingPeriod:period, hourlyRate:rate, billTo:billTo,
       svcHH:hours, svcMM:mins, cplxHH:'', cplxMM:'', p1HH:'', p1MM:'', grandHH:hours, grandMM:mins,
       dateSubmitted:T, sigDate1:T, sigDate2:T, hasComplex:false, tasks:{svc:grid, cplx:[]}
@@ -15225,7 +15295,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
   var _cwsNow=getCaseworkers();
   var _changed=[];
   var withInv=readyToSend.filter(function(c){
-    var why=_billingRecheck(profiles[_pk(c)],c.name,period,email,_cwsNow);
+    var why=_billingRecheck(profiles[_pk(c)],c.name,period,email,_cwsNow)||_seenChanged(c,_findInv(profiles[_pk(c)].invoices,period));
     if(why){_changed.push(c.name+' ('+why+')');return false;}
     return true;
   });
@@ -15289,6 +15359,8 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
       _skippedNoInvoice.push(c.name);
       continue;
     }
+    var _moved=_seenChanged(c,inv);   // choosing a signature takes time
+    if(_moved){ _pdfFailed.push(c.name+' ('+_moved+')'); continue; }
     try{
       var _pin=_sendPin(inv,prof);   // before the PDF, so a change made while it renders refuses the claim
       var base64=await _captureInvoiceFor(_pk(c),inv,period);
@@ -15307,7 +15379,7 @@ async function _doMonthlyEmailSendInner(email,workerName,period,readyToSend,alre
   if(pl)pl.textContent='Sending email to '+workerName+'…';
 
   if(_pdfFailed.length){
-    showAlert('These invoices could not be turned into a PDF, so they were NOT included in '+workerName+
+    showAlert('These invoices were NOT included in '+workerName+
       '’s email and are still Draft:\n\n• '+_pdfFailed.join('\n• '),{title:'Some invoices were left out',danger:true});
   }
   if(!attachments.length){

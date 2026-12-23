@@ -263,14 +263,14 @@ test('Email Worker sends nothing if the invoice on screen changed while it was s
   w.getClients().c7.clientStatus = 'active'; w.getClients().c7.caseworkerId = 'cw1'; w.saveClients(w.getClients());
   w.saveCaseworkersLS([{ id: 'cw1', name: 'Casey', email: 'cw@example.com' }]);
   w._setActiveClient('c7');
-  let screen = { svcHH: '10' };
+  let screen = { svcHH: '10', medicaidId: '1111' };
   stub(w, 'captureFullInvoice', () => JSON.parse(JSON.stringify(screen)));
   stub(w, 'validateInvoiceForSend', () => []);
   let pdfs = 0; stub(w, 'captureInvoicePDF', async () => { pdfs++; return 'B64'; });
   let mails = 0; stub(w, 'sendMailGraph', async () => { mails++; return { ok: true }; });
   const alerts = []; stub(w, 'showAlert', (m) => alerts.push(String(m)));
   w.eval("spToken='t'");
-  stub(w, 'saveProfileSP', async () => { screen = { svcHH: '99' }; const c = w.getClients(); c.c7.invoices.forEach((i) => { i.dbId = 1; }); w.saveClients(c); });
+  stub(w, 'saveProfileSP', async () => { screen = { svcHH: '99', medicaidId: '1111' }; const c = w.getClients(); c.c7.invoices.forEach((i) => { i.dbId = 1; }); w.saveClients(c); });
   await w.sendEmail().catch(() => {});
   w.eval("spToken=null");
   eq([pdfs, mails], [0, 0]);

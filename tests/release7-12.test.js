@@ -209,7 +209,7 @@ test('Email Worker on a twin saves, reserves and sends that twin\'s invoice', as
   if (!w.document.getElementById('sendEmailInvBtn')) w.document.body.insertAdjacentHTML('beforeend', '<button id="sendEmailInvBtn"></button>');
   w.document.getElementById('clientName').value = 'Jane Doe';
   w.document.getElementById('billingPeriod').value = P;
-  stub(w, 'validateInvoiceForSend', () => []); stub(w, 'captureFullInvoice', () => ({ svcHH: '10' }));
+  stub(w, 'validateInvoiceForSend', () => []); stub(w, 'captureFullInvoice', () => ({ svcHH: '10', medicaidId: '2222' }));
   stub(w, 'captureInvoicePDF', async () => 'PDF'); stub(w, 'logEmailSend', () => {});
   w.spToken = 'token';
   serverStub(w, s, (url, body) => {
