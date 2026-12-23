@@ -49,7 +49,7 @@ test('a hidden left-over total does not hold an invoice that was corrected below
 });
 test('complex care: the printed totals must add up, and the pages together may not exceed the approval', () => {
   const { w } = app(), p = client(auth(20, '12/01/2026'));
-  const cx = (x) => time('16', Object.assign({ hasComplex: true, cplxHH: '4', cplxMM: '00', grandHH: '20', grandMM: '00' }, x));
+  const cx = (x) => time('16', Object.assign({ hasComplex: true, cplxHH: '4', cplxMM: '00', grandHH: '20', grandMM: '00', tasks: { svc: [[true]], cplx: [[true]] } }, x));
   assert.deepStrictEqual(issues(w, p, cx()), []);
   assert.deepStrictEqual(issues(w, p, cx({ p1HH: '16', p1MM: '00' })), []);
   assert.match(issues(w, p, cx({ grandHH: '19' })).join(), /is 19:00, but the two pages add up to 20:00/);
