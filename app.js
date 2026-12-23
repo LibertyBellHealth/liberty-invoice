@@ -14010,6 +14010,10 @@ function billingAcceptRate(period,rate){
 }
 // Per-invoice validation — returns array of issue strings (empty = ready)
 // kinds (optional) collects, for each issue, 'ask' (the owner may send anyway), 'approval' or 'stop'.
+// Page 1 bills time with no service marked on any day.
+function _hoursNoTasks(d){
+  return (_hmMins(d.svcHH,d.svcMM)||0)>0&&!((d.tasks&&d.tasks.svc)||[]).some(function(r){return r&&r.some(function(c){return c;});});
+}
 // Is this printed name the caseworker's, give or take a middle name or an initial? Never when it is
 // exactly someone else's in the list.
 function _cwPrintedFits(printed,cw){
@@ -14055,7 +14059,9 @@ function validateInvoiceForSend(name,prof,inv,cwRec,kinds){
     var hasTask=d.tasks&&d.tasks.svc&&d.tasks.svc.some(function(r){return r&&r.some(function(c){return c;});});
     if(!hasTask)issues.push('Total Time empty AND no tasks checked');
     else issues.push('Total Time hours blank');
-  }
+  }else if(_hoursNoTasks(d))
+    add('ask','Hours are billed but no tasks are checked. Open the invoice and check the tasks provided, then save.'+
+      (hasAuthorization(prof)&&!((authForPeriod(prof,inv.billingPeriod)||{}).tasks||[]).length?' The approval on file has no task list, so none were filled in.':''));
   // Sanity-check the billed time itself, not just its presence: a typo would otherwise print onto the
   // certified MSA-1904 and go to MDHHS as a claim.
   var _hm=function(hhKey,mmKey,label){
