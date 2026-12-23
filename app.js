@@ -5935,6 +5935,12 @@ function _typedSecret(el){
 // Once masked, a value that was only looked at leaves the page too; it is fetched again when needed.
 function _dropFetched(inp){ if(inp.dataset.fetched&&inp.value===inp.dataset.fetched){ inp.value=''; inp.dataset.fetched=''; } }
 function _showFetched(inp,v){ inp.value=v; inp.dataset.fetched=v; }
+// The server refuses when it can't log the view. Say so: an empty field would look like none on file.
+function _fetchSecret(path){
+  var gen=_authGen;
+  return fetch(API_BASE+path,{headers:apiHeaders()}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;})
+    .then(function(d){ if(!d&&gen===_authGen)showToast('Couldn\u2019t load this from the server, so it isn\u2019t shown. Try again in a minute.',6000); return d; });
+}
 function _revealCgSsnField(inp,id){
   if(!inp)return;
   _revealSecret(inp);
@@ -5942,8 +5948,7 @@ function _revealCgSsnField(inp,id){
   if(inp.dataset.fetching==='1')return;
   inp.dataset.fetching='1';
   var gen=_authGen;
-  fetch(API_BASE+'/caregivers/'+encodeURIComponent(id)+'/ssn',{headers:apiHeaders()})
-    .then(function(r){return r.ok?r.json():null;})
+  _fetchSecret('/caregivers/'+encodeURIComponent(id)+'/ssn')
     .then(function(d){
       if(gen!==_authGen)return;   // answered after sign-out
       if(d&&typeof d.ssn==='string'&&!inp.value) _showFetched(inp,d.ssn);
@@ -5962,8 +5967,7 @@ function _revealClientSsnField(inp,name){
   if(!id||!prof.ssnLast4||inp.dataset.fetching==='1')return;
   inp.dataset.fetching='1';
   var gen=_authGen;
-  fetch(API_BASE+'/homecare-clients/'+encodeURIComponent(id)+'/ssn',{headers:apiHeaders()})
-    .then(function(r){return r.ok?r.json():null;})
+  _fetchSecret('/homecare-clients/'+encodeURIComponent(id)+'/ssn')
     // Only into the same field, still on the page, and still signed in.
     .then(function(d){ if(gen===_authGen&&d&&typeof d.ssn==='string'&&!inp.value&&inp.isConnected) _showFetched(inp,d.ssn); })
     .catch(function(){})
@@ -6040,8 +6044,7 @@ function _revealMiloginField(inp,id){
   _revealSecret(inp);
   if(inp.value||!id)return;                 // already fetched / user typed one / new caregiver
   var gen=_authGen;
-  fetch(API_BASE+'/caregivers/'+encodeURIComponent(id)+'/milogin',{headers:apiHeaders()})
-    .then(function(r){return r.ok?r.json():null;})
+  _fetchSecret('/caregivers/'+encodeURIComponent(id)+'/milogin')
     .then(function(d){
       if(gen!==_authGen||!_miloginStillCurrent(id))return;   // signed out, or moved to another caregiver
       if(d&&typeof d.milogin_password==='string'&&!inp.value)_showFetched(inp,d.milogin_password);
@@ -6077,12 +6080,12 @@ function revealMilogin(inputId,btn,cgIdArg){
   if(!id){toggleMask(inputId,btn);return;} // new caregiver — nothing stored yet
   var orig=btn?btn.textContent:'';if(btn)btn.textContent='…';
   var gen=_authGen;
-  fetch(API_BASE+'/caregivers/'+encodeURIComponent(id)+'/milogin',{headers:apiHeaders()})
-    .then(function(r){return r.ok?r.json():null;})
+  _fetchSecret('/caregivers/'+encodeURIComponent(id)+'/milogin')
     .then(function(d){
       if(btn)btn.textContent=orig||'Show';
       if(gen!==_authGen||!_miloginStillCurrent(id))return;   // signed out, or A's password into B's form
-      if(d&&typeof d.milogin_password==='string')_showFetched(inp,d.milogin_password);
+      if(!d)return;
+      if(typeof d.milogin_password==='string')_showFetched(inp,d.milogin_password);
       toggleMask(inputId,btn);
     })
     .catch(function(){if(btn)btn.textContent=orig||'Show';});
@@ -7486,18 +7489,25 @@ function _askBackupPassword(opts,cb){
 }
 var _BACKUP_PW_MSG='This backup includes full SSNs and MI Login passwords, so it will be locked with a password. '+
   'You will need this password to restore it. It is not saved anywhere \u2014 if you lose it, this file cannot be restored.';
+// Full SSNs and MI Login passwords leave the app only in the owner's hands, locked with a password.
+function _fullBackupRefused(password){
+  if(!isInvoiceAdmin())return 'Only the account owner can make a backup with full SSNs.';
+  return password?'':'A full backup must be locked with a password.';
+}
 function exportProfiles(){
+  var owner=isInvoiceAdmin();
   var p=getClients();if(!Object.keys(p).length){showConfirm('No clients yet.',function(){},{title:'Nothing to Export',okText:'OK',danger:false});return;}
   // Ask whether to include plaintext SSN (default: masked)
   showConfirm(
     'Export client data as JSON for backup or transfer between devices.\n\n'+
-    'By default, SSN is masked (last 4 digits only). Choose "Include Full SSN" if this backup will be used to restore data — only do this if you will store the file in a secure location (encrypted drive, OneDrive, etc).',
+    (owner?'By default, SSN is masked (last 4 digits only). Choose "Include Full SSN" if this backup will be used to restore data — only do this if you will store the file in a secure location (encrypted drive, OneDrive, etc).'
+      :'SSNs are masked (last 4 digits only). Only the account owner can include full SSNs.'),
     function(){doExportProfiles(false);},
     {
       title:'Export Clients (JSON)',
       okText:'Export with Masked SSN',
       danger:false,
-      extraText:'Include Full SSN',
+      extraText:owner?'Include Full SSN':'',
       extraDanger:true,
       onExtra:function(){_askBackupPassword({title:'Lock this backup',message:_BACKUP_PW_MSG,confirm:true,okText:'Export'},function(pw){doExportProfiles(true,pw);});}
     }
@@ -7622,6 +7632,7 @@ async function pruneOldOneDriveBackups(){
 // One-click backup straight to user's OneDrive via Microsoft Graph.
 // Asks whether to include full SSN, then uploads to /Liberty Home Care Backups/.
 async function backupToOneDrive(){
+  var owner=isInvoiceAdmin();
   if(!spToken){
     showConfirm('Sign in with your Microsoft account to back up to OneDrive.',function(){signIn();},{title:'Sign In Required',okText:'Sign In',danger:false});
     return;
@@ -7629,13 +7640,14 @@ async function backupToOneDrive(){
   showConfirm(
     'Back up all client data to your OneDrive?\n\n'+
     'File goes to: OneDrive / Liberty Home Care Backups /\n\n'+
-    'SSN is masked by default. Choose "Include Full SSN" if this backup needs to restore real SSNs (file stays on YOUR OneDrive — covered by your Microsoft BAA).',
+    (owner?'SSN is masked by default. Choose "Include Full SSN" if this backup needs to restore real SSNs (file stays on YOUR OneDrive — covered by your Microsoft BAA).'
+      :'SSNs are masked (last 4 digits only). Only the account owner can include full SSNs.'),
     function(){doBackupToOneDrive(false);},
     {
       title:'Backup to OneDrive',
       okText:'Backup with Masked SSN',
       danger:false,
-      extraText:'Include Full SSN',
+      extraText:owner?'Include Full SSN':'',
       extraDanger:true,
       onExtra:function(){_askBackupPassword({title:'Lock this backup',message:_BACKUP_PW_MSG,confirm:true,okText:'Back up'},function(pw){doBackupToOneDrive(true,false,pw);});}
     }
@@ -7690,7 +7702,7 @@ async function _fetchSsnForBackup(){
 }
 async function doBackupToOneDrive(includeFullSSN,silent,password){
   // Never write real SSNs/credentials to a file without a password.
-  if(includeFullSSN&&!password){ if(!silent)showAlert('A full backup must be locked with a password.'); return null; }
+  var no=includeFullSSN&&_fullBackupRefused(password); if(no){ if(!silent)showAlert(no); return null; }
   var btn=document.getElementById('oneDriveBackupBtn');
   var oldText=btn?btn.textContent:'';
   if(btn&&!silent){btn.disabled=true;btn.textContent='Refreshing from DB…';}
@@ -7876,7 +7888,7 @@ function _incompleteNote(list){
   return list&&list.length?'\n\u26a0\ufe0f Could not read '+list.join(' and ')+'. The file is marked INCOMPLETE and can\u2019t fully rebuild a lost database, so make another one.\n':'';
 }
 async function doExportProfiles(includeFullSSN,password){
-  if(includeFullSSN&&!password){showAlert('A full backup must be locked with a password.');return;}
+  var no=includeFullSSN&&_fullBackupRefused(password); if(no){showAlert(no);return;}
   showToast('Getting the latest from the database\u2026',3000);
   var stale=await _refreshForBackup();
   if(stale.length&&!(await _askStaleBackup(stale)))return;
@@ -7894,7 +7906,7 @@ function _logRosterExport(includeFullSSN){
   }catch(e){ console.error('export audit failed',e); }
 }
 function _doExportProfiles(includeFullSSN,sec,password,stale){
-  if(includeFullSSN&&!password){ showAlert('A full backup must be locked with a password.'); return Promise.resolve(); }
+  var no=includeFullSSN&&_fullBackupRefused(password); if(no){ showAlert(no); return Promise.resolve(); }
   var pl=_buildBackupPayload(includeFullSSN,sec&&sec.creds,sec&&sec.ssns,sec&&sec.clientSsns,{secrets:sec,stale:stale}), short=pl._incomplete||[];
   var fname='liberty_clients_'+_localYmd()+_BACKUP_ENV_TAG+(includeFullSSN?'_FULL':'_masked')+(short.length?'_INCOMPLETE':'')+'.json';
   function save(text){
