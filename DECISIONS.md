@@ -223,6 +223,10 @@ whole if anything fails. Sent or paid invoices come back only for the owner. The
 merges a backup itself; it reloads from the server afterwards. A save that finds its client deleted
 on the server always asks before recreating it.
 
+Only the account owner can make a backup with full SSNs and MI Login passwords; staff get the masked one.
+The check is in the screens. The server still gives signed-in staff one number at a time, because the work
+needs it, but only once the view is logged: no log row, no number.
+
 ## archive-not-delete
 
 Owner decision, 2026-12-19. Financial history is never deleted. A client with any Submitted or Paid
