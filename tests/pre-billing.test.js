@@ -18,7 +18,7 @@ const NEW = { id: 'cw2', name: 'New Worker', email: 'new@example.com', agency: '
 const auth = (h, d) => ({ hours: h, minutes: 0, effectiveDate: d || '05/01/2026', tasks: [{ task: 'Bathing', freq: '7 days per week' }] });
 const inv = (p, d) => ({ billingPeriod: p, status: 'draft', dbId: 1, savedAt: '12/1/2026, 9:00:00 AM', data: Object.assign({
   clientName: 'Pat Doe', medicaidId: '1111', billingPeriod: p, worker: 'Old Worker', billTo: '50-MACOMB', svcHH: '20', svcMM: '00',
-  hourlyRate: '27.00', sigId: 's1', dateSubmitted: '12/31/2026', sigDate1: '12/31/2026' }, d) });
+  hourlyRate: '27.00', sigId: 's1', dateSubmitted: '12/31/2026', sigDate1: '12/31/2026', tasks: { svc: [[true]], cplx: [] } }, d) });
 const real = {};
 after(() => loadApp().close());
 function app(client, cws) {
@@ -28,7 +28,7 @@ function app(client, cws) {
   s.stub = (n, f) => { if (!(n in real)) real[n] = w[n]; w[n] = f; };
   ['renderOverviewPane', 'updateStats', 'renderSidebarClients', 'renderClientTable', 'revalidate', '_auditClientRef', 'addAuditEntry', 'renderUndoBanner',
     'previewMonthlyInvoices', '_syncReassessTask', 'logActivity', 'showToast', '_auditWithSave', 'renderAuthPane', 'closeMonthlyInvModal'].forEach((n) => s.stub(n, () => {}));
-  s.stub('_blankBoxes', w._realBlankBoxes);
+  s.stub('_blankBoxes', w._realBlankBoxes); s.stub('_hoursNoTasks', w._realHoursNoTasks);
   s.stub('isInvoiceAdmin', () => true); s.stub('getSigs', () => [{ id: 's1', data: 'x' }]);
   s.stub('showAlert', (m) => s.alerts.push(String(m))); s.stub('showConfirm', (m, ok) => { s.asks.push(String(m)); s.ok = ok; });
   s.stub('saveProfileSP', async () => { s.saves++; return {}; });
@@ -162,6 +162,20 @@ test('complex care time goes out only when the PDF will have page 2', async () =
   }
 });
 
+test('hours with no task checked are held, and Generate’s empty grid says why', () => {
+  const none = /Hours are billed but no tasks are checked/, why = /approval on file has no task list/;
+  for (const tasks of [undefined, {}, { svc: [] }, { svc: [[false, false], null] }]) {
+    const { w, s } = app({ invoices: [inv(DEC, { tasks })] });
+    assert.match(s.check(DEC, { tasks }), none); assert.doesNotMatch(s.check(DEC, { tasks }), why);
+    assert.strictEqual(w._sendGroups(DEC)[0].clients[0].state, 'blocked');
+  }
+  assert.match(s0({ svcHH: '0', svcMM: '30' }), none); assert.doesNotMatch(s0({ svcHH: '0', svcMM: '00' }), none, 'no page 1 time, nothing to mark');
+  const { w, s } = app({ authorization: Object.assign(auth(20), { tasks: [] }) });
+  assert.match(s.check(DEC, w._dhsBuildFirstInvoice({ hours: 20, minutes: 0, tasks: [] }, s.rec(), DEC).data), why);
+  assert.strictEqual(s.check(DEC), '');
+});
+const s0 = (d) => app().s.check(DEC, Object.assign({ tasks: { svc: [[false]] } }, d));
+
 // ── Email Worker, Print and Download ────────────────────────────
 async function email(client, data, period) {
   const a = app(Object.assign({ invoices: [inv(period || DEC, data)] }, client));
@@ -176,6 +190,11 @@ test('Email Worker refuses a form with a blank name, Attention or date', async (
   for (const [f, says] of [['clientName', /Client Name/], ['worker', /Attention/], ['dateSubmitted', /Date Submitted/], ['sigDate1', /beside the signature/]]) {
     const s = await email({}, { [f]: undefined }); assert.match(s.alerts.join(), says); assert.strictEqual(s.pdfs, 0);
   }
+});
+test('Email Worker asks before sending hours with no tasks, and sends only on a yes', async () => {
+  const s = await email({}, { tasks: { svc: [[false]], cplx: [] } });
+  assert.match(s.asks.join(), /no tasks are checked[\s\S]*Send anyway\?/); assert.strictEqual(s.pdfs, 0);
+  s.ok(); for (let i = 0; i < 4; i++) await tick(); assert.strictEqual(s.pdfs, 1);
 });
 test('Print and Download refuse a form with no Medicaid ID', async () => {
   for (const [form, pdfs] of [['--', 0], ['1111', 1]]) {
