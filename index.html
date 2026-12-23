@@ -114,7 +114,7 @@ function aiTrack(name, props){
 <div id="loginWall" style="position:fixed;inset:0;z-index:99999;background:#222222;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;">
   <div style="color:#fff;font-size:22px;font-weight:700;letter-spacing:0.5px;">Liberty Home Care</div>
   <div style="color:#B5B5B5;font-size:14px;">Client Manager</div>
-  <div id="loginWallMsg" style="color:#B5B5B5;font-size:13px;margin-top:8px;">Verifying authentication…</div>
+  <div id="loginWallMsg" style="color:#B5B5B5;font-size:14px;margin-top:8px;">Verifying authentication…</div>
   <button id="loginWallBtn" onclick="signIn()" style="display:none;margin-top:8px;padding:10px 28px;background:#55232C;color:#fff;border:none;border-radius:6px;font-size:15px;font-weight:600;cursor:pointer;">Sign In with Microsoft</button>
 </div>
 
@@ -249,11 +249,11 @@ function aiTrack(name, props){
       <div id="clientTableEmpty" style="display:none;" class="ct-empty">No clients match your filters.</div>
       <!-- Pagination footer: count on left, page-size selector + page controls on right -->
       <div style="padding:10px 16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-        <span id="clientTableCount" style="font-size:12px;color:var(--text-muted);"></span>
+        <span id="clientTableCount" style="font-size:14px;color:var(--text-muted);"></span>
         <div style="display:flex;align-items:center;gap:14px;">
-          <span style="font-size:12px;color:var(--text-muted);">
+          <span style="font-size:14px;color:var(--text-muted);">
             Show
-            <select id="clientPageSize" onchange="clientPageSizeChange()" style="font-size:12px;padding:3px 6px;border:1px solid var(--border-strong);border-radius:4px;margin-left:4px;">
+            <select id="clientPageSize" onchange="clientPageSizeChange()" style="font-size:13px;padding:3px 6px;border:1px solid var(--border-strong);border-radius:4px;margin-left:4px;">
               <option value="10">10</option>
               <option value="25" selected>25</option>
               <option value="50">50</option>
@@ -498,11 +498,11 @@ function aiTrack(name, props){
         </table>
         <div id="cgTableEmpty" style="display:none;" class="ct-empty">No caregivers match your filters.</div>
         <div style="padding:10px 16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-          <span id="cgTableCount" style="font-size:12px;color:var(--text-muted);"></span>
+          <span id="cgTableCount" style="font-size:14px;color:var(--text-muted);"></span>
           <div style="display:flex;align-items:center;gap:14px;">
-            <span style="font-size:12px;color:var(--text-muted);">
+            <span style="font-size:14px;color:var(--text-muted);">
               Show
-              <select id="cgPageSize" onchange="cgPageSizeChange()" style="font-size:12px;padding:3px 6px;border:1px solid var(--border-strong);border-radius:4px;margin-left:4px;">
+              <select id="cgPageSize" onchange="cgPageSizeChange()" style="font-size:13px;padding:3px 6px;border:1px solid var(--border-strong);border-radius:4px;margin-left:4px;">
                 <option value="10">10</option>
                 <option value="25" selected>25</option>
                 <option value="50">50</option>
@@ -548,7 +548,7 @@ function aiTrack(name, props){
             <div class="ff"><label for="cg-ssn">Social Security #</label>
               <input id="cg-ssn" type="password" placeholder="XXX-XX-XXXX" maxlength="11" autocomplete="off" oninput="formatSSN(this)" onfocus="this.type='text'" onblur="this.type='password'"></div>
           </div>
-          <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;">Address</div>
+          <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:14px;font-weight:700;color:#5B5B5B;">Address</div>
           <div class="ff"><label for="cg-street">Street</label><input id="cg-street" placeholder="Street address" maxlength="120"></div>
           <div class="ff-row">
             <div class="ff"><label for="cg-zip">ZIP</label><input id="cg-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('cg-zip','cg-city','cg-state','cg-county')"></div>
@@ -558,7 +558,7 @@ function aiTrack(name, props){
             <div class="ff"><label for="cg-state">State</label><input id="cg-state" placeholder="MI" maxlength="30"></div>
             <div class="ff"><label for="cg-county">County</label><input id="cg-county" placeholder="County" maxlength="60"></div>
           </div>
-          <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;">Employment</div>
+          <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:14px;font-weight:700;color:#5B5B5B;">Employment</div>
           <div class="ff-row">
             <div class="ff"><label for="cg-hire">Hire Date</label><input id="cg-hire" type="date"></div>
             <div class="ff"><label for="cg-emptype">Employment Type</label>
@@ -570,19 +570,19 @@ function aiTrack(name, props){
             <div class="ff"></div>
           </div>
           <div class="ff-row">
-            <div class="ff"><label for="cg-champs">CHAMPS Provider ID <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(individual caregiver — used on BPHASA-2421 Live-In form)</span></label><input id="cg-champs" placeholder="Caregiver's CHAMPS ID" maxlength="40"></div>
+            <div class="ff"><label for="cg-champs">CHAMPS Provider ID <span style="font-weight:400;font-size:14px;color:#5B5B5B;">(individual caregiver — used on BPHASA-2421 Live-In form)</span></label><input id="cg-champs" placeholder="Caregiver's CHAMPS ID" maxlength="40"></div>
             <div class="ff"></div>
           </div>
           <div class="ff-row">
-            <div class="ff"><label for="cg-milogin-user">MI Login Username <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(state portal — CHAMPS / MDHHS)</span></label><input id="cg-milogin-user" placeholder="username" maxlength="120" autocomplete="off"></div>
+            <div class="ff"><label for="cg-milogin-user">MI Login Username <span style="font-weight:400;font-size:14px;color:#5B5B5B;">(state portal — CHAMPS / MDHHS)</span></label><input id="cg-milogin-user" placeholder="username" maxlength="120" autocomplete="off"></div>
             <div class="ff"><label for="cg-milogin-pass">MI Login Password</label>
               <div style="display:flex;gap:4px;align-items:center;">
                 <input id="cg-milogin-pass" type="password" placeholder="•••••• (click Show)" maxlength="200" autocomplete="off" style="flex:1;">
-                <button type="button" class="btn btn-secondary btn-sm" onclick="revealMilogin('cg-milogin-pass',this)" style="padding:4px 8px;font-size:11px;white-space:nowrap;">Show</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="revealMilogin('cg-milogin-pass',this)" style="padding:4px 8px;font-size:14px;white-space:nowrap;">Show</button>
               </div>
             </div>
           </div>
-          <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;">Notes</div>
+          <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:14px;font-weight:700;color:#5B5B5B;">Notes</div>
           <div class="ff"><label for="cg-notes">Notes</label><textarea id="cg-notes" rows="3" placeholder="Any additional notes…"></textarea></div>
           <div class="form-actions">
             <button class="btn btn-primary" onclick="saveCaregiver()">Save Caregiver</button>
@@ -624,7 +624,7 @@ function aiTrack(name, props){
           <button class="btn btn-primary btn-sm" onclick="openSendForSignatureModal()">+ Send for Signature</button>
         </div>
         <div style="border:1px solid var(--border);border-radius:6px;background:var(--surface);margin-top:10px;" id="cgSigList">
-          <div style="padding:14px;color:var(--text-subtle);text-align:center;font-size:12px;">Loading signatures…</div>
+          <div style="padding:14px;color:var(--text-subtle);text-align:center;font-size:14px;">Loading signatures…</div>
         </div>
       </div>
       <div class="detail-pane" id="cgpane-audit"></div>
@@ -636,33 +636,33 @@ function aiTrack(name, props){
     <div class="home-title" style="margin-bottom:4px;">Settings</div>
     <div class="page-subtitle">Account, billing, documents, and data.</div>
 
-    <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#5B5B5B;margin:22px 0 8px;padding-bottom:5px;border-bottom:2px solid #DDDDDD;">Account &amp; Billing</div>
+    <div style="font-size:14px;font-weight:700;color:#5B5B5B;margin:22px 0 8px;padding-bottom:5px;border-bottom:2px solid #DDDDDD;">Account &amp; Billing</div>
 
     <div class="settings-section">
       <h3>Azure Database &amp; Email Sync</h3>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-        <span id="settingsAuthStatus" style="font-size:13px;color:#5B5B5B;">Not signed in</span>
+        <span id="settingsAuthStatus" style="font-size:14px;color:#5B5B5B;">Not signed in</span>
         <button class="btn btn-secondary" id="settingsAuthBtn" onclick="signIn()">Sign In</button>
       </div>
-      <p style="font-size:11px;color:#5B5B5B;margin-top:0;">Sign in with your Microsoft account (<b>Tommy@mybellcare.com</b>) to sync client data with Azure SQL and enable in-app email sending via Microsoft Graph. All data is stored in your Azure SQL database — no SharePoint required.</p>
+      <p style="font-size:14px;color:#5B5B5B;margin-top:0;">Sign in with your Microsoft account (<b>Tommy@mybellcare.com</b>) to sync client data with Azure SQL and enable in-app email sending via Microsoft Graph. All data is stored in your Azure SQL database — no SharePoint required.</p>
     </div>
 
     <div class="settings-section">
       <h3>State Billing Rate</h3>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <label style="font-size:13px;color:#222222;" for="stateRateInput">Government billing rate on invoices:</label>
+        <label style="font-size:14px;color:#222222;" for="stateRateInput">Government billing rate on invoices:</label>
         <span style="font-size:14px;color:#222222;">$</span>
         <input id="stateRateInput" type="text" inputmode="decimal" style="width:90px;padding:7px 9px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;" placeholder="27.00">
-        <span style="font-size:13px;color:#5B5B5B;">/ hour</span>
+        <span style="font-size:14px;color:#5B5B5B;">/ hour</span>
         <button class="btn btn-primary" onclick="saveStateRate()">Save</button>
-        <span id="stateRateStatus" style="font-size:12px;color:#166534;"></span>
+        <span id="stateRateStatus" style="font-size:14px;color:#166534;"></span>
       </div>
-      <p style="font-size:11px;color:#5B5B5B;margin-top:8px;">The hourly rate billed to the state on all invoices (default <b>$27.00</b>). This is <b>not</b> the caregiver's pay rate. Only the account owner can change it.</p>
+      <p style="font-size:14px;color:#5B5B5B;margin-top:8px;">The hourly rate billed to the state on all invoices (default <b>$27.00</b>). This is <b>not</b> the caregiver's pay rate. Only the account owner can change it.</p>
     </div>
 
     <div class="settings-section">
       <h3>Agency Information</h3>
-      <p style="font-size:11px;color:#5B5B5B;margin-top:0;">Your provider details, auto-filled onto state forms (Section 2 of MSA-4676, etc.). Update here whenever they change — no code change needed.</p>
+      <p style="font-size:14px;color:#5B5B5B;margin-top:0;">Your provider details, auto-filled onto state forms (Section 2 of MSA-4676, etc.). Update here whenever they change — no code change needed.</p>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;max-width:560px;">
         <div class="ff" style="grid-column:1 / -1;"><label for="ag-name">Agency / Provider Name</label><input id="ag-name" maxlength="120"></div>
         <div class="ff"><label for="ag-id">Provider #</label><input id="ag-id" maxlength="40"></div>
@@ -674,45 +674,45 @@ function aiTrack(name, props){
       </div>
       <div style="margin-top:12px;display:flex;align-items:center;gap:10px;">
         <button class="btn btn-primary" onclick="saveAgencyFromSettings()">Save Agency Info</button>
-        <span id="agencyStatus" style="font-size:12px;color:#166534;"></span>
+        <span id="agencyStatus" style="font-size:14px;color:#166534;"></span>
       </div>
     </div>
 
-    <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#5B5B5B;margin:26px 0 8px;padding-bottom:5px;border-bottom:2px solid #DDDDDD;">Signatures &amp; Documents</div>
+    <div style="font-size:14px;font-weight:700;color:#5B5B5B;margin:26px 0 8px;padding-bottom:5px;border-bottom:2px solid #DDDDDD;">Signatures &amp; Documents</div>
 
     <div class="settings-section">
       <h3>Signatures</h3>
       <div class="sig-stored-list" id="sigStoredList"></div>
       <button class="btn btn-secondary" onclick="openAddSigModal()">+ Add Signature</button>
-      <p style="font-size:11px;color:#5B5B5B;margin-top:10px;">Signatures are stored locally in this browser. When placing a signature on an invoice, you'll choose from saved signatures here.</p>
+      <p style="font-size:14px;color:#5B5B5B;margin-top:10px;">Signatures are stored locally in this browser. When placing a signature on an invoice, you'll choose from saved signatures here.</p>
     </div>
 
     <div class="settings-section">
-      <h3>Signing Templates <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(documents you send caregivers for e-signature)</span></h3>
+      <h3>Signing Templates <span style="font-weight:400;font-size:14px;color:#5B5B5B;">(documents you send caregivers for e-signature)</span></h3>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center;">
-        <input type="file" id="signTplFile" accept="application/pdf" style="flex:1;min-width:200px;font-size:12px;">
-        <input type="text" id="signTplName" placeholder="Display name (e.g. Employee Handbook)" maxlength="100" style="flex:1;min-width:200px;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:12px;outline:none;">
-        <input type="text" id="signTplVersion" placeholder="Version (e.g. v1.0)" maxlength="40" style="width:140px;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:12px;outline:none;">
+        <input type="file" id="signTplFile" accept="application/pdf" style="flex:1;min-width:200px;font-size:14px;">
+        <input type="text" id="signTplName" placeholder="Display name (e.g. Employee Handbook)" maxlength="100" style="flex:1;min-width:200px;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;">
+        <input type="text" id="signTplVersion" placeholder="Version (e.g. v1.0)" maxlength="40" style="width:140px;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;">
         <button class="btn btn-primary" onclick="uploadSigningTemplate()">Upload</button>
       </div>
-      <div id="signTplList" style="max-height:260px;overflow:auto;border:1px solid #DDDDDD;border-radius:6px;font-size:12px;">
+      <div id="signTplList" style="max-height:260px;overflow:auto;border:1px solid #DDDDDD;border-radius:6px;font-size:14px;">
         <div style="padding:14px;color:#5B5B5B;text-align:center;">Loading templates…</div>
       </div>
-      <p style="font-size:11px;color:#5B5B5B;margin-top:10px;">Upload the PDF version of each onboarding document. Caregivers receive a link via email and sign on a separate page (no CRM login). Drafts are in <code>~/Documents/Claude/onboarding-drafts/</code>.</p>
+      <p style="font-size:14px;color:#5B5B5B;margin-top:10px;">Upload the PDF version of each onboarding document. Caregivers receive a link via email and sign on a separate page (no CRM login). Drafts are in <code>~/Documents/Claude/onboarding-drafts/</code>.</p>
     </div>
 
-    <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#5B5B5B;margin:26px 0 8px;padding-bottom:5px;border-bottom:2px solid #DDDDDD;">Data &amp; Records</div>
+    <div style="font-size:14px;font-weight:700;color:#5B5B5B;margin:26px 0 8px;padding-bottom:5px;border-bottom:2px solid #DDDDDD;">Data &amp; Records</div>
 
     <div class="settings-section">
-      <h3>Email Audit Log <span style="font-weight:400;font-size:11px;color:#5B5B5B;">(HIPAA accounting of disclosures)</span></h3>
+      <h3>Email Audit Log <span style="font-weight:400;font-size:14px;color:#5B5B5B;">(HIPAA accounting of disclosures)</span></h3>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
         <button class="btn btn-primary" onclick="downloadEmailAuditCSV()">Download CSV</button>
         <button class="btn btn-secondary" onclick="renderEmailAuditTable()">Refresh</button>
       </div>
-      <div id="emailAuditTableWrap" style="max-height:280px;overflow:auto;border:1px solid #DDDDDD;border-radius:6px;font-size:11px;">
+      <div id="emailAuditTableWrap" style="max-height:280px;overflow:auto;border:1px solid #DDDDDD;border-radius:6px;font-size:14px;">
         <div style="padding:14px;color:#5B5B5B;text-align:center;">No log entries yet. Audit log will populate after you send an invoice email.</div>
       </div>
-      <p style="font-size:11px;color:#5B5B5B;margin-top:10px;">Records every PHI-bearing email sent — recipient, caseworker, billing period, clients included, success/failure. Useful for resolving "did you send X?" disputes and HIPAA accounting requirements. Stored locally; download CSV for permanent records.</p>
+      <p style="font-size:14px;color:#5B5B5B;margin-top:10px;">Records every PHI-bearing email sent — recipient, caseworker, billing period, clients included, success/failure. Useful for resolving "did you send X?" disputes and HIPAA accounting requirements. Stored locally; download CSV for permanent records.</p>
     </div>
 
     <div class="settings-section">
@@ -728,9 +728,9 @@ function aiTrack(name, props){
       <input type="file" id="dhsImportFile" accept="application/pdf,image/*" style="display:none;" onchange="handleDhsImport(this)">
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed #DDDDDD;">
         <button class="btn btn-primary" onclick="backupToOneDrive()" id="oneDriveBackupBtn">☁ Backup to OneDrive Now</button>
-        <span style="font-size:11px;color:#5B5B5B;align-self:center;line-height:1.5;">Auto-backs up <b>weekly</b> when the owner signs in (keeps 26 most recent ~6 months). <b>Manual backups (this button) are kept forever</b> — never auto-deleted. Saves to <b>OneDrive / Liberty Home Care Backups /</b></span>
+        <span style="font-size:14px;color:#5B5B5B;align-self:center;line-height:1.5;">Auto-backs up <b>weekly</b> when the owner signs in (keeps 26 most recent ~6 months). <b>Manual backups (this button) are kept forever</b> — never auto-deleted. Saves to <b>OneDrive / Liberty Home Care Backups /</b></span>
       </div>
-      <p style="font-size:11px;color:#5B5B5B;margin-top:10px;line-height:1.6;">
+      <p style="font-size:14px;color:#5B5B5B;margin-top:10px;line-height:1.6;">
         <b>JSON</b>: backup for re-import. <span style="color:#166534;">SSN masked by default</span> — opt in to "Include Full SSN" if you need to preserve them across a restore.<br>
         <b>Excel</b>: spreadsheet of all client/invoice/caregiver data. <span style="color:#166534;">SSN auto-masked to last 4 digits.</span><br>
         <b>PDFs</b>: ZIP with one folder per client containing their invoice PDFs (no SSN — invoices don't include SSN by design).
@@ -743,7 +743,7 @@ function aiTrack(name, props){
         <button class="btn btn-danger" onclick="clearAllDrafts()">Clear All Drafts</button>
         <button class="btn btn-danger" onclick="clearAllData()">Clear Local Cache</button>
       </div>
-      <p style="font-size:11px;color:#5B5B5B;margin-top:8px;"><b>Local cache only.</b> Clears clients/caregivers/caseworkers/drafts/signatures from this browser. Your Azure SQL database is not affected — data automatically re-downloads on next sign-in. Use this only to force a fresh sync if local data looks stale.</p>
+      <p style="font-size:14px;color:#5B5B5B;margin-top:8px;"><b>Local cache only.</b> Clears clients/caregivers/caseworkers/drafts/signatures from this browser. Your Azure SQL database is not affected — data automatically re-downloads on next sign-in. Use this only to force a fresh sync if local data looks stale.</p>
     </div>
   </div>
 
@@ -756,7 +756,6 @@ function aiTrack(name, props){
         <button class="btn btn-primary" onclick="newTaskModal()">+ New Task</button>
       </div>
     </div>
-    <div class="tk-summary" id="taskSummary"></div>
     <div class="todo-panel">
       <div class="tk-tabs" id="taskTabs" role="tablist" aria-label="Task views"></div>
       <div class="tk-filters">
@@ -774,7 +773,7 @@ function aiTrack(name, props){
         <button class="btn btn-primary btn-sm" onclick="addTodo()">+ Add</button>
       </div>
       <div id="todoNoteRow" style="margin-top:6px;display:flex;gap:7px;align-items:center;">
-        <input id="todoNote" placeholder="Add a note to this task (optional)…" style="flex:1;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:12px;font-family:inherit;color:#222222;outline:none;">
+        <input id="todoNote" placeholder="Add a note to this task (optional)…" style="flex:1;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;color:#222222;outline:none;">
       </div>
     </div>
   </div>
@@ -836,11 +835,11 @@ function aiTrack(name, props){
           </table>
           <div id="cwTableEmpty" style="display:none;" class="ct-empty">No caseworkers match your search.</div>
           <div style="padding:10px 16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-            <span id="cwTableCount" style="font-size:12px;color:var(--text-muted);"></span>
+            <span id="cwTableCount" style="font-size:14px;color:var(--text-muted);"></span>
             <div style="display:flex;align-items:center;gap:14px;">
-              <span style="font-size:12px;color:var(--text-muted);">
+              <span style="font-size:14px;color:var(--text-muted);">
                 Show
-                <select id="cwPageSize" onchange="cwPageSizeChange()" style="font-size:12px;padding:3px 6px;border:1px solid var(--border-strong);border-radius:4px;margin-left:4px;">
+                <select id="cwPageSize" onchange="cwPageSizeChange()" style="font-size:13px;padding:3px 6px;border:1px solid var(--border-strong);border-radius:4px;margin-left:4px;">
                   <option value="10">10</option><option value="25" selected>25</option><option value="50">50</option><option value="100">100</option><option value="all">All</option>
                 </select>
               </span>
@@ -875,11 +874,11 @@ function aiTrack(name, props){
           </table>
           <div id="supTableEmpty" style="display:none;" class="ct-empty">No supervisors yet — tap + Add Supervisor to create one.</div>
           <div style="padding:10px 16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-            <span id="supTableCount" style="font-size:12px;color:var(--text-muted);"></span>
+            <span id="supTableCount" style="font-size:14px;color:var(--text-muted);"></span>
             <div style="display:flex;align-items:center;gap:14px;">
-              <span style="font-size:12px;color:var(--text-muted);">
+              <span style="font-size:14px;color:var(--text-muted);">
                 Show
-                <select id="supPageSize" onchange="supPageSizeChange()" style="font-size:12px;padding:3px 6px;border:1px solid var(--border-strong);border-radius:4px;margin-left:4px;">
+                <select id="supPageSize" onchange="supPageSizeChange()" style="font-size:13px;padding:3px 6px;border:1px solid var(--border-strong);border-radius:4px;margin-left:4px;">
                   <option value="10">10</option><option value="25" selected>25</option><option value="50">50</option><option value="100">100</option><option value="all">All</option>
                 </select>
               </span>
@@ -912,7 +911,7 @@ function aiTrack(name, props){
               <option>Meridian</option><option>Other</option>
             </select>
           </div>
-          <div class="ff" id="cw-agency-wrap" style="display:none;"><label for="cw-agency">Agency <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(MDHHS office)</span></label><input id="cw-agency" placeholder="e.g. Macomb County DHHS" maxlength="80"></div>
+          <div class="ff" id="cw-agency-wrap" style="display:none;"><label for="cw-agency">Agency <span style="font-weight:400;font-size:14px;color:#5B5B5B;">(MDHHS office)</span></label><input id="cw-agency" placeholder="e.g. Macomb County DHHS" maxlength="80"></div>
         </div>
         <div class="ff-row">
           <div class="ff"><label for="cw-phone">Phone</label><input id="cw-phone" placeholder="(555) 555-5555" maxlength="20"></div>
@@ -920,14 +919,14 @@ function aiTrack(name, props){
         </div>
         <div class="ff"><label for="cw-email">Email</label><input id="cw-email" placeholder="worker@michigan.gov" maxlength="80"></div>
         <div class="ff">
-          <label for="cw-supervisor">Supervisor <span style="font-weight:400;font-size:10px;color:#5B5B5B;">(CC'd on monthly invoice emails when set)</span></label>
+          <label for="cw-supervisor">Supervisor <span style="font-weight:400;font-size:14px;color:#5B5B5B;">(CC'd on monthly invoice emails when set)</span></label>
           <div style="display:flex;gap:6px;align-items:center;">
             <select id="cw-supervisor" style="flex:1;"><option value="">— None —</option></select>
             <button type="button" class="btn btn-secondary btn-sm" onclick="openSupervisorModal()" style="white-space:nowrap;">+ Add</button>
             <button type="button" id="cw-supervisor-edit-btn" class="btn btn-secondary btn-sm" onclick="editSelectedSupervisor()" style="white-space:nowrap;display:none;">Edit</button>
           </div>
         </div>
-        <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;">Address</div>
+        <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:14px;font-weight:700;color:#5B5B5B;">Address</div>
         <div class="ff"><label for="cw-street">Street</label><input id="cw-street" placeholder="Street address" maxlength="120"></div>
         <div class="ff-row">
           <div class="ff"><label for="cw-zip">ZIP</label><input id="cw-zip" placeholder="ZIP" maxlength="10" oninput="lookupZip('cw-zip','cw-city','cw-state','cw-county')"></div>
@@ -937,7 +936,7 @@ function aiTrack(name, props){
           <div class="ff"><label for="cw-state">State</label><input id="cw-state" placeholder="MI" maxlength="30"></div>
           <div class="ff"><label for="cw-county">County</label><input id="cw-county" placeholder="County" maxlength="60"></div>
         </div>
-        <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#5B5B5B;">Notes</div>
+        <div style="border-top:1px solid #E8E8E8;margin:14px 0 10px;padding-top:14px;font-size:14px;font-weight:700;color:#5B5B5B;">Notes</div>
         <div class="ff"><label for="cw-notes">Notes</label><textarea id="cw-notes" rows="3" placeholder="Any additional notes…"></textarea></div>
         <div class="form-actions">
           <button class="btn btn-primary" onclick="saveCaseworker()">Save Caseworker</button>
@@ -1028,11 +1027,11 @@ function aiTrack(name, props){
     </div>
     <!-- Client selector -->
     <div style="background:#fff;border:1px solid #DDDDDD;border-radius:8px;padding:14px 18px;margin-bottom:20px;max-width:700px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-      <span style="font-size:13px;font-weight:600;color:#222222;white-space:nowrap;">Pre-fill for client:</span>
-      <select id="formClientSelect" style="flex:1;min-width:180px;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;background:#fff;" onchange="activeFormClientName=this.value">
+      <span style="font-size:14px;font-weight:600;color:#222222;white-space:nowrap;">Pre-fill for client:</span>
+      <select id="formClientSelect" style="flex:1;min-width:180px;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;outline:none;background:#fff;" onchange="activeFormClientName=this.value">
         <option value="">— Select a client to pre-fill —</option>
       </select>
-      <span style="font-size:11px;color:#5B5B5B;">All fields can be edited after opening</span>
+      <span style="font-size:14px;color:#5B5B5B;">All fields can be edited after opening</span>
     </div>
     <!-- Form cards -->
     <div class="form-type-card" onclick="openStateForm('msa4676')">
@@ -1069,7 +1068,7 @@ function aiTrack(name, props){
   <div class="page" id="page-form-fill" style="padding:0;">
     <div class="form-topbar" id="formTopbar">
       <button class="btn btn-secondary btn-sm" onclick="navForms()">&#8592; Back to Forms</button>
-      <span id="formFillTitle" style="font-weight:600;font-size:13px;color:#222222;"></span>
+      <span id="formFillTitle" style="font-weight:600;font-size:14px;color:#222222;"></span>
       <div style="flex:1;"></div>
       <button class="btn btn-secondary btn-sm" onclick="window.print()">Print HTML preview</button>
       <button class="btn btn-primary" onclick="generateStateFormPdf()">📄 Generate Official PDF</button>
@@ -1086,7 +1085,7 @@ function aiTrack(name, props){
       <button class="btn btn-secondary" onclick="printInvoiceAsPDF()">Print / PDF</button>
       <button class="btn btn-secondary" id="sendEmailInvBtn" onclick="sendEmail()">Email Worker</button>
       <button class="btn btn-secondary" onclick="copyMonth()">Copy to Next Month</button>
-      <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;color:#222222;margin-left:4px;">
+      <label style="display:flex;align-items:center;gap:5px;font-size:14px;cursor:pointer;color:#222222;margin-left:4px;">
         <input type="checkbox" id="showComplex" onchange="toggleComplex()" style="width:13px;height:13px;">Include Page 2
       </label>
       <button class="btn btn-secondary act-apart" onclick="clearInvoiceForm()">Clear Form</button>
@@ -1197,14 +1196,14 @@ function aiTrack(name, props){
 <div class="modal-overlay" id="newInvChoiceModal">
   <div class="modal-box" style="max-width:420px;" role="dialog" aria-modal="true">
     <h3>New Invoice</h3>
-    <p id="newInvFor" style="margin:0 0 6px;font-size:13px;font-weight:600;"></p>
-    <p style="margin-bottom:16px;font-size:13px;color:#5B5B5B;">Start from scratch or copy tasks from the most recent invoice?</p>
+    <p id="newInvFor" style="margin:0 0 6px;font-size:14px;font-weight:600;"></p>
+    <p style="margin-bottom:16px;font-size:14px;color:#5B5B5B;">Start from scratch or copy tasks from the most recent invoice?</p>
     <div style="display:flex;flex-direction:column;gap:10px;">
-      <button class="btn btn-primary" style="padding:12px;font-size:13px;text-align:left;" onclick="confirmNewInvoice('blank')">
-        <strong>Blank Invoice</strong><br><span style="font-size:11px;font-weight:normal;color:rgba(255,255,255,0.8);">Start fresh — client info pre-filled, no tasks checked</span>
+      <button class="btn btn-primary" style="padding:12px;font-size:14px;text-align:left;" onclick="confirmNewInvoice('blank')">
+        <strong>Blank Invoice</strong><br><span style="font-size:14px;font-weight:normal;color:rgba(255,255,255,0.8);">Start fresh — client info pre-filled, no tasks checked</span>
       </button>
-      <button class="btn btn-secondary" style="padding:12px;font-size:13px;text-align:left;" id="copyLastInvBtn" onclick="confirmNewInvoice('copy')">
-        <strong>Copy from Last Invoice</strong><br><span id="copyLastInvMeta" style="font-size:11px;color:#5B5B5B;"></span>
+      <button class="btn btn-secondary" style="padding:12px;font-size:14px;text-align:left;" id="copyLastInvBtn" onclick="confirmNewInvoice('copy')">
+        <strong>Copy from Last Invoice</strong><br><span id="copyLastInvMeta" style="font-size:14px;color:#5B5B5B;"></span>
       </button>
     </div>
     <div style="margin-top:12px;text-align:right;">
@@ -1217,12 +1216,12 @@ function aiTrack(name, props){
 <div class="modal-overlay" id="workflowModal">
   <div class="modal-box" style="max-width:520px;" role="dialog" aria-modal="true">
     <h3>Create Workflow</h3>
-    <p style="margin-bottom:12px;font-size:13px;color:#5B5B5B;">Build a sequence of tasks with due dates. Each step links to a client.</p>
+    <p style="margin-bottom:12px;font-size:14px;color:#5B5B5B;">Build a sequence of tasks with due dates. Each step links to a client.</p>
     <div style="margin-bottom:10px;">
-      <select id="wfClientSelect" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:12px;font-family:inherit;margin-bottom:8px;">
+      <select id="wfClientSelect" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;margin-bottom:8px;">
         <option value="">— Link workflow to client (optional) —</option>
       </select>
-      <select id="wfTemplate" onchange="loadWfTemplate()" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:12px;font-family:inherit;">
+      <select id="wfTemplate" onchange="loadWfTemplate()" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;">
         <option value="">— Load a template —</option>
         <option value="invoice">Invoice Workflow</option>
         <option value="newclient">New Client Onboarding</option>
@@ -1243,14 +1242,14 @@ function aiTrack(name, props){
   <div class="modal-box" style="max-width:560px;" role="dialog" aria-modal="true">
     <h3>Send Email</h3>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
-      <div><label style="font-size:11px;color:#5B5B5B;display:block;margin-bottom:3px;" for="emailTo">To</label>
-        <input id="emailTo" placeholder="recipient@email.com" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;"></div>
-      <div><label style="font-size:11px;color:#5B5B5B;display:block;margin-bottom:3px;" for="emailSubject">Subject</label>
-        <input id="emailSubject" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;"></div>
-      <div><label style="font-size:11px;color:#5B5B5B;display:block;margin-bottom:3px;" for="emailBody">Message</label>
-        <textarea id="emailBody" rows="6" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;resize:vertical;"></textarea></div>
+      <div><label style="font-size:14px;color:#5B5B5B;display:block;margin-bottom:3px;" for="emailTo">To</label>
+        <input id="emailTo" placeholder="recipient@email.com" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;outline:none;"></div>
+      <div><label style="font-size:14px;color:#5B5B5B;display:block;margin-bottom:3px;" for="emailSubject">Subject</label>
+        <input id="emailSubject" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;outline:none;"></div>
+      <div><label style="font-size:14px;color:#5B5B5B;display:block;margin-bottom:3px;" for="emailBody">Message</label>
+        <textarea id="emailBody" rows="6" style="width:100%;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;outline:none;resize:vertical;"></textarea></div>
     </div>
-    <div style="background:#FDFDEF;border-radius:5px;padding:8px 12px;font-size:11px;color:#55232C;margin-bottom:12px;">
+    <div style="background:#FDFDEF;border-radius:5px;padding:8px 12px;font-size:14px;color:#55232C;margin-bottom:12px;">
       Note: Sends via your signed-in Microsoft account using Outlook. Email is logged for HIPAA audit purposes.
     </div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
@@ -1275,16 +1274,16 @@ function aiTrack(name, props){
 <!-- SIG MODAL -->
 <div class="sig-modal" id="sigModal">
   <div class="sig-box">
-    <div style="margin-bottom:10px;"><input id="sigLabel" placeholder="Label (e.g. Thomas Jaboro)" style="width:100%;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;"></div>
+    <div style="margin-bottom:10px;"><input id="sigLabel" placeholder="Label (e.g. Thomas Jaboro)" style="width:100%;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;outline:none;"></div>
     <!-- Tab switcher -->
     <div style="display:flex;gap:0;margin-bottom:10px;border:1px solid #C8C8C8;border-radius:6px;overflow:hidden;">
-      <button id="sigTabDraw" onclick="switchSigTab('draw')" style="flex:1;padding:7px;border:none;background:#222222;color:#fff;font-size:13px;cursor:pointer;font-family:inherit;">Draw</button>
-      <button id="sigTabType" onclick="switchSigTab('type')" style="flex:1;padding:7px;border:none;background:#F3F3F3;color:#222222;font-size:13px;cursor:pointer;font-family:inherit;">Type Name</button>
-      <button id="sigTabUpload" onclick="switchSigTab('upload')" style="flex:1;padding:7px;border:none;background:#F3F3F3;color:#222222;font-size:13px;cursor:pointer;font-family:inherit;">Upload</button>
+      <button id="sigTabDraw" onclick="switchSigTab('draw')" style="flex:1;padding:7px;border:none;background:#222222;color:#fff;font-size:14px;cursor:pointer;font-family:inherit;">Draw</button>
+      <button id="sigTabType" onclick="switchSigTab('type')" style="flex:1;padding:7px;border:none;background:#F3F3F3;color:#222222;font-size:14px;cursor:pointer;font-family:inherit;">Type Name</button>
+      <button id="sigTabUpload" onclick="switchSigTab('upload')" style="flex:1;padding:7px;border:none;background:#F3F3F3;color:#222222;font-size:14px;cursor:pointer;font-family:inherit;">Upload</button>
     </div>
     <!-- Draw tab -->
     <div id="sigPaneDraw">
-      <p style="font-size:12px;color:#5B5B5B;margin:0 0 6px;">Draw your signature below.</p>
+      <p style="font-size:14px;color:#5B5B5B;margin:0 0 6px;">Draw your signature below.</p>
       <canvas id="sigCanvas" class="sig-canvas" width="390" height="80"></canvas>
       <div class="sig-row">
         <button class="btn btn-primary" onclick="confirmSig()">Save Signature</button>
@@ -1294,9 +1293,9 @@ function aiTrack(name, props){
     </div>
     <!-- Type Name tab -->
     <div id="sigPaneType" style="display:none;">
-      <p style="font-size:12px;color:#5B5B5B;margin:0 0 6px;">Type your name — choose a signature style below.</p>
+      <p style="font-size:14px;color:#5B5B5B;margin:0 0 6px;">Type your name — choose a signature style below.</p>
       <input id="sigTypeName" placeholder="Your full name" oninput="previewCursiveSig()" style="width:100%;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:15px;font-family:inherit;outline:none;margin-bottom:6px;box-sizing:border-box;">
-      <select id="sigTypeFont" onchange="previewCursiveSig()" style="width:100%;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;margin-bottom:8px;box-sizing:border-box;background:#fff;">
+      <select id="sigTypeFont" onchange="previewCursiveSig()" style="width:100%;padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;margin-bottom:8px;box-sizing:border-box;background:#fff;">
         <option value="Caveat" selected>Caveat — Adobe default style</option>
         <option value="Marck Script">Marck Script — natural flowing</option>
         <option value="Patrick Hand">Patrick Hand — Lindsey-style handwriting</option>
@@ -1317,12 +1316,12 @@ function aiTrack(name, props){
     </div>
     <!-- Upload tab -->
     <div id="sigPaneUpload" style="display:none;">
-      <p style="font-size:12px;color:#5B5B5B;margin:0 0 6px;">Upload an image of your signature (PNG, JPG). Whitespace and signature lines are auto-removed.</p>
-      <label for="sigUploadFile" style="display:block;padding:18px;border:2px dashed #C8C8C8;border-radius:6px;background:#FDFDEF;text-align:center;cursor:pointer;font-size:13px;color:#5B5B5B;margin-bottom:10px;">
+      <p style="font-size:14px;color:#5B5B5B;margin:0 0 6px;">Upload an image of your signature (PNG, JPG). Whitespace and signature lines are auto-removed.</p>
+      <label for="sigUploadFile" style="display:block;padding:18px;border:2px dashed #C8C8C8;border-radius:6px;background:#FDFDEF;text-align:center;cursor:pointer;font-size:14px;color:#5B5B5B;margin-bottom:10px;">
         <span id="sigUploadHint">Click to choose file or drag &amp; drop</span>
         <input type="file" id="sigUploadFile" accept="image/*" onchange="handleSigUpload(event)" style="display:none;">
       </label>
-      <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#5B5B5B;margin-bottom:8px;cursor:pointer;">
+      <label style="display:flex;align-items:center;gap:6px;font-size:14px;color:#5B5B5B;margin-bottom:8px;cursor:pointer;">
         <input type="checkbox" id="sigUploadRemoveLine" checked onchange="rerenderSigUpload()" style="margin:0;"> Auto-remove horizontal lines (signature lines)
       </label>
       <canvas id="sigUploadCanvas" width="390" height="80" style="border:1px solid #C8C8C8;border-radius:4px;background:#fff;display:block;width:100%;max-height:120px;object-fit:contain;"></canvas>
@@ -1338,7 +1337,7 @@ function aiTrack(name, props){
 <div class="modal-overlay" id="confirmModal">
   <div class="modal-box" role="dialog" aria-modal="true">
     <h3 id="confirmTitle">Confirm</h3>
-    <p id="confirmMessage" style="font-size:13px;color:#222222;margin:8px 0 14px;white-space:pre-line;"></p>
+    <p id="confirmMessage" style="font-size:14px;color:#222222;margin:8px 0 14px;white-space:pre-line;"></p>
     <div class="modal-row" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
       <button class="btn btn-secondary" id="confirmCancelBtn">Cancel</button>
       <button class="btn btn-secondary" id="confirmExtraBtn" style="display:none;">Extra</button>
@@ -1351,24 +1350,24 @@ function aiTrack(name, props){
 <div class="modal-overlay" id="taskEditModal">
   <div class="modal-box" role="dialog" aria-modal="true">
     <h3 id="taskEditTitle">Edit Task</h3>
-    <p id="taskEditSubtitle" style="font-size:12px;color:#5B5B5B;margin:6px 0 12px;"></p>
-    <label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditName">Task name</label>
+    <p id="taskEditSubtitle" style="font-size:14px;color:#5B5B5B;margin:6px 0 12px;"></p>
+    <label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-bottom:4px;" for="taskEditName">Task name</label>
     <input id="taskEditName" type="text" placeholder="What needs to be done?" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;outline:none;box-sizing:border-box;margin-bottom:12px;">
-    <label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditClient">Client <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#5B5B5B;">(optional)</span></label>
-    <select id="taskEditClient" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;margin-bottom:12px;background:#fff;">
+    <label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-bottom:4px;" for="taskEditClient">Client <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#5B5B5B;">(optional)</span></label>
+    <select id="taskEditClient" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;box-sizing:border-box;margin-bottom:12px;background:#fff;">
       <option value="">— No client —</option>
     </select>
-    <label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditDue"><span id="taskEditDueLabel">Due date</span> <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#5B5B5B;">(optional)</span></label>
-    <input id="taskEditDue" type="date" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;margin-bottom:12px;">
+    <label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-bottom:4px;" for="taskEditDue"><span id="taskEditDueLabel">Due date</span> <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#5B5B5B;">(optional)</span></label>
+    <input id="taskEditDue" type="date" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;box-sizing:border-box;margin-bottom:12px;">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
-      <div><label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditStatus">Status</label><select id="taskEditStatus" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;" onchange="_taskEditWaitToggle()"><option value="open">Open</option><option value="waiting">Waiting</option></select></div>
-      <div><label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditAssignee">Assigned to</label><select id="taskEditAssignee" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;"></select></div>
-      <div><label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditCategory">Category</label><select id="taskEditCategory" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;"></select></div>
-      <div><label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditPriority">Priority</label><select id="taskEditPriority" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;"><option value="normal">Normal</option><option value="high">High</option></select></div>
+      <div><label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-bottom:4px;" for="taskEditStatus">Status</label><select id="taskEditStatus" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;box-sizing:border-box;background:#fff;" onchange="_taskEditWaitToggle()"><option value="open">Open</option><option value="waiting">Waiting</option></select></div>
+      <div><label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-bottom:4px;" for="taskEditAssignee">Assigned to</label><select id="taskEditAssignee" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;box-sizing:border-box;background:#fff;"></select></div>
+      <div><label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-bottom:4px;" for="taskEditCategory">Category</label><select id="taskEditCategory" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;box-sizing:border-box;background:#fff;"></select></div>
+      <div><label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-bottom:4px;" for="taskEditPriority">Priority</label><select id="taskEditPriority" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;box-sizing:border-box;background:#fff;"><option value="normal">Normal</option><option value="high">High</option></select></div>
     </div>
-    <div id="taskEditWaitWrap" style="display:none;margin-bottom:12px;"><label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditWaitingOn">Waiting on</label><input id="taskEditWaitingOn" maxlength="200" placeholder="Who or what, e.g. caseworker’s reply, signed 4676" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;outline:none;box-sizing:border-box;background:#fff;"></div>
-    <label style="display:block;font-size:11px;color:#5B5B5B;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;" for="taskEditNote">Note <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#5B5B5B;">(optional)</span></label>
-    <textarea id="taskEditNote" rows="3" placeholder="Any details or context…" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;resize:vertical;"></textarea>
+    <div id="taskEditWaitWrap" style="display:none;margin-bottom:12px;"><label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-bottom:4px;" for="taskEditWaitingOn">Waiting on</label><input id="taskEditWaitingOn" maxlength="200" placeholder="Who or what, e.g. caseworker’s reply, signed 4676" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;box-sizing:border-box;background:#fff;"></div>
+    <label style="display:block;font-size:14px;color:#5B5B5B;font-weight:600;margin-bottom:4px;" for="taskEditNote">Note <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#5B5B5B;">(optional)</span></label>
+    <textarea id="taskEditNote" rows="3" placeholder="Any details or context…" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;outline:none;box-sizing:border-box;resize:vertical;"></textarea>
     <div class="modal-row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
       <button class="btn btn-secondary" id="taskEditCancelBtn">Cancel</button>
       <button class="btn btn-primary" id="taskEditSaveBtn">Save</button>
@@ -1380,8 +1379,8 @@ function aiTrack(name, props){
 <div class="modal-overlay" id="promptModal">
   <div class="modal-box" role="dialog" aria-modal="true">
     <h3 id="promptTitle">Enter value</h3>
-    <p id="promptMessage" style="font-size:13px;color:#222222;margin:8px 0 8px;"></p>
-    <textarea id="promptInput" rows="3" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;resize:vertical;"></textarea>
+    <p id="promptMessage" style="font-size:14px;color:#222222;margin:8px 0 8px;"></p>
+    <textarea id="promptInput" rows="3" style="width:100%;padding:8px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;outline:none;box-sizing:border-box;resize:vertical;"></textarea>
     <div class="modal-row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="btn btn-secondary" id="promptCancelBtn">Cancel</button>
       <button class="btn btn-primary" id="promptOkBtn">Save</button>
@@ -1422,19 +1421,19 @@ function aiTrack(name, props){
     <div class="monthly-inv-header">
       <div>
         <div style="font-size:16px;font-weight:700;color:#222222;">Send Monthly Invoices</div>
-        <div style="font-size:12px;color:#5B5B5B;margin-top:3px;">Group and email invoices to each caseworker — one email per worker with all their clients</div>
+        <div style="font-size:14px;color:#5B5B5B;margin-top:3px;">Group and email invoices to each caseworker — one email per worker with all their clients</div>
       </div>
       <button class="btn btn-secondary btn-sm" onclick="closeMonthlyInvModal()" style="margin-left:16px;flex-shrink:0;">&#10005; Close</button>
     </div>
     <div class="monthly-inv-body">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid #F3F3F3;flex-wrap:wrap;">
-        <label style="font-size:13px;font-weight:600;color:#222222;white-space:nowrap;" for="monthlyInvPeriod">Billing Period:</label>
+        <label style="font-size:14px;font-weight:600;color:#222222;white-space:nowrap;" for="monthlyInvPeriod">Billing Period:</label>
         <input id="monthlyInvPeriod" type="text" placeholder="MM/YYYY" maxlength="7"
-          style="padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:13px;font-family:inherit;outline:none;width:110px;"
+          style="padding:6px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;outline:none;width:110px;"
           oninput="onMonthlyPeriodInput(this)" onblur="onMonthlyPeriodBlur(this)"
           onkeydown="if(event.key==='Enter'){onMonthlyPeriodBlur(this);previewMonthlyInvoices();}">
         <button class="btn btn-primary btn-sm" onclick="previewMonthlyInvoices()">Preview</button>
-        <span style="font-size:11px;color:#5B5B5B;">e.g. <b>04/2026</b>, <b>0426</b>, or <b>042026</b> — sends on May 1st or 2nd</span>
+        <span style="font-size:14px;color:#5B5B5B;">e.g. <b>04/2026</b>, <b>0426</b>, or <b>042026</b> — sends on May 1st or 2nd</span>
       </div>
       <div id="monthlyInvResults"></div>
     </div>

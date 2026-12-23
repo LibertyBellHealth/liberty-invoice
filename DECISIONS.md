@@ -560,3 +560,14 @@ Overview and Authorization tabs, the import summary, the caregiver task sheet an
 Saved dates and tasks are kept, not deleted, and the date is still filled in on save. Before turning it back on,
 decide how the date should be worked out and correct the saved ones. Carrier authorization end dates are real
 dates from the carrier and stay on.
+
+## invoice-form-fixed
+
+2026-12-22, owner. The state invoice form, its checkboxes and its printed page stay as they are: that layout is how
+Home Help wants it. Design work may change the screens around it, not the form. tests/design2.test.js fails if the
+form's markup, styling or print rules change; update its sums only for a change the owner asked for.
+
+## screen-dates
+
+2026-12-22. Screens show "Jan 5, 2026" and "Nov 2026" (`showDate`, `showWhen`, `_monthShort`). Saved values, exports,
+printed forms, emails and text typed into fields keep MM/DD/YYYY and MM/YYYY.
