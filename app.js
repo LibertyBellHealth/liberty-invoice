@@ -920,7 +920,45 @@ function navCaregivers(){
   if(typeof spToken!=='undefined'&&spToken&&Object.keys(getCaregivers()).length===0&&typeof loadCaregiversAPI==='function')loadCaregiversAPI();
   if(typeof revalidate==='function')revalidate();
 }
-function navSettings(){showPage('settings');bc([{l:'Settings'}]);document.getElementById('topbarActions').innerHTML='';renderSigSettings();updateSettingsAuth();renderEmailAuditTable();if(typeof loadSigningTemplates==='function')loadSigningTemplates();if(typeof revalidate==='function')revalidate();var sr=document.getElementById('stateRateInput');if(sr){sr.value=stateRate();sr.disabled=!isInvoiceAdmin();sr.title=sr.disabled?'Only the account owner can change this':'';}var srs=document.getElementById('stateRateStatus');if(srs){if(stateRateIsDefault()){srs.style.color='#8a6d3b';srs.textContent='⚠ Not saved — invoices are using the built-in default $'+STATE_RATE_DEFAULT+'/hr. Press Save to confirm it.';}else{srs.style.color='#166534';srs.textContent='';}}if(typeof renderAgencySettings==='function')renderAgencySettings();}
+// The Settings page: a menu beside one section at a time. On a phone the menu comes first.
+var _setTab='';
+var _SET_TABS=[['account','My account'],['rate','Billing rate'],['agency','Agency information'],['signing','Signatures and forms'],['emails','Email log'],['data','Export and backup'],['device','This computer']];
+function _setGo(tab){
+  _setTab=tab;_setDraw();
+  var p=document.getElementById('page-settings'); for(;p;p=p.parentElement)p.scrollTop=0;   // whichever box scrolls
+  // Keyboard focus follows: the menu where it still shows, else the section's heading (a phone).
+  var m=document.querySelector('#setMenu button.on'), at=!tab||(m&&m.offsetParent)?m:document.querySelector('#page-settings [data-set="'+tab+'"] h2');
+  if(at)at.focus({preventScroll:true});
+}
+// Sections are only hidden, so something typed in one is still there after looking at another.
+function _setDraw(){
+  var menu=document.getElementById('setMenu'),page=document.getElementById('setPage'); if(!menu||!page)return;
+  var tab=_setTab||_SET_TABS[0][0];
+  page.classList.toggle('set-menu-first',!_setTab);
+  menu.innerHTML=_SET_TABS.map(function(t){return '<button type="button" onclick="_setGo(\''+t[0]+'\')"'+(t[0]===tab?' class="on" aria-current="page"':'')+'>'+t[1]+'</button>';}).join('');
+  page.querySelectorAll('[data-set]').forEach(function(x){x.hidden=x.getAttribute('data-set')!==tab;});
+}
+function navSettings(){
+  var pg=document.getElementById('page-settings'),again=pg.classList.contains('active');   // redrawn after a load, not opened
+  showPage('settings');bc([{l:'Settings'}]);document.getElementById('topbarActions').innerHTML='';
+  _setDraw();renderSigSettings();updateSettingsAuth();renderEmailAuditTable();
+  if(typeof loadSigningTemplates==='function')loadSigningTemplates();
+  if(typeof revalidate==='function')revalidate();
+  _showStateRate(again);
+  if(!(again&&_agencyTyped()))renderAgencySettings();
+}
+function _showStateRate(again){
+  var sr=document.getElementById('stateRateInput'),srs=document.getElementById('stateRateStatus'),btn=document.getElementById('stateRateSave'),owner=isInvoiceAdmin();
+  if(sr){
+    if(!(again&&document.activeElement===sr))sr.value=stateRate();   // a rate being typed stays
+    sr.disabled=!owner;sr.title=owner?'':'Only the account owner can change this';
+  }
+  if(btn)btn.style.display=owner?'':'none';
+  if(srs){
+    if(stateRateIsDefault()){srs.style.color='#92400E';srs.textContent='Not saved yet. Invoices use the built-in $'+STATE_RATE_DEFAULT+'/hr.'+(owner?' Press Save to confirm it.':'');}
+    else if(!again){srs.style.color='#166534';srs.textContent='';}
+  }
+}
 function navTasks(){showPage('tasks');bc([{l:'Tasks'}]);document.getElementById('topbarActions').innerHTML='';populateTodoClientSelect();if(document.getElementById('todoText').value)_taskAddTyped();else if(!_add.day&&!_add.client)resetTaskAdd();renderTodos();if(typeof revalidate==='function')revalidate();}
 function navReports(){showPage('reports');bc([{l:'Reports'}]);document.getElementById('topbarActions').innerHTML='';renderReports();}
 
@@ -5171,7 +5209,7 @@ async function loadSigningTemplates(){
     var resp=await fetch(API_BASE+'/signing/templates',{headers:apiHeaders()});
     if(!resp.ok)throw new Error('HTTP '+resp.status);
     var arr=await resp.json();
-    if(!arr.length){host.innerHTML='<div style="padding:14px;color:#5B5B5B;text-align:center;">No templates uploaded yet. Pick a PDF above to add your first one.</div>';return;}
+    if(!arr.length){host.innerHTML='<div style="padding:14px;color:#5B5B5B;text-align:center;">No forms yet. Choose a PDF above to add the first one.</div>';return;}
     host.innerHTML=arr.map(function(t){
       var when=showWhen(t.created_at,true);
       return '<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #F3F3F3;">'+
@@ -5182,7 +5220,7 @@ async function loadSigningTemplates(){
       '</div>';
     }).join('');
   }catch(e){
-    host.innerHTML='<div style="padding:14px;color:#92400E;font-size:14px;">Could not load templates: '+esc(e.message||'unknown')+'</div>';
+    host.innerHTML='<div style="padding:14px;color:#92400E;font-size:14px;">Could not load the forms: '+esc(e.message||'unknown')+'</div>';
   }
 }
 async function uploadSigningTemplate(){
@@ -5378,7 +5416,7 @@ async function openSendForSignatureModal(){
   ov.dataset.cgId=sigCgIdAtOpen;
   var tplOptions=templates.length
     ? templates.map(function(t){return '<option value="'+esc(t.id)+'">'+esc(t.name)+(t.version?' ('+esc(t.version)+')':'')+'</option>';}).join('')
-    : '<option value="">No templates yet — use Settings → Signing Templates to upload one</option>';
+    : '<option value="">No templates yet — add one in Settings, Signatures and forms</option>';
   // Pre-fill DOB if we have it on the caregiver record (multiple possible field names)
   var prefillDob=(cg.dob||cg.dateOfBirth||cg.birthDate||'').trim();
   ov.innerHTML='<div class="modal-box" style="max-width:540px;">'+
@@ -6167,28 +6205,20 @@ function openAddSigModal(){
 }
 function updateSettingsAuth(){
   var s=document.getElementById('settingsAuthStatus'),b=document.getElementById('settingsAuthBtn');
-  if(spToken){if(s){s.textContent='✓ Signed in — Azure SQL sync & email active';s.style.color='#166534';}if(b){b.textContent='Sign Out';b.onclick=signOut;}}
-  else{if(s){s.textContent='Authentication required';s.style.color='#B91C1C';}if(b){b.textContent='Sign In';b.onclick=signIn;}}
-}
-function clearAllDrafts(){
-  showConfirm('Clear all draft invoices? Saved invoices are not affected.',function(){
-    _store.keys().filter(function(k){return k.startsWith('lhca_draft_');}).forEach(function(k){_store.removeItem(k);});
-    showConfirm('All drafts cleared.',function(){},{title:'Done',okText:'OK',danger:false});
-  },{title:'Clear Drafts',okText:'Clear All Drafts'});
+  if(spToken){if(s){s.textContent='Signed in as '+currentUserEmail();s.style.color='#166534';}if(b){b.textContent='Sign Out';b.onclick=signOut;}}
+  else{if(s){s.textContent='Not signed in';s.style.color='#B91C1C';}if(b){b.textContent='Sign In';b.onclick=signIn;}}
 }
 function clearAllData(){
   showConfirm(
-    'This clears the LOCAL browser cache (clients, caregivers, caseworkers, drafts, signatures, tasks, audit log).\n\n'+
-    'IMPORTANT: This does NOT delete data from the Azure SQL database. After you reload, the app will re-download everything from the cloud.\n\n'+
-    'Use this only when you want to force a fresh sync — for example, if local data looks out-of-date or corrupted.',
+    'This clears the copy of the CRM kept in this browser and loads everything again from the server.\n\n'+
+    'Nothing on the server is deleted. Use it only when this computer shows old or wrong information.\n\n'+
+    'Anything the CRM says is NOT saved would be lost.',
     function(){
-      showConfirm('Last chance — clear local cache now?\n\n(Server data is safe; it will re-download on next reload.)',function(){
-        _store.clear(); _clientCacheOk=null;
-        try{localStorage.removeItem('lhca_last_synced');}catch(e){}
-        showConfirm('Local cache cleared. Reload the page now to re-sync from the cloud.',function(){location.reload();},{title:'Cache Cleared',okText:'Reload Now',danger:false});
-      },{title:'Confirm Clear',okText:'Clear Local Cache'});
+      _store.clear(); _clientCacheOk=null;
+      try{localStorage.removeItem('lhca_last_synced');}catch(e){}
+      showConfirm('Cleared. Reload the page now to load everything again.',function(){location.reload();},{title:'Copy cleared',okText:'Reload now',danger:false});
     },
-    {title:'Clear Local Cache',okText:'Continue',danger:false}
+    {title:'Clear this computer’s copy',okText:'Clear it'}
   );
 }
 
@@ -9622,7 +9652,9 @@ function renderEmailAuditTable(){
 function _renderEmailAuditTableFromArray(arr){
   var wrap=document.getElementById('emailAuditTableWrap');if(!wrap)return;
   if(!arr.length){wrap.innerHTML='<div style="padding:14px;color:#5B5B5B;text-align:center;">No log entries yet.</div>';return;}
-  var rows=arr.slice().reverse().map(function(r){
+  // Newest first: the server sends the newest first, this browser's own copy is oldest first.
+  var at=function(r){var n=new Date(r.timestamp||0).getTime();return isNaN(n)?0:n;};
+  var rows=arr.slice().reverse().sort(function(a,b){return at(b)-at(a);}).map(function(r){
     var when=showWhen(r.timestamp);
     var clientList=Array.isArray(r.clientNames)?r.clientNames.join(', '):'';
     var o=_EMAIL_OUTCOME[_emailOutcome(r)]||_EMAIL_OUTCOME.uncertain;
@@ -13672,9 +13704,13 @@ function saveAgencyInfo(obj){
 // Settings > Agency Information — populate the inputs from the stored/default values.
 function renderAgencySettings(){
   var a=getAgencyInfo();
-  var set=function(id,v){var e=document.getElementById(id);if(e)e.value=v||'';};
+  var set=function(id,v){var e=document.getElementById(id);if(e){e.value=v||'';e.dataset.was=e.value;}};
   set('ag-name',a.agency_provider_name); set('ag-id',a.agency_provider_id); set('ag-phone',a.agency_phone);
   set('ag-address',a.agency_address); set('ag-city',a.agency_city); set('ag-state',a.agency_state); set('ag-zip',a.agency_zip);
+}
+// Something is typed in the agency boxes that isn't saved yet.
+function _agencyTyped(){
+  return ['name','id','phone','address','city','state','zip'].some(function(k){var e=document.getElementById('ag-'+k);return !!e&&e.dataset.was!==undefined&&e.value!==e.dataset.was;});
 }
 function saveAgencyFromSettings(){
   if(!ffCheck('ag-'))return;

@@ -641,118 +641,108 @@ function aiTrack(name, props){
 
   <!-- SETTINGS PAGE -->
   <div class="page" id="page-settings">
-    <div class="home-title" style="margin-bottom:4px;">Settings</div>
-    <div class="page-subtitle">Account, billing, documents, and data.</div>
+    <div class="home-title">Settings</div>
+    <div class="set-page" id="setPage">
+      <nav class="set-menu" id="setMenu" aria-label="Settings"></nav>
+      <div class="set-body">
+        <button type="button" class="set-to-menu" onclick="_setGo('')">Back to all settings</button>
 
-    <div style="font-size:14px;font-weight:700;color:#5B5B5B;margin:22px 0 8px;padding-bottom:5px;border-bottom:2px solid #DDDDDD;">Account &amp; Billing</div>
+        <section data-set="account">
+          <h2 tabindex="-1">My account</h2>
+          <p class="set-note">You sign in with your Microsoft work account. It loads the CRM and sends your emails from Outlook.</p>
+          <div class="set-row">
+            <span id="settingsAuthStatus">Not signed in</span>
+            <button class="btn btn-secondary" id="settingsAuthBtn" onclick="signIn()">Sign In</button>
+          </div>
+        </section>
 
-    <div class="settings-section">
-      <h3>Azure Database &amp; Email Sync</h3>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-        <span id="settingsAuthStatus" style="font-size:14px;color:#5B5B5B;">Not signed in</span>
-        <button class="btn btn-secondary" id="settingsAuthBtn" onclick="signIn()">Sign In</button>
+        <section data-set="rate" hidden>
+          <h2 tabindex="-1">Billing rate</h2>
+          <p class="set-note">The hourly rate billed to the state on every invoice. This is not the caregiver's pay rate. Only the account owner can change it.</p>
+          <div class="set-row">
+            <label for="stateRateInput">State rate per hour</label>
+            <span>$</span><input id="stateRateInput" type="text" inputmode="decimal" class="set-input" style="width:100px;" placeholder="27.00">
+            <button class="btn btn-primary" id="stateRateSave" onclick="saveStateRate()">Save</button>
+          </div>
+          <p id="stateRateStatus" class="set-status" role="status"></p>
+        </section>
+
+        <section data-set="agency" hidden>
+          <h2 tabindex="-1">Agency information</h2>
+          <p class="set-note">Filled in for you on state forms, such as Section 2 of the MSA-4676.</p>
+          <div class="set-grid">
+            <div class="ff wide"><label for="ag-name">Agency or provider name</label><input id="ag-name" maxlength="120"></div>
+            <div class="ff"><label for="ag-id">Provider number</label><input id="ag-id" maxlength="40"></div>
+            <div class="ff"><label for="ag-phone">Phone</label><input id="ag-phone" maxlength="30"></div>
+            <div class="ff wide"><label for="ag-address">Address</label><input id="ag-address" maxlength="120"></div>
+            <div class="ff"><label for="ag-zip">ZIP</label><input id="ag-zip" maxlength="12" oninput="lookupZip('ag-zip','ag-city','ag-state','')"></div>
+            <div class="ff"><label for="ag-city">City</label><input id="ag-city" maxlength="60"></div>
+            <div class="ff"><label for="ag-state">State</label><input id="ag-state" maxlength="20"></div>
+          </div>
+          <div class="set-row">
+            <button class="btn btn-primary" onclick="saveAgencyFromSettings()">Save</button>
+            <span id="agencyStatus" class="set-status" role="status"></span>
+          </div>
+        </section>
+
+        <section data-set="signing" hidden>
+          <h2 tabindex="-1">Signatures and forms</h2>
+          <h3>Saved signatures</h3>
+          <p class="set-note">Pick one of these when you sign an invoice. They are saved on the server, so you have them on any computer you sign in on.</p>
+          <div class="sig-stored-list" id="sigStoredList"></div>
+          <div class="set-row"><button class="btn btn-secondary" onclick="openAddSigModal()">Add a signature</button></div>
+          <h3>Forms caregivers sign</h3>
+          <p class="set-note">Upload a PDF, such as the employee handbook. Caregivers get an email with a link and sign it on their own page, with no CRM sign-in.</p>
+          <div class="set-grid">
+            <div class="ff wide"><label for="signTplFile">PDF file</label><input type="file" id="signTplFile" accept="application/pdf"></div>
+            <div class="ff"><label for="signTplName">Name</label><input type="text" id="signTplName" placeholder="Employee Handbook" maxlength="100"></div>
+            <div class="ff"><label for="signTplVersion">Version</label><input type="text" id="signTplVersion" placeholder="v1.0" maxlength="40"></div>
+          </div>
+          <div class="set-row"><button class="btn btn-primary" onclick="uploadSigningTemplate()">Upload</button></div>
+          <div id="signTplList" class="set-box">
+            <div style="padding:14px;color:#5B5B5B;text-align:center;">Loading forms…</div>
+          </div>
+        </section>
+
+        <section data-set="emails" hidden>
+          <h2 tabindex="-1">Email log</h2>
+          <p class="set-note">Every email the CRM sent with client information: who got it, for which clients and month, and whether it went out. Keep it for HIPAA questions about what was shared. The newest 1,000 are shown and downloaded.</p>
+          <div class="set-row">
+            <button class="btn btn-primary" onclick="downloadEmailAuditCSV()">Download</button>
+            <button class="btn btn-secondary" onclick="renderEmailAuditTable()">Refresh</button>
+          </div>
+          <div id="emailAuditTableWrap" class="set-box set-log">
+            <div style="padding:14px;color:#5B5B5B;text-align:center;">No emails logged yet.</div>
+          </div>
+        </section>
+
+        <section data-set="data" hidden>
+          <h2 tabindex="-1">Export and backup</h2>
+          <h3>Back up to OneDrive</h3>
+          <p class="set-note">A backup is made each week when the owner signs in, and the newest 26 are kept. Backups you make here are never deleted. They go to OneDrive, in the folder Liberty Home Care Backups.</p>
+          <div class="set-row"><button class="btn btn-primary" onclick="backupToOneDrive()" id="oneDriveBackupBtn">Back up now</button></div>
+          <h3>Export</h3>
+          <div class="set-line"><div><b>Spreadsheet</b><span>Clients, invoices and caregivers in Excel. Social Security numbers show the last 4 digits.</span></div>
+            <button class="btn btn-secondary" onclick="exportClientsXLSX()">Export to Excel</button></div>
+          <div class="set-line"><div><b>Invoices</b><span>A ZIP with a folder of invoice PDFs for each client. No Social Security numbers.</span></div>
+            <button class="btn btn-secondary" onclick="exportClientsAsPDFFolders()" id="exportPDFFoldersBtn">Export PDFs</button></div>
+          <div class="set-line"><div><b>Backup file</b><span>A file this CRM can restore from. Social Security numbers show the last 4 digits unless the owner includes them.</span></div>
+            <button class="btn btn-secondary" onclick="exportProfiles()">Export backup file</button></div>
+          <h3>Restore</h3>
+          <div class="set-line"><div><b>From a backup file</b><span>Brings clients back from a backup file made by this CRM.</span></div>
+            <button class="btn btn-secondary" onclick="document.getElementById('importFile').click()">Choose a file</button></div>
+          <input type="file" id="importFile" accept=".json" style="display:none;" onchange="importProfiles(event)">
+        </section>
+
+        <section data-set="device" hidden>
+          <h2 tabindex="-1">This computer</h2>
+          <p class="set-note">If this computer shows old or wrong information, clear its copy and the CRM loads everything again from the server. Nothing on the server is deleted.</p>
+          <div class="set-row"><button class="btn btn-danger" onclick="clearAllData()">Clear this computer's copy</button></div>
+        </section>
       </div>
-      <p style="font-size:14px;color:#5B5B5B;margin-top:0;">Sign in with your Microsoft account (<b>Tommy@mybellcare.com</b>) to sync client data with Azure SQL and enable in-app email sending via Microsoft Graph. All data is stored in your Azure SQL database — no SharePoint required.</p>
     </div>
-
-    <div class="settings-section">
-      <h3>State Billing Rate</h3>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <label style="font-size:14px;color:#222222;" for="stateRateInput">Government billing rate on invoices:</label>
-        <span style="font-size:14px;color:#222222;">$</span>
-        <input id="stateRateInput" type="text" inputmode="decimal" style="width:90px;padding:7px 9px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;" placeholder="27.00">
-        <span style="font-size:14px;color:#5B5B5B;">/ hour</span>
-        <button class="btn btn-primary" onclick="saveStateRate()">Save</button>
-        <span id="stateRateStatus" style="font-size:14px;color:#166534;"></span>
-      </div>
-      <p style="font-size:14px;color:#5B5B5B;margin-top:8px;">The hourly rate billed to the state on all invoices (default <b>$27.00</b>). This is <b>not</b> the caregiver's pay rate. Only the account owner can change it.</p>
-    </div>
-
-    <div class="settings-section">
-      <h3>Agency Information</h3>
-      <p style="font-size:14px;color:#5B5B5B;margin-top:0;">Your provider details, auto-filled onto state forms (Section 2 of MSA-4676, etc.). Update here whenever they change — no code change needed.</p>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;max-width:560px;">
-        <div class="ff" style="grid-column:1 / -1;"><label for="ag-name">Agency / Provider Name</label><input id="ag-name" maxlength="120"></div>
-        <div class="ff"><label for="ag-id">Provider #</label><input id="ag-id" maxlength="40"></div>
-        <div class="ff"><label for="ag-phone">Phone</label><input id="ag-phone" maxlength="30"></div>
-        <div class="ff" style="grid-column:1 / -1;"><label for="ag-address">Address</label><input id="ag-address" maxlength="120"></div>
-        <div class="ff"><label for="ag-zip">ZIP</label><input id="ag-zip" maxlength="12" oninput="lookupZip('ag-zip','ag-city','ag-state','')"></div>
-        <div class="ff"><label for="ag-city">City</label><input id="ag-city" maxlength="60"></div>
-        <div class="ff"><label for="ag-state">State</label><input id="ag-state" maxlength="20"></div>
-      </div>
-      <div style="margin-top:12px;display:flex;align-items:center;gap:10px;">
-        <button class="btn btn-primary" onclick="saveAgencyFromSettings()">Save Agency Info</button>
-        <span id="agencyStatus" style="font-size:14px;color:#166534;"></span>
-      </div>
-    </div>
-
-    <div style="font-size:14px;font-weight:700;color:#5B5B5B;margin:26px 0 8px;padding-bottom:5px;border-bottom:2px solid #DDDDDD;">Signatures &amp; Documents</div>
-
-    <div class="settings-section">
-      <h3>Signatures</h3>
-      <div class="sig-stored-list" id="sigStoredList"></div>
-      <button class="btn btn-secondary" onclick="openAddSigModal()">+ Add Signature</button>
-      <p style="font-size:14px;color:#5B5B5B;margin-top:10px;">Signatures are stored locally in this browser. When placing a signature on an invoice, you'll choose from saved signatures here.</p>
-    </div>
-
-    <div class="settings-section">
-      <h3>Signing Templates <span style="font-weight:400;font-size:14px;color:#5B5B5B;">(documents you send caregivers for e-signature)</span></h3>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center;">
-        <input type="file" id="signTplFile" accept="application/pdf" style="flex:1;min-width:200px;font-size:14px;">
-        <input type="text" id="signTplName" placeholder="Display name (e.g. Employee Handbook)" maxlength="100" style="flex:1;min-width:200px;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;">
-        <input type="text" id="signTplVersion" placeholder="Version (e.g. v1.0)" maxlength="40" style="width:140px;padding:7px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;outline:none;">
-        <button class="btn btn-primary" onclick="uploadSigningTemplate()">Upload</button>
-      </div>
-      <div id="signTplList" style="max-height:260px;overflow:auto;border:1px solid #DDDDDD;border-radius:6px;font-size:14px;">
-        <div style="padding:14px;color:#5B5B5B;text-align:center;">Loading templates…</div>
-      </div>
-      <p style="font-size:14px;color:#5B5B5B;margin-top:10px;">Upload the PDF version of each onboarding document. Caregivers receive a link via email and sign on a separate page (no CRM login). Drafts are in <code>~/Documents/Claude/onboarding-drafts/</code>.</p>
-    </div>
-
-    <div style="font-size:14px;font-weight:700;color:#5B5B5B;margin:26px 0 8px;padding-bottom:5px;border-bottom:2px solid #DDDDDD;">Data &amp; Records</div>
-
-    <div class="settings-section">
-      <h3>Email Audit Log <span style="font-weight:400;font-size:14px;color:#5B5B5B;">(HIPAA accounting of disclosures)</span></h3>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-        <button class="btn btn-primary" onclick="downloadEmailAuditCSV()">Download CSV</button>
-        <button class="btn btn-secondary" onclick="renderEmailAuditTable()">Refresh</button>
-      </div>
-      <div id="emailAuditTableWrap" style="max-height:280px;overflow:auto;border:1px solid #DDDDDD;border-radius:6px;font-size:14px;">
-        <div style="padding:14px;color:#5B5B5B;text-align:center;">No log entries yet. Audit log will populate after you send an invoice email.</div>
-      </div>
-      <p style="font-size:14px;color:#5B5B5B;margin-top:10px;">Records every PHI-bearing email sent — recipient, caseworker, billing period, clients included, success/failure. Useful for resolving "did you send X?" disputes and HIPAA accounting requirements. Stored locally; download CSV for permanent records.</p>
-    </div>
-
-    <div class="settings-section">
-      <h3>Client Data</h3>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-secondary" onclick="exportProfiles()">Export All Clients (JSON)</button>
-        <button class="btn btn-secondary" onclick="exportClientsXLSX()">Export All Clients (Excel)</button>
-        <button class="btn btn-primary" onclick="exportClientsAsPDFFolders()" id="exportPDFFoldersBtn">Export Clients + Invoices (PDFs)</button>
-        <button class="btn btn-secondary" onclick="document.getElementById('importFile').click()">Import Clients from File</button>
-        <input type="file" id="importFile" accept=".json" style="display:none;" onchange="importProfiles(event)">
-      </div>
-      <!-- DHS-1210 import (global hidden input so it works from the Documents pane and the Overview card) -->
-      <input type="file" id="dhsImportFile" accept="application/pdf,image/*" style="display:none;" onchange="handleDhsImport(this)">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed #DDDDDD;">
-        <button class="btn btn-primary" onclick="backupToOneDrive()" id="oneDriveBackupBtn">☁ Backup to OneDrive Now</button>
-        <span style="font-size:14px;color:#5B5B5B;align-self:center;line-height:1.5;">Auto-backs up <b>weekly</b> when the owner signs in (keeps 26 most recent ~6 months). <b>Manual backups (this button) are kept forever</b> — never auto-deleted. Saves to <b>OneDrive / Liberty Home Care Backups /</b></span>
-      </div>
-      <p style="font-size:14px;color:#5B5B5B;margin-top:10px;line-height:1.6;">
-        <b>JSON</b>: backup for re-import. <span style="color:#166534;">SSN masked by default</span> — the account owner can choose "Include Full SSN" to preserve them across a restore.<br>
-        <b>Excel</b>: spreadsheet of all client/invoice/caregiver data. <span style="color:#166534;">SSN auto-masked to last 4 digits.</span><br>
-        <b>PDFs</b>: ZIP with one folder per client containing their invoice PDFs (no SSN — invoices don't include SSN by design).
-      </p>
-    </div>
-
-    <div class="settings-section">
-      <h3>Clear Local Cache</h3>
-      <div style="display:flex;gap:8px;">
-        <button class="btn btn-danger" onclick="clearAllDrafts()">Clear All Drafts</button>
-        <button class="btn btn-danger" onclick="clearAllData()">Clear Local Cache</button>
-      </div>
-      <p style="font-size:14px;color:#5B5B5B;margin-top:8px;"><b>Local cache only.</b> Clears clients/caregivers/caseworkers/drafts/signatures from this browser. Your Azure SQL database is not affected — data automatically re-downloads on next sign-in. Use this only to force a fresh sync if local data looks stale.</p>
-    </div>
+    <!-- DHS-1210 import (global hidden input so it works from the Documents pane and the Overview card) -->
+    <input type="file" id="dhsImportFile" accept="application/pdf,image/*" style="display:none;" onchange="handleDhsImport(this)">
   </div>
 
   <!-- TASKS PAGE -->
