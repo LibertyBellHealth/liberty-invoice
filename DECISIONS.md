@@ -608,3 +608,10 @@ reload of the data. "Clear All Drafts" is gone: nothing has written those drafts
 missing check still uses clientDueForInvoice, but opens on last month, as Home and Billing do; it used to open
 on the newest month with any invoice, which moved ahead as soon as one was made early. Clients with no start
 date can't be checked, so they are named instead of silently left out. The export is always every invoice.
+
+## shared-page-details
+
+2026-12. Every page has one h1 title (28px, 22px on a phone) at the same height, the same margins, and two
+button sizes, .btn and .btn-sm, with no one-off sizes in the markup. Client pages, New client and an open
+invoice keep Clients highlighted in the menu. The invoice and state form pages keep their old button size on a
+computer, so nothing on those pages moves.

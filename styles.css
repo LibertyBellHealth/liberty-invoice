@@ -165,14 +165,14 @@ body{font-family:inherit;font-size:14px;color:#222222;background:#FDFDEF;display
 .draft-badge{font-size:13px;color:#92400E;background:#FFF4DB;border:1px solid #ffe082;padding:2px 8px;border-radius:10px;display:none;}
 
 /* ===== BUTTONS ===== */
-.btn{padding:6px 14px;border-radius:5px;font-size:14px;font-family:inherit;cursor:pointer;border:1px solid transparent;font-weight:500;transition:background 0.12s;}
+.btn{padding:8px 15px;border-radius:5px;font-size:14px;line-height:1.3;font-family:inherit;cursor:pointer;border:1px solid transparent;font-weight:500;transition:background 0.12s;}
 .btn-primary{background:#55232C;color:#fff;border-color:#55232C;}
 .btn-primary:hover{background:#55232C;}
 .btn-secondary{background:#fff;color:#222222;border-color:#C8C8C8;}
 .btn-secondary:hover{background:#F3F3F3;border-color:#A8A8A8;}
 .btn-danger{background:#fff;color:#B91C1C;border-color:#dbb0b0;}
 .btn-danger:hover{background:#FEECEC;border-color:#B91C1C;}
-.btn-sm{padding:4px 10px;font-size:13px;}
+.btn-sm{padding:5px 11px;font-size:13px;}
 /* Subtle "jump to linked record" pill — used beside assigned caregiver/caseworker */
 .btn-open{display:inline-flex;align-items:center;gap:4px;background:#FDFDEF;color:#55232C;border:none;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;font-family:inherit;transition:background .12s,color .12s;}
 .btn-open:hover{background:#55232C;color:#fff;}
@@ -241,7 +241,7 @@ body{font-family:inherit;font-size:14px;color:#222222;background:#FDFDEF;display
 .page.active{display:block;}
 
 /* HOME */
-.home-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}
+.home-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;}
 .home-title{font-size:20px;font-weight:700;color:#222222;}
 .home-subtitle{font-size:14px;color:#5B5B5B;margin-top:2px;}
 .stats-row{display:flex;gap:12px;margin-bottom:20px;}
@@ -968,8 +968,7 @@ a:hover{text-decoration:underline;}
 
 /* Header + pages */
 #topbar{background:#FFFFFF;border-bottom-color:var(--card-border);}
-.home-title{font-size:28px;font-weight:700;color:var(--text);line-height:1.2;}
-.entity-header h1{font-size:24px;}
+.home-title,.entity-header h1{margin:0;font-size:28px;font-weight:700;color:var(--text);line-height:1.2;}
 .detail-header h1,.detail-header .detail-name{font-size:22px;}
 h2,h3,.section-title{color:var(--text);}
 
@@ -1007,7 +1006,7 @@ h2,h3,.section-title{color:var(--text);}
 
 @media (max-width:900px){
   #sidebar{width:220px;min-width:220px;}
-  .home-title{font-size:22px;}
+  .home-title,.entity-header h1{font-size:22px;}
 }
 /* Profile summary band */
 .page .detail-header{background:var(--card-bg);border:1px solid var(--card-border);border-radius:9px;box-shadow:var(--card-shadow);padding:14px 18px;margin-bottom:14px;}
@@ -1106,8 +1105,7 @@ h2,h3,.section-title{color:var(--text);}
 /* Section headings in cards: sentence case, larger */
 .ov-card h4,.section-heading{font-size:15px;text-transform:none;letter-spacing:0;color:var(--text);font-weight:700;}
 .page{padding:28px 32px;}
-.entity-header{padding:20px 0 14px;}
-.entity-header h1{font-size:28px;}
+.entity-header{padding:0 0 16px;}
 .entity-header .subtitle{font-size:14px;}
 .sb-btn,.sb-btn:hover,.sb-client-row,.sb-client-row:hover,.sb-logo-link{text-decoration:none;}
 /* Tasks */
@@ -1175,7 +1173,6 @@ h2,h3,.section-title{color:var(--text);}
 }
 
 /* MDHHS Billing page */
-#page-billing{padding:24px;}
 .bill-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:16px;}
 .bill-period{font-size:14px;font-weight:600;color:var(--text-muted);display:flex;align-items:center;gap:8px;}
 .bill-period input{width:110px;padding:7px 10px;border:1px solid var(--border-strong,#C8C8C8);border-radius:6px;font:inherit;font-size:14px;color:var(--text);}
@@ -1246,8 +1243,7 @@ h2,h3,.section-title{color:var(--text);}
 }
 
 /* Tasks page: one list, with the add line on top */
-.task-wrap{max-width:1040px;}
-.task-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;}
+.task-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:16px;}
 .task-top .home-title{margin-right:auto;}
 .task-top .ct-filter{flex:0 1 auto;width:auto;max-width:180px;}
 .task-top .ct-search{flex:0 1 220px;min-width:150px;}
@@ -1320,7 +1316,7 @@ h2,h3,.section-title{color:var(--text);}
 @media print{.task-undo{display:none;}}
 
 /* Settings: a menu beside one section at a time */
-.set-page{display:flex;gap:44px;margin-top:18px;}
+.set-page{display:flex;gap:44px;margin-top:16px;}
 .set-menu{flex:0 0 190px;display:flex;flex-direction:column;gap:2px;}
 .set-menu button{padding:9px 12px;border:0;border-radius:6px;background:none;font:inherit;font-size:14px;color:var(--text);text-align:left;cursor:pointer;}
 .set-menu button:hover{background:var(--surface-hover);}
@@ -1353,3 +1349,8 @@ h2,h3,.section-title{color:var(--text);}
   .set-line{flex-wrap:wrap;}
 }
 @media screen and (max-width:480px){.set-grid{grid-template-columns:1fr;}}
+/* The state forms' pages keep their own button size: nothing about those pages changes. */
+@media screen and (min-width:769px){
+  #page-invoice .btn,#page-form-fill .btn{padding:6px 14px;line-height:normal;}
+  #page-invoice .btn-sm,#page-form-fill .btn-sm{padding:4px 10px;}
+}

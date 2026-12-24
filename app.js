@@ -609,7 +609,8 @@ function showPage(p){
   ['sb-dashboard','sb-home','sb-caregivers','sb-settings','sb-tasks','sb-reports','sb-caseworkers','sb-forms','sb-billing'].forEach(function(id){
     var el=document.getElementById(id);if(el)el.classList.remove('active');
   });
-  var map={'dashboard':'sb-dashboard','home':'sb-home','caregivers':'sb-caregivers','settings':'sb-settings','tasks':'sb-tasks','reports':'sb-reports','caseworkers':'sb-caseworkers','forms':'sb-forms','form-fill':'sb-forms','billing':'sb-billing'};
+  var map={'dashboard':'sb-dashboard','home':'sb-home','caregivers':'sb-caregivers','settings':'sb-settings','tasks':'sb-tasks','reports':'sb-reports','caseworkers':'sb-caseworkers','forms':'sb-forms','form-fill':'sb-forms','billing':'sb-billing',
+    'detail':'sb-home','new-client':'sb-home','invoice':'sb-home'};
   if(map[p]){var el=document.getElementById(map[p]);if(el)el.classList.add('active');}
   var db=document.getElementById('draftBadge');if(db)db.style.display='none';
 }
@@ -826,7 +827,7 @@ function navInvoice(loadSpecific,forPeriod){
     copyMeta.textContent='No previous invoices for this client';
   }
   var want=_periodNorm(forPeriod); if(want)_newInvFor={key:_curRef(),period:want};
-  var lbl=document.getElementById('newInvFor'); if(lbl)lbl.textContent=want?'For '+activeProfileName+', '+want:'';
+  var lbl=document.getElementById('newInvFor'); if(lbl)lbl.textContent=want?'For '+activeProfileName+', '+_monthShort(want):'';
   document.getElementById('newInvChoiceModal').classList.add('open');
 }
 function confirmNewInvoice(mode){
@@ -838,7 +839,7 @@ function confirmNewInvoice(mode){
   document.getElementById('newInvChoiceModal').classList.remove('open');
   var want=(_newInvFor&&_newInvFor.key===_curRef())?_newInvFor.period:''; _newInvFor=null;
   var have=want&&_findInv(prof.invoices,want);
-  if(have){ navInvoice(have.data); showToast('An invoice for '+want+' already exists, so it was opened instead.',5000); return; }
+  if(have){ navInvoice(have.data); showToast('An invoice for '+_monthShort(want)+' already exists, so it was opened instead.',5000); return; }
   showPage('invoice');
   document.getElementById('invClientTag').textContent=activeProfileName;
   document.getElementById('saveInvoiceBtn').style.display='inline-block';
@@ -3099,7 +3100,7 @@ function _restoreClientNotes(cid, rec){
   src.forEach(function(n){
     var body=String(n.body||'').trim(); if(!body)return;
     var head=n.source==='legacy'?'Restored from backup (earlier notes):'
-      :'Restored from backup. Written by '+(n.author||'unknown')+(n.created_at?' on '+new Date(n.created_at).toLocaleString():'')+':';
+      :'Restored from backup. Written by '+(n.author||'unknown')+(n.created_at?' on '+showWhen(n.created_at):'')+':';
     var full=head+'\n'+body;
     if(have.indexOf(body)>=0||have.indexOf(full)>=0)return;
     var key='rs'+_hash36(cid+'|'+(n.created_at||'')+'|'+body);
@@ -4653,7 +4654,7 @@ function loadCgDocs(cgId){
       div.style.cssText='display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid #f0f0f0;font-size:14px;';
       div.innerHTML='<a href="'+esc(safeUrl(d.url))+'" target="_blank" style="flex:1;color:#55232C;text-decoration:none;word-break:break-all;">'+esc(d.name)+'</a>'+
         '<span style="color:#5B5B5B;font-size:14px;">'+kb+'</span>'+
-        '<button class="btn btn-danger btn-sm" style="padding:2px 8px;font-size:13px;" onclick="deleteCgDoc(\''+cgId+'\',\''+encodeURIComponent(d.name)+'\')">✕</button>';
+        '<button class="btn btn-danger btn-sm" aria-label="Delete this file" onclick="deleteCgDoc(\''+cgId+'\',\''+encodeURIComponent(d.name)+'\')">✕</button>';
       list.appendChild(div);
     });
   }).catch(function(err){ _renderDocLoadError('cgDocList', "loadCgDocs('"+cgId+"')", err); });
@@ -5275,10 +5276,10 @@ async function loadCgSigningRequests(){
                  :locked?'Locked — needs resend'
                  :('Expires in '+expDays+'d ('+showWhen(expDate,true)+')');
       var actions='';
-      if(status==='signed')actions+='<button class="btn btn-secondary btn-sm" style="font-size:13px;padding:3px 8px;" onclick="downloadSignedDoc('+r.id+')">Download</button>';
-      if(status!=='signed'&&status!=='revoked')actions+='<button class="btn btn-secondary btn-sm" style="font-size:13px;padding:3px 8px;" onclick="revokeSigningRequest('+r.id+')">Revoke</button>';
-      if(locked||status==='expired'||status==='revoked'||(now>expDate&&status!=='signed'))actions+='<button class="btn btn-primary btn-sm" style="font-size:13px;padding:3px 8px;" onclick="resendSigningRequest('+r.id+')">Resend</button>';
-      actions+='<button class="btn btn-secondary btn-sm" style="font-size:13px;padding:3px 8px;" onclick="viewSigningAudit('+r.id+')">Audit</button>';
+      if(status==='signed')actions+='<button class="btn btn-secondary btn-sm" onclick="downloadSignedDoc('+r.id+')">Download</button>';
+      if(status!=='signed'&&status!=='revoked')actions+='<button class="btn btn-secondary btn-sm" onclick="revokeSigningRequest('+r.id+')">Revoke</button>';
+      if(locked||status==='expired'||status==='revoked'||(now>expDate&&status!=='signed'))actions+='<button class="btn btn-primary btn-sm" onclick="resendSigningRequest('+r.id+')">Resend</button>';
+      actions+='<button class="btn btn-secondary btn-sm" onclick="viewSigningAudit('+r.id+')">Audit</button>';
       return '<div style="padding:10px 14px;border-bottom:1px solid #F3F3F3;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">'+
         '<div style="flex:1;min-width:200px;">'+
           '<div style="font-weight:600;font-size:14px;color:#222222;">'+esc(r.template_name||'Document')+(r.template_version?' <span style="color:#5B5B5B;font-weight:400;">('+esc(r.template_version)+')</span>':'')+'</div>'+
@@ -8465,7 +8466,7 @@ async function _doRestore(parsed){
   var ok=total-failed.length-skipped.length, many=function(x,w){ return x?[x+' '+w+(x>1?'s':'')]:[]; };
   var extra=many(added.caregivers,'caregiver').concat(many(added.caseworkers,'caseworker'),many(added.supervisors,'supervisor'),many(added.signatures,'signature'),many(notes,'dated note'));
   var sum='Imported '+(clientsDone<keys.length?clientsDone+' of ':'')+keys.length+' client'+(keys.length>1?'s':'')+(extra.length?', plus '+extra.join(', '):'')+'.';
-  if(meta.exportedAt) sum+='\n\nBackup taken '+new Date(meta.exportedAt).toLocaleString()+(meta.exportedBy?' by '+meta.exportedBy:'')+
+  if(meta.exportedAt) sum+='\n\nBackup taken '+showWhen(meta.exportedAt)+(meta.exportedBy?' by '+meta.exportedBy:'')+
     (meta.includesFullSSN?'':'\n\nNote: this backup was MASKED, so SSNs were not restored \u2014 they remain as stored on the server.');
   var w=_backupWarnings(meta); if(w)sum+='\n\n'+w.trim();
   if(!byStore) sum+='\n\nThis backup is from before clients with the same name were kept apart: if two clients shared a name then, only one of them is in this file.';
@@ -12597,7 +12598,7 @@ function showCwView(view){
   if(pillCw)pillCw.classList.toggle('active',!isSup);
   if(pillSup)pillSup.classList.toggle('active',isSup);
   if(addBtn){
-    addBtn.textContent=isSup?'+ Add Supervisor':'+ Add Caseworker';
+    addBtn.textContent=isSup?'+ New supervisor':'+ New caseworker';
     addBtn.onclick=isSup?function(){openSupervisorModal();}:function(){showCaseworkerForm();};
   }
   if(title)title.textContent=isSup?'Supervisors':'Caseworkers';
@@ -14576,7 +14577,7 @@ function billingResolveSend(n,period,resolution){
 function billingMarkPaid(n,period){setInvoiceStatus(n,period,'paid',null,function(){renderBillingPage();});}
 function renderBillingPage(fresh){
   var body=document.getElementById('billingBody'); if(!body)return;
-  if(!isInvoiceAdmin()){body.innerHTML='<div class="home-title">Billing</div><div class="bill-empty">Only the account owner can use billing.</div>';return;}
+  if(!isInvoiceAdmin()){body.innerHTML='<h1 class="home-title">Billing</h1><div class="bill-empty">Only the account owner can use billing.</div>';return;}
   // One refresh at a time; the router re-runs this as each roster finishes loading.
   if(fresh&&!_billFetching&&typeof spToken!=='undefined'&&spToken&&Date.now()-(_billFetchedAt||0)>20000){
     _billFetching=true;
@@ -14593,7 +14594,7 @@ function renderBillingPage(fresh){
     return '<button type="button" class="dash-big'+(n>0&&tone?' dash-'+tone:'')+'" onclick="setBillingTab(\''+tab+'\')">'+
       '<span class="dash-l">'+esc(label)+'</span><span class="dash-n">'+n+'</span><span class="dash-s">'+esc(sub)+'</span></button>';
   }
-  var html='<div class="bill-head"><div><div class="home-title">MDHHS Billing</div>'+
+  var html='<div class="bill-head"><div><h1 class="home-title">MDHHS Billing</h1>'+
       '<div class="page-subtitle">Month-end invoicing · managed-care clients are billed by their carrier and never appear here.</div></div>'+
       '<label class="bill-period">Billing period <input id="billPeriodInput" value="'+esc(period)+'" maxlength="7" placeholder="MM/YYYY" '+
       'oninput="onMonthlyPeriodInput(this)" onchange="setBillingPeriod(this)" onkeydown="if(event.key===\'Enter\')this.blur()"></label></div>'+

@@ -186,7 +186,7 @@ test('38: Create manually makes the month chosen on the Billing page, blank or c
   for (const mode of ['blank', 'copy']) {
     const { w, s } = app({ invoices: [inv('10/2026')] });
     w.billingOpenInvoice('c1', '08/2026');
-    assert.match($(w, 'newInvFor').textContent, /Pat Doe, 08\/2026/);
+    assert.match($(w, 'newInvFor').textContent, /Pat Doe, Aug 2026/);
     w.confirmNewInvoice(mode);
     assert.deepStrictEqual([$(w, 'billingPeriod').value, $(w, 'billingPeriod2').value], ['08/2026', '08/2026'], mode);
     // The ordinary New Invoice button goes back to its usual month.
