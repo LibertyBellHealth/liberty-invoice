@@ -11,23 +11,21 @@ const cgs = { cg1: { id: 'cg1', name: 'Pat Care' } };
 const cws = [{ id: 'cw1', name: 'Sam Worker' }];
 const auth = { hours: '20', effectiveDate: '06/20/2026', reassessDate: '12/20/2026' };
 
-test('tabs: overdue and due today go to Today, waiting gets its own tab', () => {
+test('one list: overdue, today, coming up, no date, finished; starred first, waiting by its follow-up day', () => {
   const w = loadApp();
-  const b = w.taskBuckets([
+  const g = w.taskSections([
     { id: 'a', text: 'late', due: '2026-12-01' },
     { id: 'b', text: 'today', due: TODAY },
     { id: 'c', text: 'later', due: '2026-12-30' },
     { id: 'd', text: 'no date' },
     { id: 'e', text: 'waiting, follow up later', status: 'waiting', due: '2026-12-20' },
     { id: 'f', text: 'waiting, follow up now', status: 'waiting', due: '2026-12-15' },
-    { id: 'g', text: 'done', done: true },
+    { id: 'g', text: 'done', done: true, doneAt: '9/1/2026, 9:00:00 AM' },
+    { id: 'h', text: 'done later', done: true, doneAt: '12/1/2026, 9:00:00 AM' },
+    { id: 'i', text: 'starred', due: '2026-12-31', priority: 'high' },
+    { id: 'j', text: 'odd date', due: 'soon' }, { id: 'k', text: 'old style', due: '12/02/2026' },
   ], TODAY);
-  const ids = (k) => b[k].map((t) => t.id).join('');
-  assert.strictEqual(ids('today'), 'afb');
-  assert.strictEqual(ids('upcoming'), 'cd');
-  assert.strictEqual(ids('waiting'), 'fe');
-  assert.strictEqual(b.open.length, 6);
-  assert.strictEqual(ids('done'), 'g');
+  assert.strictEqual(g.map((x) => x.key + ':' + x.items.map((t) => t.id).join('')).join(' '), 'overdue:akf today:b upcoming:iec nodate:dj done:hg');
 });
 
 test('auto rules: one task per gap, keyed by client id', () => {
