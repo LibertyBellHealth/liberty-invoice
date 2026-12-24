@@ -10305,7 +10305,7 @@ function clearPHIFromStorage() {
   _clientSyncedMem = Object.create(null);
   _clientCacheOk = null;   // the client store was just wiped — drop the read cache too
   _authGen++;   // loads still in flight must not write their answers back
-  _formOpen={}; _saveFails={}; _afterSave={}; _invForm=null; _asstMessages=[]; _asstRefs=[];
+  _formOpen={}; _saveFails={}; _afterSave={}; _invForm=null; _asstMessages=[]; _asstRefs=[]; _asstLoads=_asstLoadCounts();
   if (typeof _cgSsnMem !== 'undefined') _cgSsnMem = Object.create(null);
   // PHI also sits in the OPEN FORM. Wiping storage while an SSN / MiLogin password / client detail
   // stayed readable in an input behind the login wall left PHI on screen after "sign out".
@@ -15552,7 +15552,7 @@ var _asstConfirmPending=false;
 function _asstContext(){
   var ag=getAgencyInfo()||{};
   var hr=(new Date()).getHours(), tod=hr<12?'morning':(hr<17?'afternoon':'evening');
-  return { agency:{ agency_provider_name:ag.agency_provider_name, agency_name:ag.agency_name,
+  return { agency:{ agency_provider_name:ag.agency_provider_name, agency_name:ag.agency_name||'Liberty Home Care',
     agency_phone:ag.agency_phone, agency_fax:ag.agency_fax }, today:today(), time_of_day:tod };
 }
 
@@ -16195,6 +16195,10 @@ function _asstRosterDigest(){
 // The model works with stand-ins: [client 1], [caregiver 2], [name 3], [value 4]. Who and what they mean stays on
 // this computer. Names are put back only on screen and in the email box. see DECISIONS.md#assistant-privacy
 var _asstRefs=[];
+// Names are recognized from the lists, so nothing may be asked until all three have loaded since sign-in.
+var _asstLoads=[0,0,0];
+function _asstLoadCounts(){ return [_profilesLoadOk||0,(_loadOk&&_loadOk.caregivers)||0,_cwLoadOk||0]; }
+function _asstReady(){ return _asstLoadCounts().every(function(n,i){ return n>_asstLoads[i]; }); }
 var _ASST_TAG=/\[(client|caregiver|caseworker|name|value) (\d+)\]/gi;
 function _asstRef(kind,id,text,who){
   id=String(id);
@@ -16484,6 +16488,11 @@ function _asstRunLocal(name,args){
 async function _asstSend(text){
   text=(text||'').trim(); if(!text||_asstBusy)return;
   if(typeof spToken==='undefined'||!spToken){ _asstRenderMsg('assistant','Please sign in first (Settings) so I can look up clients and send email.'); return; }
+  if(!_asstReady()){
+    _asstRenderMsg('assistant','Your client list is still loading. Try again in a few seconds.');
+    var box=document.getElementById('asst-input'); if(box&&!box.value)box.value=text;
+    return;
+  }
   var masked; try{ masked=_asstMask(text); }
   catch(e){ _asstRenderMsg('assistant','⚠️ That question could not be checked for client details, so it was not sent.'); return; }
   // A new question carries the last two questions and answers, for follow-ups, and none of the lookups behind them.

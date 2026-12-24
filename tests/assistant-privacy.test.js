@@ -22,7 +22,7 @@ function app(replies) {
   w.saveClients(JSON.parse(JSON.stringify(P)));
   w.saveCaregiversLS({ g1: { name: 'Ingrid Holloway', firstName: 'Ingrid', lastName: 'Holloway', email: 'ingrid@hollow.example', phone: '313-555-0177' } });
   w.saveCaseworkersLS([{ id: 'w1', name: 'Barnaby Thistle', email: 'barnaby@state.example', phone: '313-555-0188' }]);
-  w.spToken = 'x'; w.eval('_asstMessages=[]; _asstRefs=[]; _asstBusy=false; _asstConfirmPending=false; unsavedChanges=false;');
+  w.spToken = 'x'; w.eval('_asstMessages=[]; _asstRefs=[]; _asstBusy=false; _asstConfirmPending=false; unsavedChanges=false; _asstLoads=[-1,-1,-1];');
   const keep = {};
   const stub = (n, f) => { keep[n] = w[n]; w[n] = f; };
   stub('_asstRenderMsg', (r, t) => { s.said.push(r + ': ' + t); });
@@ -307,4 +307,18 @@ test('a birth date typed any way is stored as a real date', async () => {
 test('if masking itself breaks, nothing is sent', async () => {
   const { w, s } = app([]); const was = w._asstMask; w._asstMask = () => { throw new Error('x'); };
   await w._asstSend('Zelda?'); w._asstMask = was; s.done(); assert.strictEqual(s.sent.length, 0); assert.match(s.said[0], /not sent/);
+});
+
+test('nothing is asked until clients, caregivers and caseworkers have all loaded since sign-in', async () => {
+  const { w, s } = app([]);
+  w.eval('_profilesLoadOk=5; _cwLoadOk=5; _loadOk.caregivers=5;'); w.clearPHIFromStorage();   // a lock: the lists are gone, whatever loaded before
+  const ask = async () => { await w._asstSend('Zelda Quimby?'); return s.sent.length; };
+  assert.strictEqual(await ask(), 0); assert.match(s.said[0], /still loading/);
+  w.eval('_profilesLoadOk++'); assert.strictEqual(await ask(), 0); w.eval('_cwLoadOk++'); assert.strictEqual(await ask(), 0);
+  w.eval('_loadOk.caregivers++'); assert.strictEqual(await ask(), 1); s.done();
+});
+
+test('the agency has a name even when settings hold none', () => {
+  const { w, s } = app([]); const was = w.getAgencyInfo; w.getAgencyInfo = () => ({ agency_provider_name: 'T' }); const c = w._asstContext(); w.getAgencyInfo = was; s.done();
+  assert.strictEqual(c.agency.agency_name, 'Liberty Home Care');
 });
