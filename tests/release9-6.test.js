@@ -104,7 +104,7 @@ test('a secret that was only looked at leaves the page when it is masked; a type
 });
 test('the assistant drops an answer that comes back after the lock', async () => {
   const { w, s } = page([TOMMY]); await s.start(); let done, asked = 0; w.fetch = () => { asked++; return new Promise((a) => { done = a; }); };
-  const run = w._asstSend('who is Ann'); await tick(); w._lockApp('idle'); done({ ok: true, json: async () => ({ message: { role: 'assistant', content: 'Ann Lee', tool_calls: [{ id: '1', function: { name: 'find_client', arguments: '{}' } }] } }) });
+  w.eval('_asstLoads=[-1,-1,-1]'); const run = w._asstSend('who is Ann'); await tick(); w._lockApp('idle'); done({ ok: true, json: async () => ({ message: { role: 'assistant', content: 'Ann Lee', tool_calls: [{ id: '1', function: { name: 'find_client', arguments: '{}' } }] } }) });
   await run; assert.deepStrictEqual([asked, w.eval('_asstMessages.length')], [1, 0]);
 });
 test('the signing email goes to the address the server made the link for', async () => {

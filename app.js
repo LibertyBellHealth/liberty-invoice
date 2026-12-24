@@ -10305,7 +10305,7 @@ function clearPHIFromStorage() {
   _clientSyncedMem = Object.create(null);
   _clientCacheOk = null;   // the client store was just wiped — drop the read cache too
   _authGen++;   // loads still in flight must not write their answers back
-  _formOpen={}; _saveFails={}; _afterSave={}; _invForm=null; _asstMessages=[];
+  _formOpen={}; _saveFails={}; _afterSave={}; _invForm=null; _asstMessages=[]; _asstRefs=[]; _asstLoads=_asstLoadCounts();
   if (typeof _cgSsnMem !== 'undefined') _cgSsnMem = Object.create(null);
   // PHI also sits in the OPEN FORM. Wiping storage while an SSN / MiLogin password / client detail
   // stayed readable in an input behind the login wall left PHI on screen after "sign out".
@@ -15552,7 +15552,7 @@ var _asstConfirmPending=false;
 function _asstContext(){
   var ag=getAgencyInfo()||{};
   var hr=(new Date()).getHours(), tod=hr<12?'morning':(hr<17?'afternoon':'evening');
-  return { agency:{ agency_provider_name:ag.agency_provider_name, agency_name:ag.agency_name,
+  return { agency:{ agency_provider_name:ag.agency_provider_name, agency_name:ag.agency_name||'Liberty Home Care',
     agency_phone:ag.agency_phone, agency_fax:ag.agency_fax }, today:today(), time_of_day:tod };
 }
 
@@ -15579,11 +15579,14 @@ function _asstMonthNum(s){
 // "Jane Doe (Medicaid ID 1234)"; every client list the assistant gets uses that label for them.
 function _asstLabel(k){ var n=clientNameOf(k)||''; if(!_namesakes(k))return n; return n+' (Medicaid ID '+((getClients()[k]||{}).medicaidId||'none')+')'; }
 // Text → one client: {key,name,rec}, or {error} naming the candidates when it could be more than one.
-// exact: whole name only (case ignored); otherwise every word must appear, and the first such name is
-// taken, as before.
+// exact: whole name only (case ignored); otherwise every word must appear, in one client's name only.
 function _asstResolveClient(text,opts){
   opts=opts||{};
   var q=String(text||'').trim(), mid=null;
+  if(/^\[client \d+\]$/i.test(q)){
+    var ref=_asstRefOf(q), rec=ref&&_recOf(ref.id);
+    return rec?{key:ref.id, name:clientNameOf(ref.id), rec:rec}:{error:'That client is no longer in the list.',code:'not_found'};
+  }
   var c=getClients(), keys=Object.keys(c).sort(_byClientName);
   var exactOf=function(t){ var l=t.toLowerCase(); return keys.filter(function(k){ return String(clientNameOf(k)||'').toLowerCase()===l; }); };
   var hits=exactOf(q);
@@ -15594,32 +15597,35 @@ function _asstResolveClient(text,opts){
   }
   if(!hits.length&&!opts.exact){
     var toks=q.toLowerCase().split(/\s+/).filter(Boolean);
-    var first=keys.find(function(k){ var h=String(clientNameOf(k)||'').toLowerCase(); return toks.length&&toks.every(function(t){return h.indexOf(t)>=0;}); });
-    if(first) hits=keys.filter(function(k){ return clientNameOf(k)===clientNameOf(first); });
+    hits=keys.filter(function(k){ var h=String(clientNameOf(k)||'').toLowerCase(); return toks.length&&toks.every(function(t){return h.indexOf(t)>=0;}); });
+    if(hits.some(function(k){ return clientNameOf(k)!==clientNameOf(hits[0]); }))
+      return {error:'More than one client matches "'+q+'".',code:'more_than_one',keys:hits};
   }
-  if(!hits.length) return {error:'No client named "'+q+'" was found.'};
+  if(!hits.length) return {error:'No client named "'+q+'" was found.',code:'not_found'};
   if(mid){
     hits=hits.filter(function(k){ return String((c[k]||{}).medicaidId||'').toLowerCase()===mid.toLowerCase(); });
-    if(!hits.length) return {error:'No client "'+q+'" has Medicaid ID '+mid+'.'};
+    if(!hits.length) return {error:'No client "'+q+'" has Medicaid ID '+mid+'.',code:'not_found'};
   }
   if(hits.length>1) return {error:'More than one client is named "'+clientNameOf(hits[0])+'": '+hits.map(_asstLabel).join('; ')+
-    '. Ask the user which one, then use that label exactly as the client name.'};
+    '. Ask the user which one, then use that label exactly as the client name.',code:'more_than_one',keys:hits};
   return {key:hits[0], name:clientNameOf(hits[0]), rec:c[hits[0]]};
 }
 // ── Tool: find_client ── resolve a client by (partial) name → full record + caregiver + caseworker.
 function _asstFindClient(args){
   var q=((args&&args.name)||'').trim().toLowerCase();
-  var toks=q.split(/\s+/).filter(Boolean);
+  var toks=q.split(/\s+/).filter(Boolean), only=null;
+  if(!toks.length)return {error:'Which client?',code:'say_who'};   // a blank name matches everyone
+  if(/^\[client \d+\]$/.test(q)||/\(.*\d.*\)$/.test(q)){ var _r=_asstResolveClient(args.name); if(_r.error)return _r; only=_r.key; }
   var profs=getClients(), cgs=getCaregivers(), cws=getCaseworkers();   // by key: namesakes too
   var out=[];
   Object.keys(profs).sort(_byClientName).forEach(function(key){
     var p=profs[key]; var hay=String(clientNameOf(key)||'').toLowerCase();
-    if(toks.length && !toks.every(function(t){return hay.indexOf(t)>=0;})) return;
+    if(only!==null?key!==only:!toks.every(function(t){return hay.indexOf(t)>=0;})) return;
     var cg=(p.caregiverId&&cgs[p.caregiverId])?cgs[p.caregiverId]:null;
     var cw=_clientCaseworker(p,cws);
     // clientStatusLabel, not the raw value: 'inactive' is DISPLAYED as "In Progress", so the raw
     // string told the owner five mid-onboarding clients had been dropped.
-    out.push({ client_name:_asstLabel(key), status:clientStatusLabel(p.clientStatus||'active'),
+    out.push({ key:key, client_name:_asstLabel(key), program:(p.program==='carrier'?'carrier':'champs'), status:clientStatusLabel(p.clientStatus||'active'),
       county:p.county||'', address:p.street||p.address||'', city:p.city||'', state:p.state||'', zip:p.zip||'',
       phone:p.phone||'', email:p.clientEmail||p.cemail||'', dob:p.dob||'', medicaid_id:p.medicaidId||'',
       caregiver: cg?{name:cg.name||'',email:cg.email||'',phone:cg.phone||''}:null,
@@ -15678,6 +15684,10 @@ function _asstMatchFilter(fields, flt){
     default: return v===''?true:s.indexOf(v)>=0;
   }
 }
+// What a question may filter on, and what it may be broken down by. Anything else is refused, not guessed.
+var _ASST_FIELDS=['client','status','program','carrier','county','city','state','zip','address','caregiver','caseworker','caregiver_email',
+  'caseworker_email','medicaid_id','medicare','dob','phone','email','start_date','hourly_rate','live_in'];
+var _ASST_GROUPS=['status','program','carrier','county','city','state','caregiver','caseworker','live_in','start_month','month'];
 function _asstGroupValue(fields, g){
   g=_asstFieldAlias(g);
   if(g==='start_month'||g==='month'){ var d=_asstParseDate(fields.start_date); return d?(d.y+'-'+String(d.m).padStart(2,'0')):'(no start date)'; }
@@ -15691,15 +15701,27 @@ function _asstQueryRoster(args){
   var action=String(args.action||'list').toLowerCase();
   var filters=Array.isArray(args.filters)?args.filters:[];
   var groupBy=args.group_by||'';
+  var bad=filters.some(function(f){ return !f||_ASST_FIELDS.indexOf(_asstFieldAlias(f.field))<0; });
+  if(bad)return {error:'That field can’t be searched here.',code:'field_not_allowed'};
+  if(action==='group'&&_ASST_GROUPS.indexOf(_asstFieldAlias(groupBy))<0)
+    return {error:'Clients can’t be grouped by that.',code:'field_not_allowed'};
   var profs=getClients(), cgs=getCaregivers(), cws=getCaseworkers();   // by key: namesakes too
+  if(filters.some(function(f){ return /^\[\w+ \d+\]$/.test(String(f.value||'').trim())&&!_asstRefOf(f.value); }))return {error:'No one by that name was found.',code:'not_found'};
+  // A stand-in for one person matches that record, not everyone with the same name.
+  var byRef=function(key,flt){
+    var t=_asstRefOf(flt.value), fld=_asstFieldAlias(flt.field), op=String(flt.op||'eq').toLowerCase(), p=profs[key], cw;
+    if(!t||t.kind!==fld||/^(present|has|exists|missing|empty|none)$/.test(op))return null;
+    var same=fld==='client'?key===t.id:fld==='caregiver'?String(p.caregiverId)===t.id:!!(cw=_clientCaseworker(p,cws))&&String(cw.id)===t.id;
+    return /^(ne|not_eq|not)$/.test(op)?!same:same;
+  };
   var matched=[];
   Object.keys(profs).sort(_byClientName).forEach(function(key){
     var f=_asstClientFields(profs[key],cgs,cws);
-    if(filters.every(function(flt){return _asstMatchFilter(f,flt);})) matched.push({name:_asstLabel(key),f:f});
+    f.client=clientNameOf(key)||'';
+    if(filters.every(function(flt){var b=byRef(key,flt); return b===null?_asstMatchFilter(f,flt):b;})) matched.push({key:key,name:_asstLabel(key),f:f});
   });
   if(action==='count'){
-    return { action:'count', count:matched.length, matched_names:matched.slice(0,150).map(function(m){return m.name;}),
-      truncated:matched.length>150 };
+    return { action:'count', count:matched.length };
   }
   if(action==='group'){
     var groups={};
@@ -15710,7 +15732,7 @@ function _asstQueryRoster(args){
   // The 80-row cap keeps the model's context small. export_data passes no_cap:true so a downloaded file
   // holds every matched row.
   var rowsAll=(args.no_cap===true)?matched:matched.slice(0,80);
-  var cap=rowsAll.map(function(m){ return { name:m.name, status:m.f.status, county:m.f.county,
+  var cap=rowsAll.map(function(m){ return { key:m.key, name:m.name, status:m.f.status, county:m.f.county,
     caregiver:m.f.caregiver, caseworker:m.f.caseworker, medicaid_id:m.f.medicaid_id, start_date:m.f.start_date }; });
   return { action:'list', count:matched.length, clients:cap, truncated:matched.length>cap.length };
 }
@@ -15718,7 +15740,7 @@ function _asstQueryRoster(args){
 function _asstOnboardingStatus(args){
   args=args||{};
   var cname=(args.client_name||'').trim();
-  var _r=_asstResolveClient(cname); if(_r.error)return {error:_r.error};
+  var _r=_asstResolveClient(cname); if(_r.error)return _r;
   var key=_r.name, ref=_r.key, p=_r.rec, cid=_clientIdFor(ref);
   var cgs=getCaregivers(), cws=getCaseworkers();
   var cg=(p.caregiverId&&cgs[p.caregiverId])?cgs[p.caregiverId]:null;
@@ -15749,7 +15771,7 @@ function _asstOnboardingStatus(args){
   ];
   var missing=checks.filter(function(c){return !c.ok;}).map(function(c){return c.item;});
   var present=checks.filter(function(c){return c.ok;}).map(function(c){return c.item;});
-  var out={ client:_asstLabel(ref), program:(carrier?'carrier (managed care)':'champs'), carrier:(p.carrier||''),
+  var out={ key:ref, client:_asstLabel(ref), program:(carrier?'carrier (managed care)':'champs'), carrier:(p.carrier||''),
     missing_fields:missing, present_fields:present,
     all_fields_complete: missing.length===0 };
   if(carrier){ out.msa_4676='N/A — managed care'; return Promise.resolve(out); }
@@ -15764,22 +15786,23 @@ function _asstOnboardingStatus(args){
 function _asstOpenEmail(args){
   args=args||{};
   var cname=(args.client_name||'').trim();
-  var _r=_asstResolveClient(cname,{exact:true}); if(_r.error)return Promise.resolve({error:_r.error});
+  var _r=_asstResolveClient(cname,{exact:true}); if(_r.error)return Promise.resolve(_r);
   var key=_r.name, ref=_r.key, p=_r.rec;   // the email and its audit entry go by ref
   // The MSA-4676 doesn't apply to managed-care (carrier) clients — their authorizations go via the carrier.
   if(p.program==='carrier' && /4676/i.test(args.attach_form||''))
-    return Promise.resolve({error:key+' is a managed-care (carrier) client — the MSA-4676 doesn’t apply to them.'});
+    return Promise.resolve({code:'carrier_has_no_4676',error:key+' is a managed-care (carrier) client — the MSA-4676 doesn’t apply to them.'});
   var cgs=getCaregivers(), cws=getCaseworkers();
-  var recipient=(args.recipient||'').trim(), toEmail='', recipLabel='';
+  var recipient=_asstRecipient(args.recipient,p,cws), toEmail='', recipLabel='';
+  if(recipient===null)return Promise.resolve({code:'say_recipient',error:'That is not this client’s caregiver or caseworker.'});
   var _is4676=/4676/i.test(args.attach_form||'');
   // MSA-4676 is caregiver-signs-first, then on to the caseworker — the unsigned form goes to the
   // caregiver, the signed one is filed and forwarded.
   if(_is4676 && !recipient)
-    return Promise.resolve({error:'Say who the MSA-4676 goes to: "caregiver" (step 1 — they sign the blank form) or "caseworker" (step 2 — send the SIGNED copy from the client\u2019s Documents instead). I will not guess on a form that carries PHI.'});
+    return Promise.resolve({code:'say_recipient',error:'Say who the MSA-4676 goes to: "caregiver" (step 1 — they sign the blank form) or "caseworker" (step 2 — send the SIGNED copy from the client\u2019s Documents instead). I will not guess on a form that carries PHI.'});
   // This tool can only make a blank form, so it never does step 2.
   var _cwm=(p.caseworkerId&&cws.find(function(c){return c.id===p.caseworkerId;}))||null;
   if(_is4676 && (/case|worker|coordinator/i.test(recipient) || (_cwm&&_cwm.email&&_cwm.email.trim().toLowerCase()===recipient.toLowerCase())))
-    return Promise.resolve({error:'The caseworker gets the SIGNED MSA-4676, and this tool only makes a blank one. Tell the user to open the client\u2019s Documents tab and use the email-to-caseworker button on the signed copy.'});
+    return Promise.resolve({code:'signed_copy_from_documents',error:'The caseworker gets the SIGNED MSA-4676, and this tool only makes a blank one. Tell the user to open the client\u2019s Documents tab and use the email-to-caseworker button on the signed copy.'});
   if(/@/.test(recipient)){
     toEmail=recipient; recipLabel='recipient';
     // A literal address is neither the caregiver nor the caseworker on file. Say so loudly — this is
@@ -15795,14 +15818,18 @@ function _asstOpenEmail(args){
   else if(/case|worker|coordinator/i.test(recipient)){
     var cw=_clientCaseworker(p,cws);
     toEmail=cw?(cw.email||''):''; recipLabel='caseworker'+(cw&&cw.name?(' '+cw.name):'');
-    if(!toEmail)return Promise.resolve({error:'No email on file for '+key+'’s caseworker'+(cw&&cw.name?(' ('+cw.name+')'):'')+'. Add it on the client, then try again.'});
+    if(!toEmail)return Promise.resolve({code:'no_email_on_file',error:'No email on file for '+key+'’s caseworker'+(cw&&cw.name?(' ('+cw.name+')'):'')+'. Add it on the client, then try again.'});
   } else {
     var cg=(p.caregiverId&&cgs[p.caregiverId])?cgs[p.caregiverId]:null;
     toEmail=cg?(cg.email||''):''; recipLabel='caregiver'+(cg&&cg.name?(' '+cg.name):'');
-    if(!toEmail)return Promise.resolve({error:'No email on file for '+key+'’s caregiver'+(cg&&cg.name?(' ('+cg.name+')'):'')+'. Add it on the client, then try again.'});
+    if(!toEmail)return Promise.resolve({code:'no_email_on_file',error:'No email on file for '+key+'’s caregiver'+(cg&&cg.name?(' ('+cg.name+')'):'')+'. Add it on the client, then try again.'});
   }
+  var _to=toEmail.toLowerCase(), _cg0=getCaregivers()[p.caregiverId]||null, _cw0=_clientCaseworker(p,cws);
+  var _who=_cg0&&(_cg0.email||'').toLowerCase()===_to?(_cg0.firstName||_cg0.name):_cw0&&(_cw0.email||'').toLowerCase()===_to?_cw0.name:'';
   // The subject is the app's, not the model's: a fixed one for the form, neutral if a name slipped in.
-  var subject=_is4676?_docEmailSubject(null,true,false):(args.subject||'').trim(), body=(args.body||'').trim();
+  var subject=_is4676?_docEmailSubject(null,true,false):_asstLetter(args.subject,ref,_who);
+  var body=_asstLetter(args.body,ref,_who);
+  if(body===null||subject===null)return Promise.resolve({code:'bad_placeholder',error:'The draft named someone other than this client, so it was not opened.'});
   if(!subject||_subjectProblem(subject,ref))subject='Message from Liberty Home Care';
   var attach=(args.attach_form||'none');
   var _recipWarn=/^\u26a0/.test(recipLabel)
@@ -15815,7 +15842,7 @@ function _asstOpenEmail(args){
     return out; };
   if(attach&&attach!=='none'){
     var ft=/4676/.test(attach)?'msa4676':null;
-    if(!ft)return Promise.resolve({error:'I can only attach the MSA-4676 right now.'});
+    if(!ft)return Promise.resolve({code:'only_4676',error:'I can only attach the MSA-4676 right now.'});
     return buildStateFormBytes(ft,ref).then(function(bytes){
       var url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
       var fname='MSA-4676_'+key.replace(/[^a-z0-9]/gi,'_')+'.pdf';
@@ -15825,22 +15852,39 @@ function _asstOpenEmail(args){
   return Promise.resolve(openIt(null));
 }
 
+// The model writes with placeholders; the real names go in here, on this computer. null when the draft points at
+// another client or a placeholder that doesn't exist: neither may reach an email.
+function _asstLetter(text, ref, recipientName){
+  var nm=clientNameOf(ref)||'', rn=String(recipientName||'').trim(), ok=true;
+  var first=(rn.indexOf(',')>0?rn.split(',')[1].trim():rn).split(/\s+/)[0]||'there';
+  var out=String(text||'').replace(/\[client name\]/gi,function(){return nm;}).replace(/\[recipient first name\]/gi,function(){return first;})
+    .replace(_ASST_TAG,function(tag){
+      var r=_asstRefOf(tag);
+      var clients=((r&&r.who)||[]).filter(function(w){return w.indexOf('client ')===0;});
+      if(!r||(r.kind==='client'&&r.id!==ref)||(clients.length&&clients.indexOf('client '+ref)<0)){ ok=false; return tag; }
+      return _asstRefText(r,true);
+    });
+  return ok&&!/\[[^\]\n]*\]/.test(out)?out.trim():null;
+}
+
 // ── Tool: find_caregiver ── resolve a CAREGIVER by name → contact + the clients they serve (with
 // live-in status). Live-in is stored on the CLIENT, so this is how "is <caregiver> live-in" is answered.
 function _asstFindCaregiver(args){
   var q=((args&&args.name)||'').trim().toLowerCase();
   var toks=q.split(/\s+/).filter(Boolean);
+  if(!toks.length)return {error:'Which caregiver?',code:'say_who'};
+  var one=_asstRefOf(q); if(one&&one.kind!=='caregiver')one=null;
   var cgs=getCaregivers(), profs=getClients();   // by key
   var out=[];
   Object.keys(cgs).forEach(function(id){
     var cg=cgs[id]; var nm=(cg.name||((cg.firstName||'')+' '+(cg.lastName||''))).trim();
-    if(toks.length && !toks.every(function(t){return nm.toLowerCase().indexOf(t)>=0;})) return;
+    if(one?one.id!==String(id):!toks.every(function(t){return nm.toLowerCase().indexOf(t)>=0;})) return;
     var clients=Object.keys(profs).sort(_byClientName).filter(function(k){return profs[k].caregiverId===id;}).map(function(k){
       var p=profs[k];
-      return { name:_asstLabel(k), live_in:(p.liveIn?'yes':'no'), status:clientStatusLabel(p.clientStatus||'active'),
+      return { key:k, name:_asstLabel(k), live_in:(p.liveIn?'yes':'no'), status:clientStatusLabel(p.clientStatus||'active'),
         program:(p.program==='carrier'?'carrier':'champs') };
     });
-    out.push({ caregiver_name:nm, email:cg.email||'', phone:cg.phone||'', champs_id:cg.champsId||cg.champs_id||'',
+    out.push({ id:id, caregiver_name:nm, email:cg.email||'', phone:cg.phone||'', champs_id:cg.champsId||cg.champs_id||'',
       client_count:clients.length, any_client_live_in:(clients.some(function(c){return c.live_in==='yes';})?'yes':'no'),
       clients:clients });
   });
@@ -15870,25 +15914,26 @@ function _asstQueryBilling(args){
   var what=String(args.what||'invoices').toLowerCase();
   var status=String(args.status||'').toLowerCase();
   var period=args.period?_asstBillingPeriodNorm(args.period):'';
+  if(period&&!/^(0[1-9]|1[0-2])\/\d{4}$/.test(period))return {error:'Billing questions need one month, such as 11/2026.',code:'bad_period'};
   var profs=getClients();   // by key: namesakes are billed apart
   if(what==='client'){
     var cname=(args.client_name||'').trim();
-    var _r=_asstResolveClient(cname,{exact:true}); if(_r.error)return {error:_r.error};
+    var _r=_asstResolveClient(cname,{exact:true}); if(_r.error)return _r;
     var key=_asstLabel(_r.key), p=_r.rec;
-    if(isCarrierClient(p))return {client:key, note:'Managed-care (carrier) client — billed through the carrier; no CRM invoices.', invoices:[]};
+    if(isCarrierClient(p))return {what:'client', key:_r.key, carrier_client:true, client:key, note:'Managed-care (carrier) client — billed through the carrier; no CRM invoices.', invoices:[]};
     var invs=(p.invoices||[]).map(function(i){return {period:i.billingPeriod||'', status:(i.status||'draft')};});
-    return {client:key, count:invs.length, invoices:invs};
+    return {what:'client', key:_r.key, client:key, count:invs.length, invoices:invs};
   }
   if(what==='unbilled'){
     // Default to the PREVIOUS month, matching the attention panel: the current month isn't billed
     // until the 1st of the next month, so defaulting to it flagged nearly every active client.
-    var per=period||_asstPrevPeriod(); var missing=[];
+    var per=period||_asstPrevPeriod(); var missing=[], mkeys=[];
     Object.keys(profs).forEach(function(k){ var p=profs[k];
       if(!clientDueForInvoice(p,per))return;   // excludes carriers, inactive, and pre-start-date
-      if(!((p.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,per);}))) missing.push(_asstLabel(k));
+      if(!((p.invoices||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,per);}))){ missing.push(_asstLabel(k)); mkeys.push(k); }
     });
     var mrows=(args.no_cap===true)?missing:missing.slice(0,80);
-    return {what:'unbilled', period:per, count:missing.length, clients:mrows, truncated:missing.length>mrows.length};
+    return {what:'unbilled', period:per, count:missing.length, clients:mrows, keys:mkeys.slice(0,mrows.length), truncated:missing.length>mrows.length};
   }
   // 'invoices': list/count invoices matching period and/or status (carrier clients excluded)
   var rows=[], byStatus={draft:0,submitted:0,paid:0};
@@ -15897,7 +15942,7 @@ function _asstQueryBilling(args){
       if(period && i.billingPeriod!==period)return;
       if(status && st!==status)return;
       byStatus[st]=(byStatus[st]||0)+1;
-      rows.push({client:_asstLabel(k), period:i.billingPeriod||'', status:st});
+      rows.push({key:k, client:_asstLabel(k), period:i.billingPeriod||'', status:st});
     });
   });
   var irows=(args.no_cap===true)?rows:rows.slice(0,80);
@@ -15908,14 +15953,17 @@ function _asstQueryBilling(args){
 function _asstFindCaseworker(args){
   var q=((args&&args.name)||'').trim().toLowerCase();
   var toks=q.split(/\s+/).filter(Boolean);
+  if(!toks.length)return {error:'Which caseworker?',code:'say_who'};
+  var one=_asstRefOf(q); if(one&&one.kind!=='caseworker')one=null;
   var cws=getCaseworkers(), profs=getClients();   // by key
   var out=[];
   cws.forEach(function(cw){
+    if(!cw)return;
     var nm=(cw.name||'').trim();
-    if(toks.length && !toks.every(function(t){return nm.toLowerCase().indexOf(t)>=0;})) return;
+    if(one?one.id!==String(cw.id):!toks.every(function(t){return nm.toLowerCase().indexOf(t)>=0;})) return;
     var clients=Object.keys(profs).filter(function(k){return _isClientsCaseworker(profs[k],cw,cws);})
-      .map(function(k){return {name:_asstLabel(k), status:(profs[k].clientStatus||'active'), program:(profs[k].program==='carrier'?'carrier':'champs')};});
-    out.push({ caseworker_name:nm, org:cw.org||'', agency:cw.agency||'', email:cw.email||'', phone:cw.phone||'',
+      .map(function(k){return {key:k, name:_asstLabel(k), status:(profs[k].clientStatus||'active'), program:(profs[k].program==='carrier'?'carrier':'champs')};});
+    out.push({ id:cw.id, caseworker_name:nm, org:cw.org||'', agency:cw.agency||'', email:cw.email||'', phone:cw.phone||'',
       client_count:clients.length, clients:clients });
   });
   var capped=out.slice(0,8);
@@ -15924,9 +15972,9 @@ function _asstFindCaseworker(args){
 // ── Tool: create_task ── opens the task form pre-filled for the user to review + save (not auto-saved).
 function _asstCreateTask(args){
   args=args||{};
-  var text=(args.task||args.text||'').trim(); if(!text)return {error:'What should the task say?'};
+  var text=(args.task||args.text||'').trim(); if(!text)return {error:'What should the task say?',code:'say_what'};
   var clientName=(args.client_name||'').trim(), _cref='';
-  if(clientName){ var _r=_asstResolveClient(clientName,{exact:true}); if(_r.error)return {error:_r.error}; _cref=_r.key; clientName=_r.name; }
+  if(clientName){ var _r=_asstResolveClient(clientName,{exact:true}); if(_r.error)return _r; _cref=_r.key; clientName=_r.name; }
   if(typeof showTaskEditModal!=='function')return {error:'Task UI is unavailable.'};
   showTaskEditModal({
     title:'Add Task', subtitle:(clientName?('For client: '+clientName):'General task'),
@@ -15950,14 +15998,14 @@ var _ASST_UPDATABLE={ phone:'phone', home_phone:'homePhone', email:'clientEmail'
 function _asstUpdateClient(args){
   args=args||{};
   var cname=(args.client_name||'').trim();
-  var _r=_asstResolveClient(cname,{exact:true}); if(_r.error)return {error:_r.error};
+  var _r=_asstResolveClient(cname,{exact:true}); if(_r.error)return _r;
   // ref: the client's store key, held across the dialog. key is only the name shown.
   var ref=_r.key, key=_asstLabel(ref), p=_r.rec;
   var fieldRaw=String(args.field||'').toLowerCase().replace(/\s+/g,'_');
   // hasOwnProperty: a plain-object lookup lets INHERITED keys through, so field:'constructor' or
   // '__proto__' passed the whitelist and wrote a stringified junk key onto the client record.
   var prop=Object.prototype.hasOwnProperty.call(_ASST_UPDATABLE, fieldRaw) ? _ASST_UPDATABLE[fieldRaw] : null;
-  if(!prop)return {error:'I can only update: phone, email, address, city, state, zip, county, medicaid ID, medicare, DOB, hourly rate, start date, status, program, carrier, or member #. (SSN and license must be edited on the client page.)'};
+  if(!prop)return {code:'field_not_allowed',error:'I can only update: phone, email, address, city, state, zip, county, medicaid ID, medicare, DOB, hourly rate, start date, status, program, carrier, or member #. (SSN and license must be edited on the client page.)'};
   var value=(args.value==null?'':String(args.value)).trim();
   if(prop==='dob'||prop==='startDate'){
     // Both render as <input type="date">, which reports '' for anything not YYYY-MM-DD, so free text is
@@ -15967,34 +16015,34 @@ function _asstUpdateClient(args){
       // _asstParseDate doesn't range-check, so '13/05/2026' or '02/31/2026' would parse. Verify the date is real.
       var _ok=!!_pd && _pd.m>=1 && _pd.m<=12 && _pd.d>=1 &&
               _pd.d<=(new Date(_pd.y,_pd.m,0).getDate()) && _pd.y>=1900 && _pd.y<=2200;
-      if(!_ok) return {error:'That is not a date I can store ("'+value+'"). Give it as YYYY-MM-DD, e.g. 2026-05-12.'};
+      if(!_ok) return {code:'bad_date',error:'That is not a date I can store ("'+value+'"). Give it as YYYY-MM-DD, e.g. 2026-05-12.'};
       value=_pd.y+'-'+String(_pd.m).padStart(2,'0')+'-'+String(_pd.d).padStart(2,'0');
     }
   }
   if(prop==='clientStatus'){
     var sv=value.toLowerCase(); value=(sv==='in progress')?'inactive':sv;
     if(['active','inactive','lost','terminated'].indexOf(value)<0)
-      return {error:'Status must be one of: Active, In Progress, Lost, Terminated.'};
+      return {code:'bad_value',error:'Status must be one of: Active, In Progress, Lost, Terminated.'};
     // Same gate as saveClientInfo: a CHAMPS client can't go Active without a DHS-1210, or invoice generation
     // picks them up.
     if(value==='active' && p.program!=='carrier' && !hasAuthorization(p))
-      return {error:key+' has no DHS-1210 authorization on file, so they can\'t be set Active. Import the authorization on their Authorization tab first.'};
+      return {code:'needs_authorization',error:key+' has no DHS-1210 authorization on file, so they can\'t be set Active. Import the authorization on their Authorization tab first.'};
     if(value==='active' && !(p.startDate&&String(p.startDate).trim()))
-      return {error:key+' has no service start date, which is required before they can be Active.'};
+      return {code:'needs_start_date',error:key+' has no service start date, which is required before they can be Active.'};
   }
   if(prop==='program'){
     var pv=value.toLowerCase().replace(/[^a-z]/g,'');
     value=/^(carrier|managedcare|managed|carriermanagedcare)$/.test(pv)?'carrier':(/^(champs|mdhhs|mdhhschamps|medicaid|homehelp)$/.test(pv)?'champs':'');
-    if(!value)return {error:'Program must be CHAMPS (MDHHS) or Carrier (managed care).'};
+    if(!value)return {code:'bad_value',error:'Program must be CHAMPS (MDHHS) or Carrier (managed care).'};
   }
   // The open Profile form would be redrawn from the changed record, losing what is typed in it.
-  if(_isCurClient(ref)&&unsavedChanges)return {error:key+'’s Profile form has changes that are not saved. Ask the user to save or discard them first, then try again.'};
+  if(_isCurClient(ref)&&unsavedChanges)return {code:'unsaved_changes',error:key+'’s Profile form has changes that are not saved. Ask the user to save or discard them first, then try again.'};
   var label=(args.field||prop);
   if(typeof showConfirm!=='function')return {error:'Confirm UI unavailable.'};
   // showConfirm is ONE modal and replaces its handler on each call, so back-to-back update_client calls
   // would swap dialogs under the owner. Allow one at a time.
   if(_asstConfirmPending)
-    return {error:'A confirmation is already open. Ask the user to answer it, then request the next change — they can only be reviewed one at a time.'};
+    return {code:'question_already_open',error:'A confirmation is already open. Ask the user to answer it, then request the next change — they can only be reviewed one at a time.'};
   _asstConfirmPending=true;
   showConfirm('Set '+key+'’s '+label+' to “'+(value||'(blank)')+'”?', function(){
     _asstConfirmPending=false;
@@ -16010,7 +16058,15 @@ function _asstUpdateClient(args){
       if(typeof showToast==='function')showToast('✓ Updated '+_nameNow(ref)+'’s '+label,3000);
     },function(e){ showAlert(label+' for '+_nameNow(ref)+' was NOT saved: '+((e&&e.message)||'no answer')+'.',{title:'Not saved',danger:true}); });
   },{title:'Update Client',okText:'Update',onCancel:function(){_asstConfirmPending=false;}});
+  _onConfirmClosed(function(){_asstConfirmPending=false;});   // Escape closes it without either button
   return { opened:true, note:'Asked the user to confirm the change (not applied until they click Update).' };
+}
+// Runs fn once the question on screen is closed, whichever way (Escape runs neither button).
+function _onConfirmClosed(fn){
+  var modal=document.getElementById('confirmModal');
+  if(!modal||!modal.classList.contains('open')||typeof MutationObserver!=='function')return;
+  var mo=new MutationObserver(function(){ if(modal.classList.contains('open'))return; mo.disconnect(); setTimeout(fn,0); });
+  mo.observe(modal,{attributes:true,attributeFilter:['class']});
 }
 // ── Export helpers ── build + download a file from a list of rows.
 function _asstTriggerDownload(blob, fname){
@@ -16062,49 +16118,48 @@ function _asstExportData(args){
   args=args||{};
   var source=String(args.source||'clients').toLowerCase();
   var format=String(args.format||'excel').toLowerCase();
-  var cols=[], rows=[], title='';
+  var cols=[], rows=[], title='', ids=args.include_medicaid_id===true;
+  var nm=function(k,label){ return ids||!_namesakes(k)?(ids?label:clientNameOf(k)):clientNameOf(k)+' (client no. '+((_recOf(k)||{})._dbId||'?')+')'; };
   if(source==='invoices'||source==='billing'){
     var r=_asstQueryBilling({what:'invoices', status:args.status, period:args.period, no_cap:true});
-    cols=['Client','Period','Status']; rows=(r.invoices||[]).map(function(i){return [i.client,i.period,i.status];});
+    cols=['Client','Period','Status']; rows=(r.invoices||[]).map(function(i){return [nm(i.key,i.client),i.period,i.status];});
     title='Invoices'+(args.period?(' '+args.period):'')+(args.status?(' - '+args.status):'');
   } else if(source==='unbilled'){
     var u=_asstQueryBilling({what:'unbilled', period:args.period, no_cap:true});
-    cols=['Client']; rows=(u.clients||[]).map(function(n){return [n];}); title='Unbilled '+(u.period||'');
+    cols=['Client']; rows=(u.clients||[]).map(function(n,i){return [nm(u.keys[i],n)];}); title='Unbilled '+(u.period||'');
   } else {
     var q=_asstQueryRoster({action:'list', filters:(Array.isArray(args.filters)?args.filters:[]), no_cap:true});
-    cols=['Name','Status','County','Caregiver','Caseworker','Medicaid ID','Start Date'];
-    rows=(q.clients||[]).map(function(c){return [c.name,c.status,c.county,c.caregiver,c.caseworker,c.medicaid_id,c.start_date];});
+    if(q.error)return q;
+    cols=['Name','Status','County','Caregiver','Caseworker'].concat(ids?['Medicaid ID']:[],['Start Date']);
+    rows=(q.clients||[]).map(function(c){return [nm(c.key,c.name),c.status,c.county,c.caregiver,c.caseworker].concat(ids?[c.medicaid_id]:[],[c.start_date]);});
     title='Clients';
   }
-  if(!rows.length)return {error:'Nothing to export — the query returned no rows.'};
+  if(!rows.length)return {error:'Nothing to export — the query returned no rows.',code:'nothing_to_export'};
   // Gate it like every other side-effecting tool: it runs uncapped, so one model decision could drop a
   // full roster with Medicaid IDs into Downloads, outside the idle PHI wipe.
   if(typeof showConfirm==='function'){
     return new Promise(function(resolve){
-      // Escape closes the modal without running onCancel, which would leave this Promise pending
-      // forever and hang the assistant. Settle on ANY dismissal.
       var _settled=false;
       var _finish=function(v){ if(_settled)return; _settled=true; resolve(v); };
-      var _esc=function(ev){ if(ev.key==='Escape'){ document.removeEventListener('keydown',_esc,true);
-        _finish({cancelled:true, note:'The user dismissed the export. Do not retry it.'}); } };
-      document.addEventListener('keydown',_esc,true);
       showConfirm('Export '+rows.length+' '+source+' row'+(rows.length===1?'':'s')+' as '+format.toUpperCase()+'?\n\n'+
-        'This writes a file to your Downloads folder. It may contain PHI (names, Medicaid IDs), and files there are NOT covered by the app\'s automatic sign-out wipe.',
-        function(){ document.removeEventListener('keydown',_esc,true); _finish(_asstDoExport(cols,rows,title,source,format)); },
-        { title:'Export data?', okText:'Export', danger:true,
-          onCancel:function(){ document.removeEventListener('keydown',_esc,true);
-            _finish({cancelled:true, note:'The user declined the export. Do not retry it.'}); } });
+        'Columns: '+cols.join(', ')+'.\n\n'+
+        'This writes a file to your Downloads folder. It contains client information, and files there are NOT covered by the app\'s automatic sign-out wipe.',
+        function(){ _finish(_asstDoExport(cols,rows,title,source,format)); },
+        { title:'Export data?', okText:'Export', danger:true, onCancel:function(){ _finish({cancelled:true}); } });
+      _onConfirmClosed(function(){ _finish({cancelled:true}); });
     });
   }
   return _asstDoExport(cols,rows,title,source,format);
 }
 function _asstDoExport(cols,rows,title,source,format){
+  var logged=function(){ _logBulkExport('Assistant '+source+' list ('+format+(cols.indexOf('Medicaid ID')>=0?', with Medicaid IDs':'')+')',rows.length,'row'); };
   var fname=(title.replace(/[^a-z0-9]+/gi,'_').replace(/^_|_$/g,'')||'export')+'_'+today().replace(/\//g,'-');
   try{
     if(format==='csv'){ _asstDownloadCsv(cols,rows,fname+'.csv'); }
-    else if(format==='pdf'){ return _asstDownloadPdf(cols,rows,title,fname+'.pdf').then(function(){return {exported:true,format:'pdf',count:rows.length,file:fname+'.pdf'};},function(e){return {error:'PDF export failed: '+((e&&e.message)||e)};}); }
+    else if(format==='pdf'){ return _asstDownloadPdf(cols,rows,title,fname+'.pdf').then(function(){logged();return {exported:true,format:'pdf',count:rows.length,file:fname+'.pdf'};},function(e){return {error:'PDF export failed: '+((e&&e.message)||e)};}); }
     else { _asstDownloadXlsx(cols,rows,fname+'.xlsx',title); format='excel'; }
   }catch(e){ return {error:'Export failed: '+((e&&e.message)||e)}; }
+  logged();
   return {exported:true, format:format, count:rows.length, file:fname};
 }
 // ── Tool: roster_digest ── a "what needs my attention" scan: deterministic data-gap + billing checks.
@@ -16113,7 +16168,7 @@ function _asstRosterDigest(){
   var period=_asstPrevPeriod();   // the month that can actually be overdue (see _asstPrevPeriod)
   var active=0, champs=0, carrier=0;
   var missingMedicaid=[], noCaregiver=[], noCaseworker=[], noCwEmail=[], unbilled=[], carrierGaps=[], missingDob=[];
-  Object.keys(profs).sort(_byClientName).forEach(function(sk){ var p=profs[sk], k=_asstLabel(sk);
+  Object.keys(profs).sort(_byClientName).forEach(function(sk){ var p=profs[sk], k=sk;
     var st=(p.clientStatus||'active'); var isActive=(st==='active'); if(isActive)active++;
     var isCarrier=(p.program==='carrier'); if(isCarrier)carrier++; else champs++;
     var cg=(p.caregiverId&&cgs[p.caregiverId])?cgs[p.caregiverId]:null;
@@ -16130,13 +16185,289 @@ function _asstRosterDigest(){
       carrierGaps.push(k);
     }
   });
-  var g=function(a){return {count:a.length, clients:a.slice(0,25), truncated:a.length>25};};
+  var g=function(a){return {count:a.length, clients:a.map(_asstLabel), keys:a};};
   return { period:period, active_clients:active, champs_clients:champs, carrier_clients:carrier,
     missing_medicaid_id:g(missingMedicaid), no_caregiver:g(noCaregiver), no_caseworker_or_coordinator:g(noCaseworker),
     caseworker_missing_email:g(noCwEmail), unbilled_this_period:g(unbilled),
     carrier_missing_carrier_or_member:g(carrierGaps), missing_dob:g(missingDob) };
 }
+// ── What the AI may see ──
+// The model works with stand-ins: [client 1], [caregiver 2], [name 3], [value 4]. Who and what they mean stays on
+// this computer. Names are put back only on screen and in the email box. see DECISIONS.md#assistant-privacy
+var _asstRefs=[];
+// Names are recognized from the lists, so nothing may be asked until all three have loaded since sign-in.
+var _asstLoads=[0,0,0];
+function _asstLoadCounts(){ return [_profilesLoadOk||0,(_loadOk&&_loadOk.caregivers)||0,_cwLoadOk||0]; }
+function _asstReady(){ return _asstLoadCounts().every(function(n,i){ return n>_asstLoads[i]; }); }
+var _ASST_TAG=/\[(client|caregiver|caseworker|name|value) (\d+)\]/gi;
+function _asstRef(kind,id,text,who){
+  id=String(id);
+  var r=_asstRefs.find(function(x){return x.kind===kind&&x.id===id;});
+  if(!r){ r={kind:kind,id:id,who:who||[],text:text==null?'':String(text),n:_asstRefs.filter(function(x){return x.kind===kind;}).length+1}; _asstRefs.push(r); }
+  else if(who)r.who=who;
+  return '['+kind+' '+r.n+']';
+}
+function _asstRefOf(tag){
+  var m=/^\[(\w+) (\d+)\]$/.exec(String(tag||'').trim().toLowerCase());
+  return (m&&_asstRefs.find(function(x){return x.kind===m[1]&&x.n===+m[2];}))||null;
+}
+// plain: for an email or a task. Otherwise for the chat, where two clients with one name need telling apart.
+function _asstRefText(r,plain){
+  if(r.kind!=='client')return r.text;
+  return _recOf(r.id)?(plain?clientNameOf(r.id):_asstLabel(r.id)):'(client removed)';
+}
+function _asstFill(text,plain){ return String(text==null?'':text).replace(_ASST_TAG,function(t){ var r=_asstRefOf(t); return r?_asstRefText(r,plain):t; }); }
+// Words that are also names. Alone, they are left as typed unless the sentence shows a person is meant.
+var _ASST_COMMON=(' a an and the for of to in on at by or is it as if so do no not be we us our my me you your he she they them his her their who whom what which when where why how '+
+  'will may can could should would must mark bill grant rose long young price case art sue pat gene dale faith hope grace joy king day park hill wood rich frank best strong white brown black '+
+  'green gray grey love good little small short sharp new old home care worker client clients caregiver caseworker coordinator active inactive progress lost terminated status count list show send '+
+  'email mail call text form invoice invoices billing billed paid draft drafts sent month months year week today tomorrow yesterday last next this that these those all any every each many much '+
+  'most more less than have has had need needs missing without with from about up down out over under set change update add task tasks remind reminder file export excel download carrier medicaid '+
+  'medicare phone address city county state zip start started date birth name names number rate hourly live open left right done help please thanks thank hi hello find look get give tell make '+
+  'group signed blank document documents agency provider plan note notes john doe january february march april may june july august september october november december ').replace(/ john doe /,' ');
+// The ones among them that people are really called. The rest ("caregiver", "status") are never a name on their own.
+var _ASST_NAMES=/^(will|mark|bill|grant|rose|long|young|price|case|art|sue|pat|gene|dale|faith|hope|grace|joy|king|day|park|hill|wood|rich|frank|best|strong|white|brown|black|green|gray|grey|love|good|little|small|short|sharp|new|an|may|august|june|april|march)$/;
+var _ASST_MONTHS=/^(january|february|march|april|may|june|july|august|september|october|november|december)$/;
+var _ASST_GLUE=/^(st|de|la|le|el|al|del|da|di|van|von|mc|mr|mrs|ms|miss|dr|jr|sr|ii|iii|iv)$/;   // part of a name, never one alone
+var _ASST_TO=/^(call|calls|called|calling|email|emails|emailed|text|texted|message|tell|ask|remind|contact|phone|visit|pay|mr|mrs|ms|miss|dr|dear|hi|hello|named)$/;
+var _ASST_DOES=/^(needs|wants|called|said|lives|got|moved|quit|died|passed|has|is|was|had|does|doesnt|isnt|hasnt)$/;
+var _ASST_JOIN='[\\s.,()\\/#\\-\\u2010-\\u2015]{0,2}';
+function _asstNorm(w){ return String(w||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/['’‘ʼ`´]/g,''); }
+function _asstWords(x){ return String(x||'').match(/\p{L}[\p{L}\p{M}'’‘ʼ`´]*/gu)||[]; }
+function _asstIso(y,m,d){ return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'); }
+// Everyone and every private number on file, spelled one way, so any way of typing them is recognized.
+function _asstPeople(){
+  var out={part:Object.create(null),place:Object.create(null),onFile:Object.create(null)};
+  var put=function(n,orig,kind,id){ if(n.length<2)return; var e=out.part[n]||(out.part[n]={orig:orig,who:Object.create(null)}); e.who[kind+' '+id]=1; };
+  var add=function(kind,id,x){
+    _asstWords(x).forEach(function(w){ put(_asstNorm(w),w,kind,id); });
+    String(x||'').split(/[\s,]+/).forEach(function(c){ if(/\p{L}-\p{L}/u.test(c))put(_asstNorm(_asstWords(c).join('')),c,kind,id); });
+  };
+  var last=function(kind,id,x){ add(kind,id,x); if(_asstWords(x).length>1)put(_asstNorm(_asstWords(x).join('')),String(x).trim(),kind,id); };
+  var num=function(v,as){ var k=_asstNorm(v).replace(/[^a-z0-9]/g,''); if(k.length>4&&/\d/.test(k))out.onFile[k]=as||String(v).trim(); };
+  var details=function(p){
+    [p.medicaidId,p.medicare,p.medicareId,p.memberId,p.phone,p.homePhone,p.zip,p.champsId,p.champs_id].forEach(function(v){ if(v)num(v); });
+    [p.street,p.address].forEach(function(a){ var w=String(a||'').trim().split(/\s+/); if(w.length>1)num(w[0]+w[1],w[0]+' '+w[1]); });
+    var d=_asstParseDate(p.dob); if(d){ var iso=_asstIso(d.y,d.m,d.d), t=iso.split('-');
+      [t.join(''),t[1]+t[2]+t[0],''+d.m+d.d+d.y,t[1]+t[2]+t[0].slice(2),''+d.m+d.d+t[0].slice(2)].forEach(function(v){ num(v,iso); }); }
+  };
+  var c=getClients(), cg=getCaregivers();
+  Object.keys(c).forEach(function(k){ var p=c[k]||{};
+    [clientNameOf(k),p.nickname,p.firstName,p.middleName].forEach(function(x){ add('client',k,x); }); last('client',k,p.lastName); add('worker',k,p.worker); details(p);
+    [p.county,p.city,p.carrier].forEach(function(x){ _asstWords(x).forEach(function(w){ out.place[_asstNorm(w)]=1; }); }); });
+  Object.keys(cg).forEach(function(k){ var g=cg[k]; if(!g)return; [g.name,g.nickname,g.firstName,g.middleName].forEach(function(x){ add('caregiver',k,x); }); last('caregiver',k,g.lastName); details(g); });
+  (getCaseworkers()||[]).forEach(function(x){ if(!x)return; [x.name,x.nickname,x.firstName].forEach(function(n){ add('caseworker',x.id,n); }); last('caseworker',x.id,x.lastName); details(x); });
+  return out;
+}
+function _asstMaskNames(text,people){
+  var W=[], re=/\p{L}[\p{L}\p{M}'’‘ʼ`´]*/gu, m;
+  while((m=re.exec(text))){ var t=m[0].replace(/['’‘ʼ`´]s?$/i,''), n0=_asstNorm(t), e=people.part[n0];
+    if(!e&&n0.length>4&&n0.slice(-1)==='s'){ var one=n0.slice(0,-1); if(people.part[one]&&_ASST_COMMON.indexOf(' '+one+' ')<0){ e=people.part[one]; n0=one; } }   // the Quimbys
+    W.push({lc:n0,i:m.index,end:m.index+t.length,cap:t[0]!==t[0].toLowerCase(),poss:t.length<m[0].length,e:e}); }
+  var gap=function(a,b,ok){ return ok.test(text.slice(W[a].end,W[b].i)); };
+  var both=function(a,b){ var o=Object.create(null), any=false; Object.keys(a).forEach(function(k){ if(b[k]){ o[k]=1; any=true; } }); return any?o:null; };
+  var alone=function(n){
+    var w=W[n], w0=w.lc, pv=n&&gap(n-1,n,/^[\s,]+$/)?W[n-1].lc:'', nx=W[n+1]&&(w.poss||gap(n,n+1,/^\s+$/))?W[n+1].lc:'';
+    if(_ASST_GLUE.test(w0))return false;
+    var month=_ASST_MONTHS.test(w0), place=!!people.place[w0], common=_ASST_COMMON.indexOf(' '+w0+' ')>=0;
+    if(!month&&!place&&!common)return w0.length>2||w.cap||_ASST_TO.test(pv)||pv==='for';
+    if(common&&!month&&!_ASST_NAMES.test(w0))return false;
+    if(/^(county|city|township)$/.test(nx))return false;
+    if(w.poss)return !(month&&/^(invoices?|billing|bills?|unbilled|paid|drafts?|totals?|numbers?)$/.test(nx));
+    if(_ASST_TO.test(pv))return true;
+    if(!month&&/^(for|about|with|to)$/.test(pv))return true;
+    if(w.cap&&_ASST_DOES.test(nx))return !month||!/^(has|is|was|had|does|doesnt|isnt|hasnt)$/.test(nx);
+    return !month&&!place&&w.cap&&n>0&&W.some(function(x){return !x.cap;});
+  };
+  var out='', at=0;
+  for(var n=0;n<W.length;){
+    var len=0;
+    if(W[n].e){
+      // Words run together only while one person has them all, so "Zelda, Orrin" stays two people.
+      var who=W[n].e.who, seen=Object.create(null), real=0;
+      for(var j=n;j<W.length&&W[j].e;j++){
+        if(j>n&&(W[j-1].poss||!gap(j-1,j,/^[\s,.\-\u2010-\u2015]*(?:\p{L}\.?[\s,]+)?$/u)))break;
+        var shared=both(who,W[j].e.who); if(!shared)break;
+        who=shared; if(!seen[W[j].lc]&&!_ASST_GLUE.test(W[j].lc)){ seen[W[j].lc]=1; real++; } len++;
+      }
+      if(!real||(real===1&&!Array.from({length:len},function(_,x){return n+x;}).some(alone)))len=0;
+    }
+    if(len){
+      var ws=W.slice(n,n+len), ref=_asstRef('name',ws.map(function(x){return x.lc;}).join(' '),ws.map(function(x){return x.e.orig;}).join(' '),Object.keys(who));
+      out+=text.slice(at,W[n].i)+ref; at=ws[len-1].end;
+    }
+    n+=len||1;
+  }
+  return out+text.slice(at);
+}
+// ID numbers, phones, zips, birth dates and streets on file, however they are spaced or punctuated.
+function _asstMaskOnFile(text,people,val){
+  var T=[], re=/[\p{L}\p{N}]+/gu, sep=new RegExp('^'+_ASST_JOIN+'$'), m; while((m=re.exec(text)))T.push({t:_asstNorm(m[0]),i:m.index,end:m.index+m[0].length});
+  var out='', at=0;
+  for(var n=0;n<T.length;n++){
+    var k='', hit=0, as='';
+    for(var j=n;j<T.length&&j<n+10;j++){
+      if(j>n&&!sep.test(text.slice(T[j-1].end,T[j].i)))break;
+      k+=T[j].t; if(people.onFile[k]){ hit=j-n+1; as=people.onFile[k]; }
+    }
+    if(hit){ out+=text.slice(at,T[n].i)+val(as); at=T[n+hit-1].end; n+=hit-1; }
+  }
+  return out+text.slice(at);
+}
+var _ASST_STREET=/\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?:[A-Z0-9.'’-]+\s+){1,3}(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|ct|court|way|pl|place|hwy|highway|cir|circle|ter|terrace|pkwy|trl|trail)\b\.?(?:,?\s*(?:apt|unit|#)\s*\w+)?/gi;
+var _ASST_NOT_STREET=/\s(in|on|of|the|a|an|have|has|had|no|not|with|without|clients?|caregivers?|caseworkers?|invoices?|for|to|and|or|are|is|was|do|does|did|who|which|need|needs|from|at|by|more|than|their|this|that)\s/i;
+var _ASST_NUMBERS=[
+  /\b\d[A-Z][A-Z0-9]\d[\s-]?[A-Z][A-Z0-9]\d[\s-]?[A-Z]{2}\d{2}\b/gi,
+  /(?<![\w\/])\(?\d(?:[\s.()\-\u2010-\u2015]{0,2}\d){6,}[A-Z]?(?![\w\/])/gi,
+  /\b[A-Z]{1,4}-?\d{7,}[A-Z]?\b/gi
+];
+var _ASST_MON='(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
+var _ASST_DATES=new RegExp('(?<![\\d\\/.-])\\d{1,4}([\\/.\\-\\u2010-\\u2015])\\d{1,2}\\1\\d{2,4}(?![\\d\\/])|\\b'+_ASST_MON+'\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?'+_ASST_MON+',?\\s+\\d{4}\\b','gi');
+// A typed date as {y,iso}, or null when it isn't a real one. A two-digit year is read only when it can't be this century.
+function _asstTypedDate(v){
+  var n=v.match(/\d+/g), w=v.match(/[a-z]{3,}/gi), y, m, d;
+  w=w&&w.filter(function(x){return _asstMonthNum(x);})[0];
+  if(w){ m=_asstMonthNum(w); d=+n[0]; y=+n[1]; }
+  else if(n[0].length===4){ y=+n[0]; m=+n[1]; d=+n[2]; }
+  else if(n[0].length>2||n[2].length===3)return null;
+  else { m=+n[0]; d=+n[1]; y=+n[2]; if(n[2].length===2){ if(y<=30)return null; y+=1900; } }
+  return y>=1880&&y<=2200&&m>=1&&m<=12&&d>=1&&d<=new Date(y,m,0).getDate()?{y:y,iso:_asstIso(y,m,d)}:null;
+}
+// Everything typed goes out with people and private numbers swapped for stand-ins.
+function _asstMask(text){
+  var people=_asstPeople(), held=[], s=String(text||'').replace(/[\uE000-\uF8FF]/g,'');
+  var each=function(fn){ s=s.split(/(\[(?:client|caregiver|caseworker|name|value) \d+\])/i).map(function(p,i){ return i%2?p:fn(p); }).join(''); };
+  var val=function(v){ return _asstRef('value',v,v); }, swap=function(re,fn){ each(function(p){ return p.replace(re,fn||val); }); };
+  swap(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g);
+  swap(/\bp\.?\s?o\.?\s*box\s*#?\s*\d+/gi);
+  swap(_ASST_STREET,function(v){ return _ASST_NOT_STREET.test(v)?v:val(v); });
+  var birth=/\b(d\.?\s?o\.?\s?b|birth\w*|born|turn(s|ed|ing)?)\b/i.test(s);
+  if(birth)swap(/(?<![\d\/])\d{1,2}\s\d{1,2}\s\d{4}(?![\d\/])/g,function(v){ var d=_asstTypedDate(v); return d?val(d.iso):v; });
+  // A date from before 2010 is taken for a birth date. Later ones stay, held aside so the number rules leave them be.
+  swap(_ASST_DATES,function(v){ var d=_asstTypedDate(v);
+    if(birth||(d&&d.y<2010))return val(d?d.iso:v);
+    if(!d&&!/^\d{1,2}\D\d{1,2}\D\d{2}$/.test(v))return v;
+    held.push(v); return String.fromCharCode(0xE000+held.length-1); });
+  each(function(p){ return _asstMaskOnFile(p,people,val); });
+  _ASST_NUMBERS.forEach(function(re){ swap(re,function(v){ return /^(?:(?:19|20)\d\d[\s\-\u2010-\u2015]*)+$/.test(v)?v:val(v); }); });
+  each(function(p){ return _asstMaskNames(p,people); });
+  return s.replace(/[\uE000-\uF8FF]/g,function(c){ return held[c.charCodeAt(0)-0xE000]||''; });
+}
+// A typed name that can only be one client (or caregiver, caseworker) becomes that record's own stand-in.
+function _asstPick(v,kind){
+  var r=_asstRefOf(v); if(!r||r.kind!=='name')return v;
+  var ids=(r.who||[]).filter(function(w){return w.indexOf(kind+' ')===0;}).map(function(w){return w.slice(kind.length+1);});
+  return ids.length===1?_asstRef(kind,ids[0],r.text):v;
+}
+// Who an email goes to, for this client: 'caregiver', 'caseworker', an address the user typed, '' (not said),
+// or null for anyone else.
+function _asstRecipient(v,p,cws){
+  v=String(v||'').trim(); if(!v||/@/.test(v))return v;
+  var r=_asstRefOf(v);
+  if(r){
+    if(r.kind==='value')return /@/.test(r.text)?r.text:null;
+    var cw=_clientCaseworker(p,cws), is=function(kind,id){ return id!=null&&id!==''&&(r.kind===kind?r.id===String(id):r.kind==='name'&&(r.who||[]).indexOf(kind+' '+id)>=0); };
+    var g=is('caregiver',p.caregiverId), w=is('caseworker',cw&&cw.id);
+    return g===w?null:g?'caregiver':'caseworker';
+  }
+  var m=/^(?:the |her |his |their |client['’]?s )?(caregiver|caseworker|case worker|worker|case manager|care coordinator|coordinator)$/i.exec(v);
+  return m?(/^caregiver$/i.test(m[1])?'caregiver':'caseworker'):null;
+}
+// Puts typed names and values back into a tool's arguments. [client n] and the like stay: they pick one record exactly.
+function _asstFillArgs(v,k){
+  if(typeof v==='string')return /^(body|subject|recipient|task|note)$/.test(k)?v:v.replace(_ASST_TAG,function(t){ var r=_asstRefOf(t); return !r||/^(client|caregiver|caseworker)$/.test(r.kind)?t:r.text; });
+  if(Array.isArray(v))return v.map(function(x){return _asstFillArgs(x);});
+  if(v&&typeof v==='object'){ var o={}; Object.keys(v).forEach(function(x){ o[x]=_asstFillArgs(v[x],x); }); return o; }
+  return v;
+}
+// The details themselves, drawn in the chat by the CRM. rows: {text, key (links to that client), sub}
+function _asstCard(title,rows){
+  var m=document.getElementById('asst-msgs'); if(!m)return;
+  var b=document.createElement('div'); b.className='asst-card';
+  b.innerHTML='<b>'+esc(title)+'</b>'+(rows||[]).map(function(r){
+    return '<div>'+(r.key!=null?'<a class="link-plain" href="'+esc(buildClientUrl(r.key))+'">'+esc(r.text)+'</a>':esc(r.text))+
+      (r.sub?'<span>'+esc(r.sub)+'</span>':'')+'</div>'; }).join('');
+  m.appendChild(b); _asstScroll();
+}
+function _asstCode(s){ return String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,40); }
+// The only way a tool's result reaches the model: the details go on screen, and what is returned is counts,
+// yes/no, months, short codes and stand-ins. A field not named here is never sent. The server checks it again.
+var _ASST_QUIET=['not_found','say_who','say_what','say_recipient','nothing_to_export'];
+function _asstForModel(name,r){
+  r=r||{};
+  var dot=function(a){ return a.filter(Boolean).join(' · '); }, keyed=function(a,keys){ return a.map(function(t,i){return {text:t,key:keys[i]};}); };
+  if(r.error){
+    var e={error:r.code||'could_not_finish'};
+    if(r.keys){ e.clients=r.keys.slice(0,8).map(function(k){return _asstRef('client',k);});
+      _asstCard('Which one?',r.keys.map(function(k){ var p=_recOf(k)||{}; return {key:k,text:_asstLabel(k),sub:_whoLine(p.dob,p.medicaidId,p.city)}; })); }
+    else if(_ASST_QUIET.indexOf(e.error)<0)_asstCard('⚠ '+r.error);
+    return e;
+  }
+  if(name==='find_client'){
+    if(r.matches.length)_asstCard(r.count===1?'Client':r.count+' clients match'+(r.truncated?' (first '+r.matches.length+')':''),r.matches.map(function(c){
+      var who=function(l,x){ return x&&x.name?l+' '+dot([x.name,x.email,x.phone]):''; };
+      return {key:c.key,text:c.client_name,sub:dot([c.status,c.dob&&'born '+showDate(c.dob),c.medicaid_id&&'Medicaid ID '+c.medicaid_id,c.phone,c.email,
+        [c.address,c.city,c.state,c.zip].filter(Boolean).join(', '),c.county&&c.county+' County',who('caregiver',c.caregiver),who('caseworker',c.caseworker)])}; }));
+    return {count:r.count,matches:r.matches.map(function(c){ var g=c.caregiver||{}, w=c.caseworker||{};
+      return {client:_asstRef('client',c.key),status:/^(active|in_progress|inactive|lost|terminated|archived)$/.test(_asstCode(c.status))?_asstCode(c.status):'other',program:c.program,has_caregiver:!!g.name,caregiver_has_email:!!g.email,has_caseworker:!!w.name,caseworker_has_email:!!w.email}; })};
+  }
+  if(name==='query_roster'){
+    if(r.action==='count')return {count:r.count};
+    if(r.action==='group'){ if(r.groups.length)_asstCard('By '+r.group_by.replace(/_/g,' '),r.groups.map(function(g){return {text:g.value+': '+g.count};})); return {count:r.total,groups:r.groups.length,shown:true}; }
+    if(r.count)_asstCard(_plural(r.count,'client'),r.clients.map(function(c){return {key:c.key,text:c.name,sub:dot([c.status,c.county,c.caregiver&&'caregiver '+c.caregiver,c.caseworker&&'caseworker '+c.caseworker,c.start_date&&'started '+showDate(c.start_date)])};}));
+    return {count:r.count,shown:r.count>0};
+  }
+  if(name==='roster_digest'){
+    var out={period:r.period,active_clients:r.active_clients,champs_clients:r.champs_clients,carrier_clients:r.carrier_clients,shown:true};
+    [['missing_medicaid_id','Missing Medicaid ID'],['no_caregiver','No caregiver'],['no_caseworker_or_coordinator','No caseworker or coordinator'],['caseworker_missing_email','Caseworker has no email'],
+     ['unbilled_this_period','No invoice for '+r.period],['carrier_missing_carrier_or_member','Carrier or member number missing'],['missing_dob','Missing date of birth']].forEach(function(x){
+      var g=r[x[0]]; out[x[0]]=g.count; if(g.count)_asstCard(x[1]+' ('+g.count+')',keyed(g.clients,g.keys)); });
+    return out;
+  }
+  if(name==='find_caregiver'||name==='find_caseworker'){
+    var cg=name==='find_caregiver', kind=cg?'caregiver':'caseworker';
+    r.matches.forEach(function(c){ _asstCard(dot([c[kind+'_name'],c.org,c.agency,c.email,c.phone,c.champs_id&&'CHAMPS '+c.champs_id]),
+      c.clients.map(function(x){return {key:x.key,text:x.name,sub:dot([cg?x.status:clientStatusLabel(x.status),cg&&'live-in: '+x.live_in])};})); });
+    return {count:r.count,matches:r.matches.map(function(c){ var o={client_count:c.client_count}; o[kind]=_asstRef(kind,c.id,c[kind+'_name']); if(cg)o.any_client_live_in=c.any_client_live_in==='yes'; return o; })};
+  }
+  if(name==='query_billing'){
+    if(r.what==='unbilled'){ if(r.count)_asstCard('No invoice for '+r.period+' ('+r.count+')',keyed(r.clients,r.keys)); return {period:r.period,count:r.count,shown:r.count>0}; }
+    if(r.carrier_client)return {client:_asstRef('client',r.key),carrier_client:true,count:0};
+    var by={draft:0,submitted:0,paid:0}; r.invoices.forEach(function(i){ var st=String(i.status).toLowerCase(); if(st in by)by[st]++; });
+    if(r.invoices.length)_asstCard(r.what==='client'?r.client:_plural(r.count,'invoice'),r.invoices.map(function(i){return {key:i.key==null?r.key:i.key,text:i.client||i.period,sub:dot([i.client&&i.period,i.status])};}));
+    return Object.assign({count:r.count,shown:r.count>0},by,r.what==='client'?{client:_asstRef('client',r.key)}:/^\d\d\/\d{4}$/.test(r.period)?{period:r.period}:{});
+  }
+  if(name==='onboarding_status'){
+    var rows=r.missing_fields.map(function(x){return {text:'Missing: '+x};});
+    if(r.msa_4676)rows.push({text:'MSA-4676: '+r.msa_4676});
+    else rows.push({text:'MSA-4676 sent to caregiver to sign: '+r.msa_4676_sent_to_caregiver_to_sign},{text:'Signed MSA-4676 sent to caseworker: '+r.msa_4676_signed_copy_sent_to_caseworker});
+    _asstCard(r.client+': '+(r.all_fields_complete?'every field is filled in':_plural(r.missing_fields.length,'field')+' missing'),rows);
+    return {client:_asstRef('client',r.key),missing_count:r.missing_fields.length,shown:true};
+  }
+  if(name==='open_email')return {opened:!!r.opened,recipient:/^caregiver/.test(r.recipient)?'caregiver':/^caseworker/.test(r.recipient)?'caseworker':'other',
+    attached:r.attached!=='nothing',unsigned_form_to_caregiver:!!r.workflow_note};
+  if(name==='export_data')return r.cancelled?{cancelled:true}:{exported:!!r.exported,format:_asstCode(r.format),count:r.count};
+  if(name==='create_task'||name==='update_client')return {opened:!!r.opened};
+  return {error:'could_not_finish'};
+}
 function _asstRunTool(name,args){
+  var raw=args||{};
+  // An address may only come from the user (as a stand-in), never from the model.
+  if(name==='open_email'&&/@/.test(raw.recipient||''))return Promise.resolve(_asstForModel(name,{error:'The email address was not one you typed.',code:'say_recipient'}));
+  raw=Object.assign({},raw);
+  var kind={find_caregiver:'caregiver',find_caseworker:'caseworker'}[name]||'client';
+  if(raw.name)raw.name=_asstPick(raw.name,kind);
+  if(raw.client_name)raw.client_name=_asstPick(raw.client_name,'client');
+  if(Array.isArray(raw.filters))raw.filters=raw.filters.map(function(f){ var a=f&&_asstFieldAlias(f.field);
+    return /^(client|caregiver|caseworker)$/.test(a)?Object.assign({},f,{value:_asstPick(f.value,a)}):f; });
+  args=_asstFillArgs(raw);
+  if(name==='create_task'){ args.task=_asstFill(args.task,true); if(args.note)args.note=_asstFill(args.note,true); }
+  if(name==='update_client'&&typeof args.value==='string')args.value=_asstFill(args.value,true);
+  if(name==='query_roster'||name==='query_billing')args.no_cap=true;   // the list is for the screen, so show all of it
+  return _asstRunLocal(name,args).then(function(r){ return _asstForModel(name,r); })
+    .catch(function(){ return _asstForModel(name,{error:'Something went wrong, so nothing was done.'}); });
+}
+function _asstRunLocal(name,args){
   try{
     if(name==='find_client')return Promise.resolve(_asstFindClient(args));
     if(name==='query_roster')return Promise.resolve(_asstQueryRoster(args));
@@ -16149,7 +16480,7 @@ function _asstRunTool(name,args){
     if(name==='update_client')return Promise.resolve(_asstUpdateClient(args));
     if(name==='export_data')return Promise.resolve(_asstExportData(args));
     if(name==='open_email')return Promise.resolve(_asstOpenEmail(args));
-    return Promise.resolve({error:'Unknown tool: '+name});
+    return Promise.resolve({error:'The assistant asked for something it can’t do.'});
   }catch(e){ return Promise.resolve({error:(e&&e.message)||String(e)}); }
 }
 
@@ -16157,14 +16488,17 @@ function _asstRunTool(name,args){
 async function _asstSend(text){
   text=(text||'').trim(); if(!text||_asstBusy)return;
   if(typeof spToken==='undefined'||!spToken){ _asstRenderMsg('assistant','Please sign in first (Settings) so I can look up clients and send email.'); return; }
-  // The backend rejects conversations over 40 turns (ai-chat.js). Keep a recent window starting on a user
-  // turn so tool_call/tool_result pairs stay valid.
-  if(_asstMessages.length>28){
-    var _cut=_asstMessages.length-24;
-    while(_cut<_asstMessages.length && _asstMessages[_cut].role!=='user')_cut++;
-    if(_cut<_asstMessages.length)_asstMessages=_asstMessages.slice(_cut);
+  if(!_asstReady()){
+    _asstRenderMsg('assistant','Your client list is still loading. Try again in a few seconds.');
+    var box=document.getElementById('asst-input'); if(box&&!box.value)box.value=text;
+    return;
   }
-  _asstMessages.push({role:'user',content:text});
+  var masked; try{ masked=_asstMask(text); }
+  catch(e){ _asstRenderMsg('assistant','⚠️ That question could not be checked for client details, so it was not sent.'); return; }
+  // A new question carries the last two questions and answers, for follow-ups, and none of the lookups behind them.
+  _asstMessages=_asstMessages.filter(function(m){return (m.role==='user'||m.role==='assistant')&&m.content&&!m.tool_calls;}).slice(-4);
+  while(_asstMessages.length&&_asstMessages[0].role!=='user')_asstMessages.shift();
+  _asstMessages.push({role:'user',content:masked});
   _asstRenderMsg('user',text);
   _asstBusy=true; _asstSetTyping(true);
   var gen=_authGen;   // after a lock or sign-out nothing more is asked, kept or shown
@@ -16172,23 +16506,23 @@ async function _asstSend(text){
     var guard=0, answered=false;
     while(guard++<6){
       var resp=await fetch(API_BASE+'/ai-chat',{method:'POST',headers:apiHeaders(),
-        body:JSON.stringify({messages:_asstMessages,context:_asstContext()})});
+        body:JSON.stringify({v:2,messages:_asstMessages,context:_asstContext()})});
       if(!resp.ok){ var je=await resp.json().catch(function(){return{};}); throw new Error(je.error||('HTTP '+resp.status)); }
       var msg=(await resp.json()).message;
       if(gen!==_authGen)return;
       _asstMessages.push(msg);
       if(msg.tool_calls&&msg.tool_calls.length){
-        if(msg.content)_asstRenderMsg('assistant',msg.content);
+        if(msg.content)_asstRenderMsg('assistant',_asstFill(msg.content));
         for(var i=0;i<msg.tool_calls.length;i++){
           var tc=msg.tool_calls[i], a={}; try{a=JSON.parse(tc.function.arguments||'{}');}catch(e){a={};}
-          _asstToolNote(tc.function.name,a);
+          _asstToolNote(tc.function.name,_asstNoteArgs(a));
           var result=await _asstRunTool(tc.function.name,a);
           if(gen!==_authGen)return;
           _asstMessages.push({role:'tool',tool_call_id:tc.id,name:tc.function.name,content:JSON.stringify(result)});
         }
         continue;
       }
-      _asstRenderMsg('assistant',msg.content||'(no response)');
+      _asstRenderMsg('assistant',_asstFill(msg.content)||'(no response)');
       answered=true;
       break;
     }
@@ -16207,6 +16541,7 @@ function _asstRenderMsg(role,text){
   b.innerHTML=esc(text||'').replace(/\n/g,'<br>');
   m.appendChild(b); _asstScroll();
 }
+function _asstNoteArgs(a){ return {name:_asstFill(a.name),client_name:_asstFill(a.client_name)}; }
 function _asstToolNote(name,args){
   var m=document.getElementById('asst-msgs'); if(!m)return;
   var label=name==='find_client'?('Looking up '+((args&&args.name)||'client')+'…')
@@ -16255,6 +16590,8 @@ function _asstInit(){
       +'.asst-user{align-self:flex-end;background:#55232C;color:#fff;border-bottom-right-radius:4px;}'
       +'.asst-assistant{align-self:flex-start;background:#fff;border:1px solid #FDFDEF;color:#222222;border-bottom-left-radius:4px;}'
       +'.asst-tool{align-self:flex-start;font-size:14px;color:#5B5B5B;font-style:italic;padding:1px 4px;}'
+      +'.asst-card{align-self:stretch;background:#fff;border:1px solid #DDDDDD;border-radius:12px;padding:9px 12px;font-size:14px;line-height:1.45;max-height:260px;overflow-y:auto;overflow-wrap:anywhere;flex-shrink:0;}'
+      +'.asst-card>div{padding-top:5px;} .asst-card span{display:block;color:#5B5B5B;}'
       +'.asst-typing{display:flex;gap:4px;align-items:center;} .asst-typing span{width:6px;height:6px;border-radius:50%;background:#DDDDDD;animation:asstb 1s infinite;}'
       +'.asst-typing span:nth-child(2){animation-delay:.2s;} .asst-typing span:nth-child(3){animation-delay:.4s;}'
       +'@keyframes asstb{0%,60%,100%{opacity:.3;}30%{opacity:1;}}'

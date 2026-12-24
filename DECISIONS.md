@@ -575,3 +575,14 @@ form's markup, styling or print rules change; update its sums only for a change 
 
 2026-12-22. Screens show "Jan 5, 2026" and "Nov 2026" (`showDate`, `showWhen`, `_monthShort`). Saved values, exports,
 printed forms, emails and text typed into fields keep MM/DD/YYYY and MM/YYYY.
+
+## assistant-privacy
+
+2026-12. The AI model gets no client details. What is typed has names, emails, phones, IDs, street
+addresses and birth dates swapped for stand-ins ([name 1], [value 2]) before it leaves the browser; tool
+results are only counts, yes/no, months, codes and stand-ins ([client 1]), built field by field in
+`_asstForModel`, and the details are drawn on screen by `_asstCard`. The real names go back in on this
+computer: in the reply shown, and in the email box (`_asstLetter`, which refuses another client's
+stand-in). A new question carries the last two questions and answers, never their lookups. The server
+checks all of it again (`src/aiPrivacy.js`) and refuses pages older than this. A new tool or field must
+be added in both places. Known gap: a misspelled name, or one not in the CRM, is not recognized.
