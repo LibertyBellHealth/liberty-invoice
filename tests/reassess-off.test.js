@@ -48,7 +48,7 @@ test('Home shows no reassessment, and still shows the carrier end date and other
   assert.doesNotMatch(t, /reassess/i); assert.match(t, /Car.*Authorization ends/); assert.match(t, /Call Ann/); assert.match(t, /Tasks needing attention1/); assert.match(t, /Upcoming renewals1Managed care/);
 });
 test('hidden tasks are not listed, searched or counted, but stay saved and return with the switch', () => {
-  const { w } = page(); w._taskView.tab = 'open'; w.renderTodos(); w.updateTaskBadge();
+  const { w } = page(); w.resetTaskView(); w.renderTodos(); w.updateTaskBadge();
   const list = () => w.document.getElementById('todoList').textContent;
   assert.doesNotMatch(list(), /reassess/i); assert.match(list(), /Call Ann/); assert.strictEqual(w.document.getElementById('taskBadge').textContent, '1');
   assert.strictEqual(w.gsResults('reassessment').length, 0);

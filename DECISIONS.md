@@ -586,3 +586,12 @@ computer: in the reply shown, and in the email box (`_asstLetter`, which refuses
 stand-in). A new question carries the last two questions and answers, never their lookups. The server
 checks all of it again (`src/aiPrivacy.js`) and refuses pages older than this. A new tool or field must
 be added in both places. Known gap: a misspelled name, or one not in the CRM, is not recognized.
+
+## tasks-one-list
+
+2026-12. Tasks is one list by day (Overdue, Today, Coming up, No date, Finished), the same design as the
+Health CRM; no tabs. A waiting task sits under its follow-up day and says who it waits on. The add line
+reads a day and a client out of the words and shows how it read them. A time of day stays in the words,
+since the server keeps only the day. A client is filled in only when one matches; a first name shared with
+another client, a caregiver or a caseworker asks which. The task window saves only the boxes that were
+changed, so someone else's change to another box is not undone.

@@ -10,8 +10,8 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const ymd = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function app(profiles, todos) {
   const w = loadApp(); resetStorage(w);
-  w.eval("_dashLaterOpen=false;_taskView.tab='today';");
-  ['dashBody', 'dashDate', 'taskTabs', 'todoList'].forEach((id) => { if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', `<div id="${id}"></div>`); });
+  w.eval("_dashLaterOpen=false;resetTaskView();");
+  ['dashBody', 'dashDate', 'todoList'].forEach((id) => { if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', `<div id="${id}"></div>`); });
   w.saveProfilesLS(profiles || {}); w._store.setItem('lhca_todos', JSON.stringify(todos || [])); w._profilesCache = null;
   w.isInvoiceAdmin = () => false;
   return w;
@@ -57,14 +57,13 @@ test('Home says how many due tasks it is not showing', () => {
   assert.ok(!w.document.querySelector('#dashBody .dash-more'));
 });
 
-test('Tasks: one set of counted tabs, with the owner of each task beside its date', () => {
+test('Tasks: counted groups, with the date and the owner on each task', () => {
   const w = app({}, [{ id: 'a', text: 'Call', due: ymd(-1) }, { id: 'b', text: 'File', due: ymd(0), assignee: 'pat@example.com' }]);
   w.renderTodos();
-  assert.match(w.document.getElementById('taskTabs').textContent, /^Today & overdue 2/);
-  const due = [...w.document.querySelectorAll('#todoList .tk-due')];
-  assert.match(due[0].textContent, /^Overdue · [A-Z][a-z]{2} \d+, \d{4}Unassigned$/); assert.ok(due[0].querySelector('.tk-unassigned'));
-  assert.match(due[1].textContent, /^Due todayPat$/); assert.ok(!due[1].querySelector('.tk-unassigned'));
-  assert.doesNotMatch(read('index.html'), /taskSummary/);
+  const list = w.document.getElementById('todoList');
+  assert.deepStrictEqual([...list.querySelectorAll('.task-group-title')].map((h) => h.textContent), ['Overdue 1', 'Today 1']);
+  const rows = [...list.querySelectorAll('.task-row')];
+  assert.match(rows[0].textContent, /1 day overdue.*Unassigned.*Take it/); assert.match(rows[1].textContent, /Today.*Pat/); assert.ok(!rows[1].querySelector('.tk-unassigned'));
 });
 
 test('screen text is 13px or larger, apart from initials, icons and the program tag in lists', () => {

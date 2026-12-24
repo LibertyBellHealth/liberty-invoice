@@ -126,7 +126,7 @@ test('deleting a client detaches its tasks for good, including ones labelled wit
 test('the Tasks page quick-add links the chosen client by id', () => {
   const w = app();
   w.saveTaskAPI = () => {};
-  ['todoText', 'todoDue', 'todoNote'].forEach((id) => {
+  ['todoText', 'todoDue'].forEach((id) => {
     if (!w.document.getElementById(id)) w.document.body.insertAdjacentHTML('beforeend', '<input id="' + id + '">');
   });
   if (!w.document.getElementById('todoClient')) w.document.body.insertAdjacentHTML('beforeend', '<select id="todoClient"></select>');
@@ -158,7 +158,7 @@ test('the client page task list shows that client\'s tasks by id', () => {
     { id: 'r77i', text: 'Bo thing', client: 'Bo', recordType: 'client', recordId: '9', due: '2000-01-01' },
   ]);
   swapNames(w);
-  w.eval("_taskView.tab='open'");
+  w.resetTaskView();
   w.renderTodos('Ann Lee');
   const html = w.document.getElementById('todoList').innerHTML;
   assert.match(html, /Linked one/);
