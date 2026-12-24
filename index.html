@@ -777,11 +777,9 @@ function aiTrack(name, props){
 
   <!-- REPORTS PAGE -->
   <div class="page" id="page-reports">
-    <div class="home-title" style="margin-bottom:4px;">Reports</div>
-    <div class="page-subtitle">Billing summaries, invoice status overview, and caregiver utilization.</div>
-    <div style="display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap;">
-      <button class="btn btn-secondary" onclick="renderReports()">Refresh</button>
-      <button class="btn btn-secondary" onclick="exportReportExcel()">Export Excel</button>
+    <div class="rep-top">
+      <div class="home-title">Reports</div>
+      <button class="btn btn-secondary" onclick="exportReportExcel()">Export all invoices</button>
     </div>
     <div id="reportsContent"></div>
   </div>

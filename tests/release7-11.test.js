@@ -214,13 +214,12 @@ test('reports keep twins apart: per-client rows, missing invoices, the export', 
   const { w, s } = app(); seedTwins(w, { c7: { invoices: [inv('11/2026', 'paid')] } });
   dom(w, '<div id="reportsContent"></div>');
   w.openClient = (k) => s.opened.push(k);
-  w.renderReports();
-  const per = Array.from(w.document.querySelectorAll('#reportsContent td[onclick^="openClient"]'));
+  w.eval("_rep={due:'',month:'',status:''}"); w.renderReports();
+  const per = Array.from(w.document.querySelectorAll('#repInvoices [onclick^="openClient"]'));
   per.forEach((td) => fire(w, td));
   eq(s.opened.slice().sort(), ['c7', 'c8', 'c9']);
-  w.document.getElementById('missingPeriodCustom').value = '11/2026';
-  w.updateMissingReport(true);
-  const btns = Array.from(w.document.querySelectorAll('#missingReportList button'));
+  w._repSet('due', '11/2026');
+  const btns = Array.from(w.document.querySelectorAll('#missingReportList button.btn'));
   assert.strictEqual(btns.length, 2);   // c8 and Bo; c7 has 11/2026
   const set = []; w.navInvoice = () => set.push(w.eval('_activeKey'));
   btns.forEach((b) => fire(w, b));
