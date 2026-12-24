@@ -595,3 +595,9 @@ reads a day and a client out of the words and shows how it read them. A time of 
 since the server keeps only the day. A client is filled in only when one matches; a first name shared with
 another client, a caregiver or a caseworker asks which. The task window saves only the boxes that were
 changed, so someone else's change to another box is not undone.
+
+## settings-menu
+
+2026-12. Settings is a menu beside one section at a time, the same design as the Health CRM; on a phone the
+menu comes first. Sections are hidden, not rebuilt, so typing survives a look at another section or a
+reload of the data. "Clear All Drafts" is gone: nothing has written those drafts for a long time.
