@@ -7339,104 +7339,81 @@ function sendGraphEmail(){
     }
   }).catch(function(e){btn.textContent='Send Email';btn.disabled=false;showAlert('Network error: '+e.message);});
 }
-function renderReports(){
-  var c=document.getElementById('reportsContent');if(!c)return;c.innerHTML='';
-  var profiles=getClients(),allInvoices=[];   // by key: namesakes are separate rows
-  Object.keys(profiles).forEach(function(key){
-    (profiles[key].invoices||[]).forEach(function(inv){
-      allInvoices.push({client:clientNameOf(key),key:key,inv:inv});
-    });
-  });
-  var statusCounts={draft:0,submitted:0,paid:0};
-  allInvoices.forEach(function(r){statusCounts[r.inv.status||'draft']++;});
-  var s1=document.createElement('div');s1.className='report-section';
-  s1.innerHTML='<h3>Invoice Status Summary</h3>'+
-    '<table class="report-table"><thead><tr><th>Status</th><th>Count</th><th>Visual</th></tr></thead><tbody>'+
-    ['draft','submitted','paid'].map(function(st){
-      var n=statusCounts[st],total=allInvoices.length||1;
-      var pct=Math.round(n/total*100);
-      var color=st==='paid'?'#166534':st==='submitted'?'#55232C':'#767676';
-      return '<tr><td style="text-transform:capitalize;">'+st+'</td><td style="font-weight:600;">'+n+'</td>'+
-        '<td style="width:200px;"><div class="report-bar"><div class="report-bar-fill" style="width:'+pct+'%;background:'+color+';"></div></div><span style="font-size:14px;color:#5B5B5B;">'+pct+'%</span></td></tr>';
-    }).join('')+
-    '<tr class="total-row"><td>Total</td><td>'+allInvoices.length+'</td><td></td></tr></tbody></table>';
-  c.appendChild(s1);
-  var s2=document.createElement('div');s2.className='report-section';
-  var clientRows=Object.keys(profiles).map(function(key){
-    var invs=profiles[key].invoices||[], name=clientNameOf(key)||'';
-    var paid=invs.filter(function(i){return i.status==='paid';}).length;
-    var open=invs.filter(function(i){return !i.status||i.status!=='paid';}).length;
-    return {key:key,name:name,total:invs.length,paid:paid,open:open};
-  }).sort(function(a,b){return b.total-a.total;});
-  s2.innerHTML='<h3>Per-Client Invoice Breakdown</h3>'+
-    (clientRows.length?'<table class="report-table"><thead><tr><th>Client</th><th>Total</th><th>Paid</th><th>Open</th></tr></thead><tbody>'+
-    clientRows.map(function(r){
-      return '<tr><td style="cursor:pointer;color:#55232C;" onclick="openClient(\''+escJsAttr(r.key)+'\')">'+esc(r.name)+'</td><td>'+r.total+'</td>'+
-        '<td style="color:#166534;font-weight:600;">'+r.paid+'</td><td style="color:'+(r.open?'#92400E':'#767676')+';font-weight:600;">'+r.open+'</td></tr>';
-    }).join('')+'</tbody></table>':'<div style="color:#5B5B5B;font-size:14px;">No client data yet.</div>');
-  c.appendChild(s2);
-  var byMonth={};
-  allInvoices.forEach(function(r){var bp=r.inv.billingPeriod||'Unknown';byMonth[bp]=(byMonth[bp]||0)+1;});
-  var months=Object.keys(byMonth).sort(function(a,b){
-    var pa=a.split('/'),pb=b.split('/');
-    if(pa.length<2||pb.length<2)return 0;
-    return (parseInt(pb[1])*12+parseInt(pb[0]))-(parseInt(pa[1])*12+parseInt(pa[0]));
-  }).slice(0,12);
-  var s3=document.createElement('div');s3.className='report-section';
-  var maxV=months.reduce(function(m,k){return Math.max(m,byMonth[k]);},1);
-  s3.innerHTML='<h3>Monthly Invoice Volume <span style="font-size:14px;font-weight:normal;color:#5B5B5B;">(last 12 months)</span></h3>'+
-    (months.length?'<table class="report-table"><thead><tr><th>Period</th><th>Count</th><th>Visual</th></tr></thead><tbody>'+
-    months.map(function(m){
-      var n=byMonth[m],pct=Math.round(n/maxV*100);
-      return '<tr><td style="font-weight:500;">'+esc(m)+'</td><td>'+n+'</td>'+
-        '<td style="width:200px;"><div class="report-bar"><div class="report-bar-fill" style="width:'+pct+'%;"></div></div></td></tr>';
-    }).join('')+'</tbody></table>':'<div style="color:#5B5B5B;font-size:14px;">No invoices yet.</div>');
-  c.appendChild(s3);
-  var s4=document.createElement('div');s4.className='report-section';
-  var allPeriods=Object.keys(byMonth).sort(function(a,b){
-    var pa=a.split('/'),pb=b.split('/');
-    if(pa.length<2||pb.length<2)return 0;
-    return (parseInt(pb[1])*12+parseInt(pb[0]))-(parseInt(pa[1])*12+parseInt(pa[0]));
-  });
-  var allClients=Object.keys(profiles);
-  // Default check period: most recent period that has at least 1 invoice, or current month
-  var d=new Date();
-  var defaultPeriod=String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();
-  if(allPeriods.length)defaultPeriod=allPeriods[0];
-  var periodOpts=allPeriods.slice(0,12).map(function(p){return '<option value="'+esc(p)+'"'+(p===defaultPeriod?' selected':'')+'>'+esc(p)+'</option>';}).join('');
-  // Also allow typing a period
-  var missingNow=allClients.filter(function(name){
-    if(!clientDueForInvoice(profiles[name],defaultPeriod))return false;   // #10: only clients actually due (start date on/before the period; excludes carriers/inactive)
-    return !((profiles[name].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,defaultPeriod);});
-  });
-  s4.innerHTML='<h3>Clients Missing Invoice for Month</h3>'+
-    '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">'+
-      '<label style="font-size:14px;color:#5B5B5B;" for="missingPeriodSelect">Check period:</label>'+
-      '<select id="missingPeriodSelect" onchange="updateMissingReport()" style="padding:5px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;">'+periodOpts+'</select>'+
-      '<input id="missingPeriodCustom" placeholder="or type MM/YYYY" maxlength="7" style="padding:5px 10px;border:1px solid #C8C8C8;border-radius:5px;font-size:14px;font-family:inherit;width:120px;" onblur="updateMissingReport(true)" onkeydown="if(event.key===\'Enter\')updateMissingReport(true)">'+
-    '</div>'+
-    '<div id="missingReportList"></div>';
-  c.appendChild(s4);
-  updateMissingReport();
+// Reports: what was picked stays while the CRM is open. due: the month checked for missing invoices.
+var _rep={due:'',month:'',status:''};
+var _REP_ST=[['draft','Draft'],['submitted','Submitted'],['paid','Paid']];
+function _repStatus(inv){ return inv.status==='submitted'||inv.status==='paid'?inv.status:'draft'; }
+function _repSet(k,v){ _rep[k]=v; if(k==='due')_repMissing(); else { var e=document.getElementById(k==='month'?'repMonth':'repStatus'); if(e)e.value=v; _repInvoices(); } }
+// Every invoice once, by client key so namesakes stay apart. '5/2026' and '05/2026' are one month.
+function _repAll(){
+  var p=getClients(), out=[];
+  Object.keys(p).forEach(function(k){ (p[k].invoices||[]).forEach(function(inv){
+    if(inv)out.push({key:k,month:_periodNorm(inv.billingPeriod)||'none',status:_repStatus(inv)});
+  }); });
+  return out;
 }
-function updateMissingReport(useCustom){
-  var profiles=getClients(),allClients=Object.keys(profiles).sort(_byClientName);   // by key: namesakes listed apart
-  var period=useCustom?document.getElementById('missingPeriodCustom').value.trim():document.getElementById('missingPeriodSelect').value;
-  if(!period||period.length<7)return;
-  var missing=allClients.filter(function(name){
-    if(!clientDueForInvoice(profiles[name],period))return false;   // start date, carrier AND status (see clientDueForInvoice)
-    return !((profiles[name].invoices)||[]).some(function(i){return i&&_samePeriod(i.billingPeriod,period);});
-  });
-  var list=document.getElementById('missingReportList');if(!list)return;
-  if(!missing.length){list.innerHTML='<div style="color:#166534;font-size:14px;font-weight:600;">✓ All clients have an invoice for '+esc(_monthShort(period))+'</div>';return;}
-  list.innerHTML='<div style="font-size:14px;color:#92400E;font-weight:600;margin-bottom:8px;">'+missing.length+' client'+(missing.length>1?'s':'')+' missing invoice for '+esc(_monthShort(period))+':</div>'+
-    missing.map(function(key){
-      var name=clientNameOf(key)||'', k=escJsAttr(key);
-      return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #F3F3F3;">'+
-        '<span style="cursor:pointer;color:#55232C;font-size:14px;" onclick="openClient(\''+k+'\')">'+esc(name)+'</span>'+
-        '<button class="btn btn-primary btn-sm" style="font-size:14px;" onclick="_setActiveClient(_recOf(\''+k+'\')?\''+k+'\':null);navInvoice()">+ Create Invoice</button>'+
-      '</div>';
-    }).join('');
+function _repCount(list){ var n={total:list.length,draft:0,submitted:0,paid:0}; list.forEach(function(r){n[r.status]++;}); return n; }
+// Newest first; invoices with no readable month last.
+function _repMonths(all){ var m={}; all.forEach(function(r){m[r.month]=1;}); return Object.keys(m).sort(function(a,b){return (_periodNum(b)||0)-(_periodNum(a)||0);}); }
+function _repMonthName(m){ return m==='none'?'No month':_monthShort(m); }
+function _repClient(key){ return '<button type="button" class="task-client" onclick="openClient(\''+escJsAttr(key)+'\')">'+esc(clientNameOf(key)||'')+'</button>'; }
+function _repCells(n){ return '<td>'+n.total+'</td>'+_REP_ST.map(function(s){return '<td class="rep-'+s[0]+(n[s[0]]?'':' rep-zero')+'">'+n[s[0]]+'</td>';}).join(''); }
+function _repTable(first,rows){ return '<table class="report-table"><thead><tr><th>'+first+'</th><th>Total</th><th>Draft</th><th>Submitted</th><th>Paid</th></tr></thead><tbody>'+rows+'</tbody></table>'; }
+function renderReports(){
+  var c=document.getElementById('reportsContent'); if(!c)return;
+  if(!Object.keys(getClients()).length){
+    c.innerHTML='<div class="report-section"><p class="rep-none">'+(spToken&&document.body.classList.contains('db-syncing')?'Loading reports…':'No clients yet.')+'</p></div>'; return;
+  }
+  var all=_repAll(), months=_repMonths(all), i, d;
+  // The months to check: the last 12, plus any other month that has an invoice.
+  var due=months.filter(function(m){return m!=='none';});
+  for(i=0;i<12;i++){ d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-i); var p=_padMin(d.getMonth()+1)+'/'+d.getFullYear(); if(due.indexOf(p)<0)due.push(p); }
+  due.sort(function(a,b){return _periodNum(b)-_periodNum(a);});
+  if(due.indexOf(_rep.due)<0)_rep.due=defaultGenInvPeriod();   // last month, as on Home and Billing
+  if(_rep.month&&months.indexOf(_rep.month)<0)_rep.month='';
+  var opt=function(v,l,on){return '<option value="'+esc(v)+'"'+(v===on?' selected':'')+'>'+esc(l)+'</option>';};
+  var had=document.activeElement&&document.activeElement.id;
+  c.innerHTML=
+    '<section class="report-section"><div class="rep-head"><h3>Missing invoices</h3>'+
+      '<label>Month <select id="repDue" onchange="_repSet(\'due\',this.value)">'+due.map(function(m){return opt(m,_monthShort(m),_rep.due);}).join('')+'</select></label></div>'+
+      '<div id="missingReportList"></div></section>'+
+    '<section class="report-section"><div class="rep-head"><h3>Invoices by client</h3>'+
+      '<label>Month <select id="repMonth" onchange="_repSet(\'month\',this.value)">'+opt('','All months',_rep.month)+months.map(function(m){return opt(m,_repMonthName(m),_rep.month);}).join('')+'</select></label>'+
+      '<label>Status <select id="repStatus" onchange="_repSet(\'status\',this.value)">'+opt('','All statuses',_rep.status)+_REP_ST.map(function(s){return opt(s[0],s[1],_rep.status);}).join('')+'</select></label></div>'+
+      '<div id="repInvoices"></div></section>'+
+    '<section class="report-section"><div class="rep-head"><h3>Invoices by month</h3></div>'+
+      (months.length?_repTable('Month',months.map(function(m){
+        return '<tr><td>'+esc(_repMonthName(m))+'</td>'+_repCells(_repCount(all.filter(function(r){return r.month===m;})))+'</tr>';
+      }).join('')):'<p class="rep-none">No invoices yet.</p>')+'</section>';
+  _repMissing(); _repInvoices();
+  if(/^rep(Due|Month|Status)$/.test(had||''))document.getElementById(had).focus();   // redrawn after a load
+}
+function _repMissing(){
+  var list=document.getElementById('missingReportList'); if(!list)return;
+  var p=getClients(), period=_rep.due, keys=Object.keys(p).sort(_byClientName), when=esc(_monthShort(period));
+  var due=keys.filter(function(k){return clientDueForInvoice(p[k],period);});   // start date, carrier and status
+  var missing=due.filter(function(k){return !_findInv(p[k].invoices,period);});
+  var noStart=keys.filter(function(k){return !p[k].startDate&&!isCarrierClient(p[k])&&isInvoiceableStatus(p[k])&&!_findInv(p[k].invoices,period);});
+  list.innerHTML=(missing.length?
+      '<p class="rep-note rep-bad">'+missing.length+' of '+due.length+' client'+(due.length===1?'':'s')+' due an invoice for '+when+(missing.length===1?' doesn’t have one.':' don’t have one.')+'</p>'+
+      missing.map(function(key){
+        var k=escJsAttr(key);
+        return '<div class="rep-line">'+_repClient(key)+
+          '<button class="btn btn-secondary btn-sm" onclick="_setActiveClient(_recOf(\''+k+'\')?\''+k+'\':null);navInvoice(null,\''+escJsAttr(period)+'\')">Create invoice</button></div>';
+      }).join('')
+    :'<p class="rep-note'+(due.length?' rep-good':'')+'">'+(due.length?'Every client due an invoice for '+when+' has one.':'No clients were due an invoice for '+when+'.')+'</p>')+
+    (noStart.length?'<p class="rep-note">Not checked, because no start date is entered: '+noStart.map(_repClient).join(', ')+'</p>':'');
+}
+function _repInvoices(){
+  var box=document.getElementById('repInvoices'); if(!box)return;
+  var on=!!(_rep.month||_rep.status), by={};
+  var list=_repAll().filter(function(r){return (!_rep.month||r.month===_rep.month)&&(!_rep.status||r.status===_rep.status);});
+  if(!on)Object.keys(getClients()).forEach(function(k){by[k]=[];});   // no filter: clients with no invoices show too
+  list.forEach(function(r){(by[r.key]=by[r.key]||[]).push(r);});
+  var rows=Object.keys(by).sort(function(a,b){return by[b].length-by[a].length||_byClientName(a,b);});
+  box.innerHTML=rows.length?_repTable('Client',rows.map(function(k){return '<tr><td>'+_repClient(k)+'</td>'+_repCells(_repCount(by[k]))+'</tr>';}).join('')+
+      '<tr class="total-row"><td>Total</td>'+_repCells(_repCount(list))+'</tr>')
+    :'<p class="rep-none">No invoices match. <button type="button" class="task-client" onclick="_repSet(\'month\',\'\');_repSet(\'status\',\'\')">Show all</button></p>';
 }
 // HIPAA §164.528: a bulk extract of client data is a disclosure and needs a record.
 function _logBulkExport(what, count, noun){

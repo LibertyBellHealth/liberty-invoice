@@ -601,3 +601,10 @@ changed, so someone else's change to another box is not undone.
 2026-12. Settings is a menu beside one section at a time, the same design as the Health CRM; on a phone the
 menu comes first. Sections are hidden, not rebuilt, so typing survives a look at another section or a
 reload of the data. "Clear All Drafts" is gone: nothing has written those drafts for a long time.
+
+## reports-layout
+
+2026-12. Missing invoices first, then invoices by client with month and status filters, then by month. The
+missing check still uses clientDueForInvoice, but opens on last month, as Home and Billing do; it used to open
+on the newest month with any invoice, which moved ahead as soon as one was made early. Clients with no start
+date can't be checked, so they are named instead of silently left out. The export is always every invoice.
