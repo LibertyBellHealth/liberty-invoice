@@ -192,7 +192,7 @@ function aiTrack(name, props){
         <!-- Global search moved out of the Clients header — belongs in the topbar
              (Phase 4.6 will put it there so it works from any page). -->
         <button id="genInvoicesBtn" class="btn btn-secondary" data-sync-disable="1" onclick="openGenerateInvoicesModal()">Generate Invoices</button>
-        <button class="btn btn-primary" data-sync-disable="1" onclick="navNewClient()">+ New Client</button>
+        <button class="btn btn-primary" data-sync-disable="1" onclick="navNewClient()">+ New client</button>
       </div>
     </div>
 
@@ -323,7 +323,7 @@ function aiTrack(name, props){
 
   <!-- NEW CLIENT -->
   <div class="page" id="page-new-client">
-    <div class="home-title" style="margin-bottom:4px;">New Client</div>
+    <h1 class="home-title" style="margin-bottom:4px;">New Client</h1>
     <div class="page-subtitle">Only the name and program are needed now. Everything else can wait until the paperwork arrives.</div>
     <ol class="ic-steps" id="icSteps">
       <li data-step="1"><button type="button" onclick="icGo(1)"><span class="ic-num">1</span>Basics</button></li>
@@ -469,7 +469,7 @@ function aiTrack(name, props){
           <h1>Caregivers</h1>
         </div>
         <div class="actions">
-          <button class="btn btn-primary" data-sync-disable="1" onclick="showNewCaregiverForm()">+ New Caregiver</button>
+          <button class="btn btn-primary" data-sync-disable="1" onclick="showNewCaregiverForm()">+ New caregiver</button>
         </div>
       </div>
       <div class="client-table-wrap">
@@ -641,7 +641,7 @@ function aiTrack(name, props){
 
   <!-- SETTINGS PAGE -->
   <div class="page" id="page-settings">
-    <div class="home-title">Settings</div>
+    <h1 class="home-title">Settings</h1>
     <div class="set-page" id="setPage">
       <nav class="set-menu" id="setMenu" aria-label="Settings"></nav>
       <div class="set-body">
@@ -749,7 +749,7 @@ function aiTrack(name, props){
   <div class="page" id="page-tasks">
     <div class="task-wrap">
       <div class="task-top">
-        <div class="home-title">Tasks</div>
+        <h1 class="home-title">Tasks</h1>
         <input id="taskSearch" type="search" class="ct-search" placeholder="Search tasks" oninput="setTaskView('q',this.value.trim())" aria-label="Search tasks">
         <select id="taskFilterAssignee" class="ct-filter" onchange="setTaskView('assignee',this.value)" aria-label="Whose tasks"></select>
         <select id="taskFilterShow" class="ct-filter" onchange="setTaskView('show',this.value)" aria-label="Which tasks"><option value="">All tasks</option><option value="waiting">Waiting only</option><option value="high">Important only</option></select>
@@ -778,7 +778,7 @@ function aiTrack(name, props){
   <!-- REPORTS PAGE -->
   <div class="page" id="page-reports">
     <div class="rep-top">
-      <div class="home-title">Reports</div>
+      <h1 class="home-title">Reports</h1>
       <button class="btn btn-secondary" onclick="exportReportExcel()">Export all invoices</button>
     </div>
     <div id="reportsContent"></div>
@@ -796,7 +796,7 @@ function aiTrack(name, props){
             <button class="pill active" id="pillCaseworkers" onclick="showCwView('caseworkers')" role="tab">Caseworkers</button>
             <button class="pill" id="pillSupervisors" onclick="showCwView('supervisors')" role="tab">Supervisors</button>
           </div>
-          <button class="btn btn-primary" id="cwAddBtn" data-sync-disable="1" onclick="showCaseworkerForm()">+ Add Caseworker</button>
+          <button class="btn btn-primary" id="cwAddBtn" data-sync-disable="1" onclick="showCaseworkerForm()">+ New caseworker</button>
         </div>
       </div>
 
@@ -864,7 +864,7 @@ function aiTrack(name, props){
             </thead>
             <tbody id="supTableBody"></tbody>
           </table>
-          <div id="supTableEmpty" style="display:none;" class="ct-empty">No supervisors yet — tap + Add Supervisor to create one.</div>
+          <div id="supTableEmpty" style="display:none;" class="ct-empty">No supervisors yet — tap + New supervisor to create one.</div>
           <div style="padding:10px 16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
             <span id="supTableCount" style="font-size:14px;color:var(--text-muted);"></span>
             <div style="display:flex;align-items:center;gap:14px;">
@@ -1011,9 +1011,9 @@ function aiTrack(name, props){
 
   <!-- FORMS PAGE -->
   <div class="page" id="page-forms">
-    <div class="home-header" style="margin-bottom:16px;">
+    <div class="home-header">
       <div>
-        <div class="home-title">Forms</div>
+        <h1 class="home-title">Forms</h1>
         <div class="home-subtitle">Pre-fill and print Michigan state forms for your clients.</div>
       </div>
     </div>
