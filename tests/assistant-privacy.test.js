@@ -247,6 +247,12 @@ test('ordinary questions go out word for word', () => {
     assert.strictEqual(w._asstMask(t), t);
 });
 
+test('a role word is not a name, even when a record is called that', () => {
+  const { w, s } = many(); w.saveCaregiversLS({ g1: { name: 'Demo Caregiver Status' } }); s.done();
+  assert.match(w._asstMask("What is Zelda Quimby's caregiver's phone number?"), /^What is \[name \d+\]'s caregiver's phone number\?$/);
+  assert.match(w._asstMask('Call Demo Caregiver'), /^Call \[name \d+\]$/);
+});
+
 test('two people next to each other stay two people', () => {
   const { w, s } = many(); s.done();
   for (const t of ['Compare Zelda Quimby, Orrin', 'Remind Barnaby Zelda needs a form', "Zelda's Ingrid"]) assert.strictEqual(tags(w._asstMask(t)), 2, t + ' -> ' + w._asstMask(t));

@@ -16221,6 +16221,8 @@ var _ASST_COMMON=(' a an and the for of to in on at by or is it as if so do no n
   'most more less than have has had need needs missing without with from about up down out over under set change update add task tasks remind reminder file export excel download carrier medicaid '+
   'medicare phone address city county state zip start started date birth name names number rate hourly live open left right done help please thanks thank hi hello find look get give tell make '+
   'group signed blank document documents agency provider plan note notes john doe january february march april may june july august september october november december ').replace(/ john doe /,' ');
+// The ones among them that people are really called. The rest ("caregiver", "status") are never a name on their own.
+var _ASST_NAMES=/^(will|mark|bill|grant|rose|long|young|price|case|art|sue|pat|gene|dale|faith|hope|grace|joy|king|day|park|hill|wood|rich|frank|best|strong|white|brown|black|green|gray|grey|love|good|little|small|short|sharp|new|an|may|august|june|april|march)$/;
 var _ASST_MONTHS=/^(january|february|march|april|may|june|july|august|september|october|november|december)$/;
 var _ASST_GLUE=/^(st|de|la|le|el|al|del|da|di|van|von|mc|mr|mrs|ms|miss|dr|jr|sr|ii|iii|iv)$/;   // part of a name, never one alone
 var _ASST_TO=/^(call|calls|called|calling|email|emails|emailed|text|texted|message|tell|ask|remind|contact|phone|visit|pay|mr|mrs|ms|miss|dr|dear|hi|hello|named)$/;
@@ -16265,6 +16267,7 @@ function _asstMaskNames(text,people){
     if(_ASST_GLUE.test(w0))return false;
     var month=_ASST_MONTHS.test(w0), place=!!people.place[w0], common=_ASST_COMMON.indexOf(' '+w0+' ')>=0;
     if(!month&&!place&&!common)return w0.length>2||w.cap||_ASST_TO.test(pv)||pv==='for';
+    if(common&&!month&&!_ASST_NAMES.test(w0))return false;
     if(/^(county|city|township)$/.test(nx))return false;
     if(w.poss)return !(month&&/^(invoices?|billing|bills?|unbilled|paid|drafts?|totals?|numbers?)$/.test(nx));
     if(_ASST_TO.test(pv))return true;
